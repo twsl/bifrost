@@ -1,10 +1,25 @@
 # IMPLEMENT.md — twsl OSS-style edition layer
 
-Status: **design / implementation plan**. Nothing in this document has been applied to the tree yet.
+Status: **blueprint**. This is an implementation guide, not applied code.
 
-This document explains how to carry the frontend's "inject one enterprise folder" model over to the Go
-side, so that all twsl-owned features and local changes live in **one folder**, are registered like
-internal plugins, and leave the OSS build unchanged when that folder is absent.
+This document is the blueprint for adding your own features on top of Bifrost while keeping maximum
+compatibility with the existing OSS structure. The idea is the same on both sides of the stack: keep
+every private feature in **one injected folder** instead of scattering edits through `core/`,
+`framework/`, `transports/` and `ui/`, and connect it through the **seams the codebase already
+provides** — plugin interfaces and hook variables in Go, alias paths, runtime registries, the store
+and the locale catalogs in the frontend.
+
+The injected folder is optional. Without it, the OSS build behaves exactly as it does today and needs
+no changes; with it, no OSS file has to know the feature exists. That is what makes this approach
+easy to review, rebase on upstream and maintain: your features are grouped in one place, upstream
+files stay untouched, and registration goes through the same contracts the built-in features use.
+`twsl/` is the concrete name used throughout this document; any edition name works.
+
+It has two parts:
+
+- **Part A — Go backend** (§1-§10): the edition module, plugin factories, and OSS seams.
+- **Part B — Frontend** (§B1-§B9): the injected `@twsl` path, fallback replacement, runtime
+  registries, store/API injection, and locale injection.
 
 ---
 
@@ -33,11 +48,13 @@ internal plugins, and leave the OSS build unchanged when that folder is absent.
 
 The frontend combines three mechanisms:
 
-- **Injected folder / alias.** `ui/app/enterprise` is a symlink to the external `bifrost-enterprise`
-  checkout. Build mode is decided by `fs.existsSync(app/enterprise)` in `ui/vite.config.mts:11`.
-  `@enterprise/*` resolves to `app/enterprise/*` first, then `app/_fallbacks/enterprise/*`
-  (`ui/tsconfig.json:18-20`, `ui/vite.config.mts:37-45`, `ui/vitest.config.ts:6,13`). Vite uses
-  `preserveSymlinks: true` so dependencies keep resolving against the OSS `node_modules`.
+- **Injected folder / alias.** Upstream, `ui/app/enterprise` is a symlink to the external
+  `bifrost-enterprise` checkout; in this blueprint the injected folder is a **real directory**,
+  `ui/app/twsl/`, kept directly in the tree. Build mode is decided by folder existence
+  (`ui/vite.config.mts:11`). `@enterprise/*` resolves to `app/twsl/*` first, then
+  `app/_fallbacks/enterprise/*` (`ui/tsconfig.json:18-20`, `ui/vite.config.mts:37-45`,
+  `ui/vitest.config.ts:6,13`). Vite keeps `preserveSymlinks: true` for compatibility with the
+  upstream layout; it has no effect on a real directory.
 - **No-op fallbacks.** `ui/app/_fallbacks/enterprise/lib/registrations/*.ts` are empty side-effect
   modules (`export {}`), and the component fallbacks are placeholder views/reducers/RBAC stubs.
 - **Runtime registries.** `ui/lib/registries/*.tsx` own a typed contract plus `registerX`/`getX`
@@ -426,8 +443,9 @@ Plugins cannot register routes. For twsl-only endpoints:
 
 ### 5.8 UI
 
-Keep the existing frontend model unchanged: `ui/app/enterprise` symlinks to `twsl/enterprise-ui/`;
-`ui/lib/registries/*` stay in OSS; `twsl/enterprise-ui/lib/registrations/*` call `register*`;
+Use the frontend model described in Part B: `ui/app/twsl` symlinks to `ui/app/twsl/` and
+`@enterprise/*`/`@twsl/*` both resolve there; `ui/lib/registries/*` stay in OSS;
+`ui/app/twsl/lib/registrations/*` call `register*`;
 `ui/app/_fallbacks/enterprise/lib/registrations/*` stay as no-ops. Do not import enterprise
 components directly from OSS pages except through the alias. Run `npm run i18n:check` and
 `npm run format:changed` in `ui/` after any UI change.
@@ -532,3 +550,406 @@ components directly from OSS pages except through the alias. Run `npm run i18n:c
 - `Makefile:102` (`cleanup-enterprise`), `Makefile:1913` (`setup-workspace`).
 - Frontend: `ui/tsconfig.json:18`, `ui/vite.config.mts:11,37,49`, `ui/lib/registries/*`,
   `ui/app/_fallbacks/enterprise/lib/registrations/*`.
+
+---
+
+# Part B — Frontend: the injected `twsl` path
+
+## B1. Goal and invariants
+
+1. All twsl UI code lives in **one injected folder** (`ui/app/twsl/`, symlinked into
+   `ui/app/twsl/`). OSS source keeps importing `@enterprise/...` unchanged.
+2. Add a named **`@twsl/*` route in `tsconfig.json`** for the enterprise implementation, with the
+   existing `_fallbacks/enterprise` tree as the second candidate so OSS typecheck still passes.
+3. **Replace components by path**, following the fallback structure: for every stub under
+   `ui/app/_fallbacks/enterprise/...`, put a real implementation at the same relative path under
+   `ui/app/twsl/...`, with identical exports and prop shapes.
+4. Fill the **runtime registries** from one side-effect registration module loaded before first
+   render. The injected path also supplies the **Redux store additions, RTK Query API endpoints,
+   and locale catalogs** through the existing seams.
+5. OSS builds (no injected folder) keep the current no-op behaviour and keep passing
+   `typecheck`, `i18n:check` and `build`.
+
+---
+
+## B2. Alias wiring — exact files to change
+
+### `ui/tsconfig.json:17-21`
+
+Add the `@twsl` route and point `@enterprise`/`@schemas` at the injected folder first:
+
+```json
+"paths": {
+  "@/*": ["./*"],
+  "@enterprise/*": ["./app/twsl/*", "./app/_fallbacks/enterprise/*"],
+  "@twsl/*": ["./app/twsl/*", "./app/_fallbacks/enterprise/*"],
+  "@schemas/*": ["./app/twsl/lib/schemas/*", "./app/_fallbacks/enterprise/lib/schemas/*"]
+}
+```
+
+TypeScript takes the first path that exists. OSS code keeps its `@enterprise/...` imports and sees
+the fallbacks when `app/twsl` is absent. `@twsl/*` is a named route for **twsl-authored code** and
+for tests; OSS code must not import it (that would create a dependency on the edition).
+
+### `ui/vite.config.mts:10-11,32-49`
+
+Vite uses a hard two-way choice, not a two-entry fallback:
+
+```ts
+const twslRoot = path.join(__dirname, "app", "twsl");
+const legacyRoot = path.join(__dirname, "app", "enterprise");
+const enterpriseRoot = fs.existsSync(twslRoot) ? twslRoot : legacyRoot;
+const isEnterpriseBuild = fs.existsSync(twslRoot) || fs.existsSync(legacyRoot);
+
+resolve: {
+  preserveSymlinks: true,              // :36 — keep deps resolving via ui/node_modules
+  alias: {
+    "@": path.resolve(__dirname),
+    "@enterprise": isEnterpriseBuild ? enterpriseRoot : path.resolve(__dirname, "app", "_fallbacks", "enterprise"), // :39-41
+    "@twsl": isEnterpriseBuild ? enterpriseRoot : path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
+    "@schemas": isEnterpriseBuild ? path.join(enterpriseRoot, "lib/schemas") : path.resolve(__dirname, "app", "_fallbacks", "enterprise/lib/schemas"), // :42-45
+  },
+},
+define: {
+  process.env.BIFROST_IS_ENTERPRISE: JSON.stringify(String(isEnterpriseBuild)), // :49
+},
+```
+
+`IS_ENTERPRISE` is read from that define at `ui/lib/constants/config.ts:327` and gates pages, nav
+items and queries throughout the OSS UI; injecting the folder turns it on automatically.
+
+### `ui/vitest.config.ts:6,10-15`
+
+Mirror the same root choice. Tests mock `@enterprise/lib/i18n/resources`
+(`ui/lib/i18n/resources.test.ts:20-28`) and `@enterprise/lib/store/...`, so the alias must be
+identical in Vite and Vitest.
+
+### `ui/scripts/i18nCheck.mjs:30-35`
+
+Add the injected locale root to `LOCALE_ROOTS`:
+
+```js
+const LOCALE_ROOTS = [
+  path.join(UI_ROOT, "locales"),
+  path.join(UI_ROOT, "app", "twsl", "locales"),
+  path.join(UI_ROOT, "app", "enterprise", "locales"),
+].filter((dir) => fs.existsSync(dir));
+```
+
+`walk()` at `ui/scripts/i18nCheck.mjs:265-284` already treats a symlink to a directory as a
+directory, so twsl `.tsx` files are scanned for hardcoded strings; a dangling link is skipped.
+
+### `ui/app/globals.css:5-12`
+
+Add a Tailwind source for the injected path (the scanner does not follow symlinks while walking
+`../app`):
+
+```css
+@source "./twsl/**/*.tsx";
+@source "../../../ui/app/twsl/**/*.tsx"; /* explicit fixed path for non-symlink dev */
+```
+
+### `Makefile:102-107`
+
+`cleanup-enterprise` currently deletes `ui/app/enterprise` and runs as a prerequisite of
+`install-ui`, `make dev` and `make build-ui`. Extend it to remove the injected **link** (not the
+source) and add a `setup-twsl` target that recreates it when `twsl/enterprise-ui` exists:
+
+```make
+@if [ -L "ui/app/twsl" ]; then rm -f ui/app/twsl; fi
+@if [ -d "twsl/enterprise-ui" ] && [ ! -e "ui/app/twsl" ]; then ln -s ../../twsl/enterprise-ui ui/app/twsl; fi
+```
+
+Run `setup-twsl` after `install-ui`, or make it a prerequisite of `dev`/`build-ui` when the twsl
+folder exists. Never `rm -rf` the `twsl/` source tree.
+
+---
+
+## B3. Folder layout to inject
+
+```
+ui/app/twsl/                         # symlinked as ui/app/twsl
+├── lib/
+│   ├── index.ts                            # re-exports store, token utils, RBAC (mirror fallback)
+│   ├── registrations/
+│   │   ├── index.ts                        # side-effect import of every registration below
+│   │   ├── userPicker.ts                   businessUnitPicker.ts
+│   │   ├── modelLimitScopes.ts             entityGovernance.ts
+│   │   ├── logs.ts                         dashboard.ts
+│   │   ├── liveNotices.ts                  mcpClientAccessGrants.ts
+│   ├── i18n/resources.ts                   # ENTERPRISE_NAMESPACES + enterpriseResources
+│   ├── store/
+│   │   ├── slices/index.ts                 # middleware, reducers, EnterpriseState, *Reducer
+│   │   ├── apis/index.ts                   # side-effect injectEndpoints entry
+│   │   ├── apis/<name>Api.ts               # scim, accessProfile, virtualKeyUsers, largePayload, edgeControl
+│   │   └── utils/{baseQueryWithRefresh,tokenManager,viewAs}.ts
+│   ├── types/{accessProfile,user,largePayload,...}.ts
+│   └── contexts/rbacContext.tsx            # RbacProvider / useRbac / useRbacContext
+├── components/                             # mirrors app/_fallbacks/enterprise/components/**
+└── locales/<lang>/<ns>.json                # one file per supported language × twsl namespace
+```
+
+Every path under this root is reachable as `@enterprise/<path>` and as `@twsl/<path>`.
+
+---
+
+## B4. Replacing existing components via the fallback structure
+
+There are two kinds of replacement:
+
+1. **Direct-import slots.** OSS pages import components/hooks/types directly from `@enterprise/...`:
+   `components/branding/poweredByBifrost`, `components/login/loginView`, `components/cluster/*`,
+   `components/guardrails/*`, `components/finops/*`, `components/audit-logs/*`,
+   `components/large-payload/largePayloadSettingsFragment`, `components/view-as/*`,
+   `@enterprise/lib` (RBAC), `@enterprise/lib/store/apis/scimApi`, `@enterprise/lib/types/*`, etc.
+   Provide the **same relative path with the same named/default exports and props** under
+   `ui/app/twsl/`. No OSS import changes.
+2. **Registry slots.** OSS code imports a getter and side-effect-imports a registration module;
+   the implementation is registered rather than imported directly (§B5).
+
+Rules:
+
+- Keep `ui/app/_fallbacks/enterprise/**` exactly as-is. It is the OSS contract and the typecheck
+  fixture. Do not edit a fallback to make twsl work; add the real module in the injected folder.
+- Mirror the stub's export names and settled return shapes. The fallbacks deliberately return
+  resolved values (`isLoading: false`, `refetch() {}`, `null` tokens) so OSS "loading"/"error"
+  branches compile and never hang; real modules must keep those signatures.
+- Enterprise-only types (`UserAccessProfile`, `User`, `LargePayloadConfig`,
+  `RbacResource`/`RbacOperation`, …) must exist in the injected folder with the same names, because
+  OSS files import them from `@enterprise/lib/types/*` and `@enterprise/lib`.
+- `ui/components/entitySelectors/` rules still apply: an enterprise-only picker goes in the
+  injected folder and is registered, never hand-rolled in OSS.
+
+---
+
+## B5. Runtime registries — how twsl fills them
+
+OSS owns each typed seam with a safe default; twsl registers implementations at module load.
+
+| Registry | Contract / register fn | OSS default | Side-effect import in OSS |
+|---|---|---|---|
+| `ui/lib/registries/userPicker.tsx:38,71` | `registerUserPicker`/`getUserPicker`, `registerUserSearchQuery`/`getUserSearchQuery` | `undefined` | `virtualKeySheet.tsx:91`, `virtualKeysTable.tsx:86`, `routingRuleSheet.tsx:55`, `formParts.tsx:30`, `mcpSessionsFilterSidebar.tsx:24`, `oauthGrantsFilterSidebar.tsx:25`, `pricingOverrideSheet.tsx:30` |
+| `businessUnitPicker.tsx:33` | `registerBusinessUnitPicker`/`getBusinessUnitPicker` | `undefined` | `virtualKeySheet.tsx:93` |
+| `modelLimitScopes.tsx:94` | `registerModelLimitScope`/`getModelLimitScopes`/`getModelLimitScope`/`getModelLimitScopeFilterOptions` | map with OSS defaults `global` `:149` and `virtual_key` `:157` | `modelLimitSheet.tsx:25`, `modelLimitsTable.tsx:42` |
+| `entityGovernance.tsx:38` | `registerEntityGovernanceProbe`/`useEntityGovernanceProbe` (+ test reset `:43`) | `useNoProbe = () => ({isLoading:false})` `:30` | `customerSheet.tsx:21` |
+| `logs.tsx:23,60,96` | `registerLogRoutingPanel`, `registerMetadataFilterGroup`, `registerReservedMetadataPrefix` | `undefined`/`[]` | `logDetailView.tsx:76`, `logsFilterSidebar.tsx:30` |
+| `dashboard.tsx:33` | `registerOverviewChart` (replaces by id, sorts by `order`/id), `getOverviewCharts` | `[]` | **none** — see below |
+| `liveNotices.tsx:39` | `registerLiveNoticeSource`, `useLiveNotices`, `countAttentionNotices` | `[]` | `notificationCenter.tsx:66` |
+| `mcpClientAccessGrants.tsx:44` | `registerMCPClientAccessGrants`, `getMCPClientAccessGrants`, `useMCPClientAccessGrantCount` | `undefined`, `noCount()` | `mcpClientDetailsSheet.tsx:62` |
+
+All of them require registration **once at module load, before the first render that reads the
+registry**; several register React hooks that must be called unconditionally on every render.
+
+**One gap to close:** `dashboard.tsx` has no consumer side-effect import
+(`overviewTabView.tsx:17,146-152` only reads `getOverviewCharts()`). Add a single registration
+entry point and import it from an always-loaded root module.
+
+`ui/app/twsl/lib/registrations/index.ts`:
+
+```ts
+import "./userPicker";
+import "./businessUnitPicker";
+import "./modelLimitScopes";
+import "./entityGovernance";
+import "./logs";
+import "./dashboard";
+import "./liveNotices";
+import "./mcpClientAccessGrants";
+```
+
+Add the OSS-side no-op `ui/app/_fallbacks/enterprise/lib/registrations/index.ts` (`export {};`) and
+one import in `ui/lib/store/store.ts`, next to the existing enterprise API import at line 7:
+
+```ts
+import "@enterprise/lib/registrations/index"; // before first render; no-op in OSS builds
+```
+
+Each registration module then calls its `register*` function at module load, e.g.:
+
+```ts
+// ui/app/twsl/lib/registrations/userPicker.ts
+import { registerUserPicker, registerUserSearchQuery } from "@/lib/registries/userPicker";
+import { UserPicker } from "@twsl/components/entitySelectors/userPicker";
+import { useSearchUsersQuery } from "@twsl/lib/store/apis/virtualKeyUsersApi";
+
+registerUserPicker(UserPicker);
+registerUserSearchQuery(useSearchUsersQuery);
+```
+
+`modelLimitScopes` is additive: OSS has already registered `global` and `virtual_key`, so twsl
+only adds its own scopes (`user`, `access_profile`, …) with `PickerComponent`, `buildDeepLink`,
+`readOnly`/`creatable`, `filterUnderScope`, and `ManagedByComponent` as needed.
+
+---
+
+## B6. Store and API injection
+
+The OSS store is built once and deliberately leaves three seams open (`ui/lib/store/store.ts`):
+
+```ts
+import { middleware as enterpriseMiddleware, reducers as enterpriseReducers, type EnterpriseState }
+  from "@enterprise/lib/store/slices";                                            // :5
+import "@enterprise/lib/store/apis"; // self-injection into baseApi                // :7
+// ...configureStore({ reducer: { ..., ...enterpriseReducers } })                  // :20
+// ...concat(baseApi.middleware, ...enterpriseMiddleware)                          // :41
+// export type RootState = ReturnType<typeof store.getState> & EnterpriseState;    // :50
+```
+
+`ui/app/twsl/lib/store/slices/index.ts` must export:
+
+- `middleware: Middleware[]` — twsl middleware (refresh, view-as, audit),
+- `reducers` — a reducer map spread into `configureStore`,
+- `type EnterpriseState` — intersects `RootState`,
+- plus the named reducers OSS re-exports (`scimReducer`, `userReducer`, `guardrailReducer`).
+
+`ui/lib/store/slices/index.ts:14` re-exports `@enterprise/lib/store/slices`, so those names must be
+present.
+
+**RTK Query self-injection.** `ui/lib/store/apis/baseApi.ts:166-168` creates `baseApi` with
+`endpoints: () => ({})` — it owns no endpoints. Every endpoint comes from `injectEndpoints`, and
+`store.ts:7` is the single place that guarantees enterprise API modules load before any component
+uses their hooks:
+
+```ts
+// ui/app/twsl/lib/store/apis/scimApi.ts
+import { baseApi } from "@/lib/store/apis/baseApi";
+export const scimApi = baseApi.injectEndpoints({
+  endpoints: (builder) => ({
+    getSCIMProviders: builder.query<SCIMProvidersResponse, void>({
+      query: () => "/scim/providers",
+      providesTags: ["ScimProviders"],
+    }),
+  }),
+});
+export const { useGetSCIMProvidersQuery } = scimApi;
+```
+
+`ui/app/twsl/lib/store/apis/index.ts` must import every such module for its side effect and
+export the names OSS code imports directly (`scimApi`, `guardrailsApi`, `clusterApi`, `rbacApi`,
+`auditLogsApi`, `apis`). Use the **central `tagTypes` array in `baseApi.ts:169-266`** — adding a new
+tag means a one-line OSS seam there, otherwise `ui/hooks/useStoreSync.tsx:1,16-19` cannot invalidate
+it from WebSocket `store_update` messages.
+
+**Injected base-query utilities** (`baseApi.ts:5-7,79`):
+
+- `createBaseQueryWithRefresh(baseQuery)` — wraps the query; the fallback is identity
+  (`_fallbacks/.../baseQueryWithRefresh.ts:10-13`). twsl implements OAuth refresh here.
+- `clearOAuthStorage()` — called only when `IS_ENTERPRISE` (`baseApi.ts:37-39`).
+- `getViewAsUserId()` — sets `X-Bifrost-View-As` (`baseApi.ts:69-73`).
+- `tokenManager` exports (`getAccessToken`, `getUserInfo`, `setOAuthTokens`, …) are re-exported
+  through `@enterprise/lib/store` and consumed by `topbar.tsx:23-27` and
+  `useNotificationSync.tsx:14,32,36`.
+
+Note `baseApi.ts:91` handles 401 only for non-enterprise; the injected refresh query is responsible
+for twsl's session lifecycle. `saved_not_applied` handling (`baseApi.ts:122-138`) is shared and must
+keep working.
+
+Finally, `ui/app/clientLayout.tsx:22,91,228-245` imports `RbacProvider` from
+`@enterprise/lib/contexts/rbacContext` and gates the chrome on `useRbacContext()`, so the injected
+folder must supply that provider (fallback at
+`ui/app/_fallbacks/enterprise/lib/contexts/rbacContext.tsx:4-98` always allows).
+
+---
+
+## B7. Locales and i18n injection (this works the same way)
+
+`ui/lib/i18n/resources.ts` is the seam; the injected folder supplies exactly two exports:
+
+```ts
+// ui/app/twsl/lib/i18n/resources.ts
+export const ENTERPRISE_NAMESPACES = ["twsl", "twslAdmin"] as const; // keep `as const`
+export const enterpriseResources = {
+  en: {
+    twsl: { /* nested keys, literal values */ },
+    twslAdmin: { /* ... */ },
+  },
+} as const;
+```
+
+This matches the fallback at `ui/app/_fallbacks/enterprise/lib/i18n/resources.ts:1-6` exactly.
+`resources.ts:1` imports them; `:11-21` appends the names to `NAMESPACES`; `:26-38` spreads
+`enterpriseResources.en` **first**, then the eight OSS namespaces — so an enterprise catalog that
+reuses an OSS namespace name is overwritten. **Use distinct namespace names.** `I18nNamespace`
+(`:23`) and the typed i18next keys (`ui/lib/i18n/i18next.d.ts:3-18`, `resources: ArraysAsLeaves<
+(typeof resources)["en"]>`) are derived from these objects, so every namespace needs both a name
+and an `en` catalog, with `as const` preserved.
+
+Non-English catalogs are loaded lazily by one glob (`resources.ts:43`):
+
+```ts
+import.meta.glob<Catalog>(["/locales/*/*.json", "@enterprise/locales/*/*.json", "!**/en/*.json"], { import: "default" })
+```
+
+Vite resolves alias paths in `import.meta.glob`, so with the `@twsl`/`@enterprise` alias pointing at
+`ui/app/twsl`, this picks up `ui/app/twsl/locales/<lang>/<ns>.json`. Keys are root-absolute
+(`/app/twsl/locales/de/twsl.json`); `resources.ts:47-51` keys the loader map by the last two path
+segments (`lang/ns`), and `loadCatalog` (`:53-57`) throws for a missing pair, with `fallbackLng:
+"en"` (`index.ts:77`) covering gaps at runtime.
+
+**Required locale files.** `SUPPORTED_LOCALES` has 11 languages (`index.ts:9-21`): `en`, `zh-CN`,
+`zh-TW`, `ja`, `ko`, `es`, `pt`, `fr`, `de`, `it`, `ru`. For **each** twsl namespace provide:
+
+```
+ui/app/twsl/locales/en/<ns>.json
+ui/app/twsl/locales/{de,es,fr,it,ja,ko,pt,ru,zh-CN,zh-TW}/<ns>.json
+```
+
+`ui/scripts/i18nCheck.mjs:446-509` requires every `SUPPORTED_LANG` file when the enterprise root
+exists; it checks flattened key parity with `en`, value types and array lengths, blank strings,
+identical `{{placeholders}}` and `<Trans>` tags, plural forms per `Intl.PluralRules` (e.g. `ru` needs
+`one/few/many/other`), and duplicate JSON keys. English-identical translations are not flagged by
+default, but each file must exist. If you add a language, add it to `SUPPORTED_LOCALES`
+(`index.ts:9-21`) and `DATE_LOCALES` (`dateLocale.ts:3-14`) and create the folder in both locale
+roots.
+
+**i18n rules for twsl components** (unchanged from AGENTS.md): every user-visible string goes
+through `useTranslation("<ns>")` / `i18n.t(key, { ns })`, one sentence per key, interpolation instead
+of concatenation, `<Trans>` for markup, lazy zod messages via `msg()`, and
+`toLocaleString`/`dateFnsLocale(getLocale())` for dates. The literal scan follows the injected
+symlink (`i18nCheck.mjs:265-284`), so hardcoded strings in twsl `.tsx` will fail the check.
+
+---
+
+## B8. Verification
+
+With the injected folder present:
+
+```bash
+cd ui
+npm run typecheck          # tsconfig paths + typed locale/store contracts
+npm run i18n:check         # includes app/twsl/locales via LOCALE_ROOTS
+npm run build-enterprise   # vite build + typecheck, no copy into transports
+npm run build              # vite build + typecheck + copy-build into transports/bifrost-http/ui
+npm run format:enterprise  # oxfmt on the injected folder; use format:changed for OSS edits
+cd ui && npx vitest run lib/i18n/resources.test.ts lib/registries/*.test.ts
+```
+
+Without the injected folder, the same `typecheck`, `i18n:check` and `build` must pass unchanged —
+that is the proof that the fallback tree is complete.
+
+---
+
+## B9. Frontend gotchas / checklist
+
+- [ ] `ui/app/twsl` is a symlink; `preserveSymlinks: true` keeps `zod`, React, etc. resolving from
+      `ui/node_modules`, not from `ui/app/twsl/node_modules`.
+- [ ] `make dev` / `make build-ui` run `cleanup-enterprise` (`Makefile:102-107`) — re-inject or add
+      `setup-twsl` afterwards, or the enterprise build silently becomes OSS.
+- [ ] Vite decides the build from folder existence (`vite.config.mts:10-11`), a dangling link means
+      OSS; check `IS_ENTERPRISE` at runtime to confirm which build you have.
+- [ ] Vitest has its own alias (`vitest.config.ts:6,10-15`); keep it in sync with Vite or mocked
+      `@enterprise/*` tests break.
+- [ ] `import.meta.glob("@enterprise/locales/*/*.json")` must resolve through the alias — verify
+      with a real `vite build` after switching the route; glob keys use root-absolute paths.
+- [ ] English is bundled; other languages are lazy chunks. Missing `<lang>/<ns>.json` loads as an
+      error and falls back to English.
+- [ ] Enterprise namespaces must not collide with OSS namespace names (OSS wins the merge).
+- [ ] Keep `ENTERPRISE_NAMESPACES` and `enterpriseResources` `as const`; otherwise `I18nNamespace`
+      and typed `t()` keys degrade to `string`.
+- [ ] `dashboard` has no OSS side-effect import — the new registration index must cover it.
+- [ ] Any new RTK tag must be added to the central `tagTypes` list in `baseApi.ts:169-266` for
+      WebSocket invalidation to work.
+- [ ] Do not run repo-wide `npm run format`; use `format:changed` for OSS files and
+      `format:enterprise` for injected files.
+- [ ] CI (`.github/workflows/ui-i18n.yml:29-44`) checks out OSS only; enterprise locales are only
+      covered if the injection is recreated in CI.
