@@ -18,7 +18,7 @@
 
   # --- Go Build Stage: Compile the Go binary ---
   FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
-  WORKDIR /app
+  WORKDIR /build
 
   # Install dependencies including gcc for CGO and sqlite (with latest security patches)
   RUN apk upgrade --no-cache && \
@@ -27,25 +27,31 @@
   # Set environment for CGO-enabled build (required for go-sqlite3)
   ENV CGO_ENABLED=1 GOOS=linux
 
-  COPY transports/go.mod transports/go.sum ./
-  RUN ls
-  RUN cat go.mod
-  RUN go mod download
+  # Build from the modules in this checkout: transports can depend on unreleased
+  # core/framework/plugins code that is not available from the module proxy yet.
+  COPY core/ ./core/
+  COPY framework/ ./framework/
+  COPY plugins/ ./plugins/
+  COPY transports/ ./transports/
 
-  # Copy source code and dependencies
-  COPY transports/ ./
+  RUN go work init ./core ./framework ./transports && \
+    for plugin_dir in ./plugins/*/; do \
+      if [ -f "$plugin_dir/go.mod" ]; then \
+        go work use "$plugin_dir" || exit 1; \
+      fi; \
+    done
 
-  COPY --from=ui-builder /app/out ./bifrost-http/ui
+  COPY --from=ui-builder /app/out ./transports/bifrost-http/ui
 
   # Build the binary with CGO enabled and static SQLite linking
-  ENV GOWORK=off
   ARG VERSION=unknown
-  RUN go build \
-    -ldflags="-w -s -X main.Version=v${VERSION} -extldflags '-static'" \
-    -a -trimpath \
-    -tags "sqlite_static" \
-    -o /app/main \
-    ./bifrost-http
+  RUN cd /build/transports && \
+    go build \
+      -ldflags="-w -s -X main.Version=v${VERSION} -extldflags '-static'" \
+      -a -trimpath \
+      -tags "sqlite_static" \
+      -o /app/main \
+      ./bifrost-http
 
   # Verify build succeeded
   RUN test -f /app/main || (echo "Build failed" && exit 1)
@@ -63,7 +69,7 @@
 
   # Create data directory and set up user
   COPY --from=builder /app/main .
-  COPY --from=builder /app/docker-entrypoint.sh .
+  COPY --from=builder /build/transports/docker-entrypoint.sh .
 
   # Getting arguments
   ARG ARG_APP_PORT=8080
