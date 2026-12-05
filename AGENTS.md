@@ -910,9 +910,9 @@ Systematically address unresolved PR review comments. Uses GraphQL to get unreso
 6. If E2E tests break, use `/e2e-test sync` to update them
 
 ### Keep a fork up to date with your own changes on top
-Upstream's default branch is `dev`. Your fork's default branch is `main` and
-holds your own commits, so you can keep using them while a PR is open upstream.
-Run `scripts/sync-fork.sh` from inside the worktree:
+Upstream's default branch is `dev`. Your own commits live on `mine` in your
+fork, so you can keep using them while a PR is open upstream. Run
+`scripts/sync-fork.sh` from inside the worktree:
 
 ```bash
 scripts/sync-fork.sh
@@ -920,7 +920,7 @@ scripts/sync-fork.sh
 
 It fetches both remotes, fast-forwards the local `mirror` branch to
 `upstream/dev` (never commit to `mirror` — the ff-only merge refuses to advance
-a diverged mirror), rebases `main` onto it, and force-pushes `main` to your fork
+a diverged mirror), rebases `mine` onto it, and force-pushes `mine` to your fork
 with `--force-with-lease`.
 
 Every branch and remote name is an environment variable with a default:
@@ -928,7 +928,7 @@ Every branch and remote name is an environment variable with a default:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `UPSTREAM_BRANCH` | `dev` | Upstream default branch to follow. |
-| `MY_BRANCH` | `main` | Your fork's default/carry branch. |
+| `MY_BRANCH` | `mine` | Your fork's carry branch with your own commits. |
 | `MIRROR_BRANCH` | `mirror` | Local pristine copy of upstream, also pushed to your fork for reference. |
 | `UPSTREAM_REMOTE` | `upstream` | Upstream remote. |
 | `ORIGIN_REMOTE` | `origin` | Your fork remote. |
@@ -939,7 +939,7 @@ the variables once in your shell.
 Notes:
 
 - Run with a clean working tree — commit or stash local edits first.
-- PRs opened from `main` to upstream `dev` update automatically when the script
+- PRs opened from `mine` to upstream `dev` update automatically when the script
   force-pushes. Commits already merged upstream are dropped by `git rebase`
   (patch-id match), so no manual cleanup is needed after a merge.
 - On conflicts the script stops: resolve them, run `git rebase --continue`, then
@@ -948,7 +948,7 @@ Notes:
   regularly means rebase only replays a handful of commits, and each commit can
   still become its own PR. Use `git commit --fixup <sha>` plus
   `git rebase -i --autosquash` to tidy up while working.
-- If branch protection on your fork blocks the force-push to `main`, set
+- If branch protection on your fork blocks the force-push to `mine`, set
   `MY_BRANCH` to an unprotected branch instead.
 
 ---

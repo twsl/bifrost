@@ -4,11 +4,11 @@
 set -euo pipefail
 
 # Override any of these as environment variables, e.g.:
-#   UPSTREAM_BRANCH=dev MY_BRANCH=main scripts/sync-fork.sh
+#   MY_BRANCH=main scripts/sync-fork.sh
 UPSTREAM_REMOTE="${UPSTREAM_REMOTE:-upstream}"
 ORIGIN_REMOTE="${ORIGIN_REMOTE:-origin}"
 UPSTREAM_BRANCH="${UPSTREAM_BRANCH:-dev}"
-MY_BRANCH="${MY_BRANCH:-main}"
+MY_BRANCH="${MY_BRANCH:-mine}"
 MIRROR_BRANCH="${MIRROR_BRANCH:-mirror}"
 
 die() {
