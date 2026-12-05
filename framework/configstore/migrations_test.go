@@ -6262,6 +6262,15 @@ func TestMigrationAddModelRoutersTable(t *testing.T) {
 	require.True(t, db.Migrator().HasTable(&tables.TableModelRouter{}))
 }
 
+// TestMigrationAddCircuitBreakerConfigTable pins that the migration creates the
+// single-row policy table and is safe to run again.
+func TestMigrationAddCircuitBreakerConfigTable(t *testing.T) {
+	db := setupComplexityExemplarMigrationDB(t)
+	require.NoError(t, migrationAddCircuitBreakerConfigTable(context.Background(), db, testMigrationLogger))
+	require.NoError(t, migrationAddCircuitBreakerConfigTable(context.Background(), db, testMigrationLogger), "it runs once")
+	require.True(t, db.Migrator().HasTable(&tables.TableCircuitBreakerConfig{}))
+}
+
 // setupContentLoggingColumnsTestDB creates an in-memory SQLite database holding every table that
 // carries a disable_content_logging column, each in its shape before the column existed. Built by
 // hand because GORM's SQLite DropColumn reports success without dropping anything.

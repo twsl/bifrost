@@ -45,7 +45,13 @@ const configContentJSON = `"client": {"log_retention_days": 11},
 	"model_routers": [{"id": "support", "name": "Support",
 		"keywords": {"simple_keywords": ["hello"], "medium_keywords": ["refactor"], "complex_keywords": ["design"]}}],
 	"datasheet_overrides": [{"provider": "openai", "model": "gpt-4o", "mode": "chat", "pricing_patch": {"input_cost_per_token": 0.000001}}],
-	"feature_flags": {"flags": {"config-content-flag": {"enabled": true}}}`
+	"feature_flags": {"flags": {"config-content-flag": {"enabled": true}}},
+	"circuit_breaker_config": {"policies": [{
+		"name": "cb-content", "enabled": true,
+		"primary_provider": "azure", "primary_model": "gpt-4o-ptu",
+		"fallback_provider": "azure", "fallback_model": "gpt-4o-paygo",
+		"condition": {"operator": "OR", "signals": [{"source": "response_header", "header_name": "X-Spill"}]}
+	}]}`
 
 // TestConfigJSONContentPerMode pins, in one place, which config.json content kinds each mode
 // loads. With a config store every kind does, through the database. Without one only providers
@@ -108,6 +114,11 @@ func TestConfigJSONContentPerMode(t *testing.T) {
 		require.NoError(t, err, "%s: feature flags load in both modes", tc.mode)
 		require.True(t, flag.Enabled, tc.mode)
 		require.Equal(t, featureflags.SourceFile, flag.Source, tc.mode)
+
+		policies := tc.config.CircuitBreakerConfig
+		require.NotNil(t, policies, "%s: circuit breaker policies load in both modes", tc.mode)
+		require.Len(t, policies.Policies, 1, tc.mode)
+		require.Equal(t, "cb-content", policies.Policies[0].Name, tc.mode)
 
 		require.Nil(t, tc.config.boot, "%s: the boot struct is dropped once the live store is loaded", tc.mode)
 		settings := tc.config.LiveStore.Singletons

@@ -16,14 +16,14 @@ import (
 
 // VirtualKeyQueryParams holds pagination, filtering, and search parameters for virtual key queries.
 type VirtualKeyQueryParams struct {
-	Limit                              int
-	Offset                             int
-	Search                             string
-	CustomerID                         string
-	TeamID                             string
-	BusinessUnitID                     string // Enterprise-only owner kind; a key names at most one owner, so it ORs with the other two
-	UserID                             string // Enterprise-only: filters to VKs assigned to this user; matches nothing in OSS
-	SortBy                             string // name, created_at, status (default: created_at); the budget_* and rate_limit_* usage sorts are ordered by the HTTP handler, the store treats them as the default
+	Limit          int
+	Offset         int
+	Search         string
+	CustomerID     string
+	TeamID         string
+	BusinessUnitID string // Enterprise-only owner kind; a key names at most one owner, so it ORs with the other two
+	UserID         string // Enterprise-only: filters to VKs assigned to this user; matches nothing in OSS
+	SortBy         string // name, created_at, status (default: created_at); the budget_* and rate_limit_* usage sorts are ordered by the HTTP handler, the store treats them as the default
 
 	Order                              string // asc, desc (default: asc)
 	Export                             bool   // When true, skip default pagination limits (caller controls limit)
@@ -301,6 +301,10 @@ type ConfigStore interface {
 	// removing its Register() call in code.
 	ListFeatureFlags(ctx context.Context) ([]tables.TableFeatureFlag, error)
 	UpsertFeatureFlag(ctx context.Context, id string, enabled bool, updatedAt int64) error
+
+	// Circuit breaker policies: one stored document, replaced as a whole by the admin API.
+	GetCircuitBreakerConfig(ctx context.Context) (*CircuitBreakerConfig, error)
+	SetCircuitBreakerConfig(ctx context.Context, config *CircuitBreakerConfig) error
 
 	// Provider config CRUD
 	// UpdateProvidersConfig upserts providers and, for each provider with an entry in keys, its keys

@@ -220,6 +220,10 @@ type bootConfig struct {
 	// modelRouters is config.json's model routers, set by syncModelRoutersFromFile. Skipped without a
 	// config store.
 	modelRouters []configstore.ModelRouter
+	// circuitBreaker is config.json's circuit breaker policies, set by
+	// initCircuitBreaker; the plugin applies them to its own live-store table in
+	// both modes, so this is never loaded as a collection.
+	circuitBreaker *configstore.CircuitBreakerConfig
 	// datasheetOverrides is config.json's datasheet overrides, set by
 	// loadDatasheetOverridesFromFile; the model catalog applies them in both modes.
 	datasheetOverrides []DatasheetOverrideFileConfig

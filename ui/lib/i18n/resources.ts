@@ -7,6 +7,7 @@ import modelsEn from "@/locales/en/models.json";
 import mcpEn from "@/locales/en/mcp.json";
 import governanceEn from "@/locales/en/governance.json";
 import configEn from "@/locales/en/config.json";
+import twslEn from "@/app/twsl/locales/en/twsl.json";
 
 export const NAMESPACES = [
 	"common",
@@ -17,6 +18,7 @@ export const NAMESPACES = [
 	"mcp",
 	"governance",
 	"config",
+	"twsl",
 	...ENTERPRISE_NAMESPACES,
 ] as const;
 
@@ -34,6 +36,7 @@ export const resources = {
 		mcp: mcpEn,
 		governance: governanceEn,
 		config: configEn,
+		twsl: twslEn,
 	},
 } as const;
 

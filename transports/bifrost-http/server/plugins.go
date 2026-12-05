@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/plugins/circuitbreaker"
 	"github.com/maximhq/bifrost/plugins/compat"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/plugins/logging"
@@ -154,6 +155,9 @@ func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifro
 		}
 		governancePlugin.StartResetWorkers(ctx)
 		return governancePlugin, nil
+
+	case circuitbreaker.PluginName:
+		return circuitbreaker.Init(ctx, bifrostConfig.CircuitBreakerConfig, logger, bifrostConfig.ConfigStore, bifrostConfig.LiveStore)
 
 	case routing.PluginName:
 		routingConfig, err := MarshalPluginConfig[routing.Config](pluginConfig)
@@ -330,6 +334,12 @@ func (s *BifrostHTTPServer) loadBuiltinPlugins(ctx context.Context) error {
 		s.markPluginDisabled(routing.PluginName)
 	}
 	s.Config.SetPluginOrderInfo(routing.PluginName, builtinPlacement, schemas.Ptr(5))
+
+	// 5a. Circuit breaker. Registered like the other built-ins so it gets the
+	// normal plugin status and routing order; it redirects the provider a rule
+	// or the governance load balancer just chose.
+	s.registerPluginWithStatus(ctx, circuitbreaker.PluginName, nil, nil, false)
+	s.Config.SetPluginOrderInfo(circuitbreaker.PluginName, builtinPlacement, schemas.Ptr(6))
 
 	// 6. OTEL (if configured in PluginConfigs)
 	otelConfig := s.getPluginConfig(otel.PluginName)

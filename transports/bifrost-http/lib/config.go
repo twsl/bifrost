@@ -53,6 +53,7 @@ import (
 	"github.com/maximhq/bifrost/framework/openapimcp"
 	plugins "github.com/maximhq/bifrost/framework/plugins"
 	"github.com/maximhq/bifrost/framework/vectorstore"
+	"github.com/maximhq/bifrost/plugins/circuitbreaker"
 	"github.com/maximhq/bifrost/plugins/compat"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/plugins/logging"
@@ -157,6 +158,7 @@ var builtinPluginNames = []string{
 	maxim.PluginName,
 	routing.PluginName,
 	modelsdevpricing.PluginName,
+	circuitbreaker.PluginName,
 }
 
 func GetBuiltinPluginNames() []string {
@@ -178,6 +180,7 @@ var fixedBuiltinPluginNames = []string{
 	prompts.PluginName,
 	compat.PluginName,
 	modelcatalogresolver.PluginName,
+	circuitbreaker.PluginName,
 }
 
 // IsFixedBuiltinPlugin reports whether name is a built-in plugin the plugins API may not create,
@@ -282,6 +285,7 @@ type ConfigData struct {
 	Relays             []*schemas.RelayConfig                `json:"relays,omitempty"`
 	DatasheetOverrides []DatasheetOverrideFileConfig         `json:"datasheet_overrides,omitempty"`
 	ModelRouters       []configstore.ModelRouter             `json:"model_routers,omitempty"`
+	CircuitBreaker     *configstore.CircuitBreakerConfig     `json:"circuit_breaker_config,omitempty"`
 	Governance         *configstore.GovernanceConfig         `json:"governance,omitempty"`
 	VectorStoreConfig  *vectorstore.Config                   `json:"vector_store,omitempty"`
 	ConfigStoreConfig  *configstore.Config                   `json:"config_store,omitempty"`
@@ -561,6 +565,8 @@ func (cd *ConfigData) sectionPresent(name string) bool {
 		return cd.DatasheetOverrides != nil
 	case "model_routers":
 		return cd.ModelRouters != nil
+	case "circuit_breaker_config":
+		return cd.CircuitBreaker != nil
 	case "governance":
 		return cd.Governance != nil
 	case "plugins":
@@ -641,33 +647,34 @@ func (cd *ConfigData) UnmarshalJSON(data []byte) error {
 
 	// First, unmarshal into a temporary struct to get all fields except the complex configs
 	type TempConfigData struct {
-		Version            int                            `json:"version,omitempty"`
-		EnvLabel           string                         `json:"env_label,omitempty"`
-		DisableOnboarding  *bool                          `json:"disable_onboarding,omitempty"`
-		SourceOfTruth      string                         `json:"source_of_truth,omitempty"`
-		FrameworkConfig    json.RawMessage                `json:"framework,omitempty"`
-		Server             *ServerConfig                  `json:"server,omitempty"`
-		Client             *configstore.ClientConfig      `json:"client"`
-		EncryptionKey      *schemas.SecretVar             `json:"encryption_key"`
-		AuthConfig         *configstore.AuthConfig        `json:"auth_config,omitempty"`
-		SetupToken         *schemas.SecretVar             `json:"setup_token,omitempty"`
-		Providers          map[string]providerFileEntry   `json:"providers"`
-		MCP                *MCPFileConfig                 `json:"mcp,omitempty"`
-		Webhooks           []*WebhookEndpointConfig       `json:"webhooks,omitempty"`
-		Agents             []*AgentRegistrationFileConfig `json:"agents,omitempty"`
-		Relays             []*schemas.RelayConfig         `json:"relays,omitempty"`
-		DatasheetOverrides []DatasheetOverrideFileConfig  `json:"datasheet_overrides,omitempty"`
-		ModelRouters       []configstore.ModelRouter      `json:"model_routers,omitempty"`
-		Governance         *configstore.GovernanceConfig  `json:"governance,omitempty"`
-		VectorStoreConfig  json.RawMessage                `json:"vector_store,omitempty"`
-		ConfigStoreConfig  json.RawMessage                `json:"config_store,omitempty"`
-		LogsStoreConfig    json.RawMessage                `json:"logs_store,omitempty"`
-		Plugins            []*schemas.PluginConfig        `json:"plugins,omitempty"`
-		WebSocket          *schemas.WebSocketConfig       `json:"websocket,omitempty"`
-		FeatureFlags       *FeatureFlagsFileConfig        `json:"feature_flags,omitempty"`
-		ProxyConfig        *GlobalProxyFileConfig         `json:"proxy_config,omitempty"`
-		Warp               *WarpFileConfig                `json:"warp,omitempty"`
-		SkillsRegistry     *SkillsRegistryConfig          `json:"skills_registry,omitempty"`
+		Version            int                               `json:"version,omitempty"`
+		EnvLabel           string                            `json:"env_label,omitempty"`
+		DisableOnboarding  *bool                             `json:"disable_onboarding,omitempty"`
+		SourceOfTruth      string                            `json:"source_of_truth,omitempty"`
+		FrameworkConfig    json.RawMessage                   `json:"framework,omitempty"`
+		Server             *ServerConfig                     `json:"server,omitempty"`
+		Client             *configstore.ClientConfig         `json:"client"`
+		EncryptionKey      *schemas.SecretVar                `json:"encryption_key"`
+		AuthConfig         *configstore.AuthConfig           `json:"auth_config,omitempty"`
+		SetupToken         *schemas.SecretVar                `json:"setup_token,omitempty"`
+		Providers          map[string]providerFileEntry      `json:"providers"`
+		MCP                *MCPFileConfig                    `json:"mcp,omitempty"`
+		Webhooks           []*WebhookEndpointConfig          `json:"webhooks,omitempty"`
+		Agents             []*AgentRegistrationFileConfig    `json:"agents,omitempty"`
+		Relays             []*schemas.RelayConfig            `json:"relays,omitempty"`
+		DatasheetOverrides []DatasheetOverrideFileConfig     `json:"datasheet_overrides,omitempty"`
+		ModelRouters       []configstore.ModelRouter         `json:"model_routers,omitempty"`
+		CircuitBreaker     *configstore.CircuitBreakerConfig `json:"circuit_breaker_config,omitempty"`
+		Governance         *configstore.GovernanceConfig     `json:"governance,omitempty"`
+		VectorStoreConfig  json.RawMessage                   `json:"vector_store,omitempty"`
+		ConfigStoreConfig  json.RawMessage                   `json:"config_store,omitempty"`
+		LogsStoreConfig    json.RawMessage                   `json:"logs_store,omitempty"`
+		Plugins            []*schemas.PluginConfig           `json:"plugins,omitempty"`
+		WebSocket          *schemas.WebSocketConfig          `json:"websocket,omitempty"`
+		FeatureFlags       *FeatureFlagsFileConfig           `json:"feature_flags,omitempty"`
+		ProxyConfig        *GlobalProxyFileConfig            `json:"proxy_config,omitempty"`
+		Warp               *WarpFileConfig                   `json:"warp,omitempty"`
+		SkillsRegistry     *SkillsRegistryConfig             `json:"skills_registry,omitempty"`
 	}
 
 	var temp TempConfigData
@@ -700,6 +707,7 @@ func (cd *ConfigData) UnmarshalJSON(data []byte) error {
 	cd.Relays = temp.Relays
 	cd.DatasheetOverrides = temp.DatasheetOverrides
 	cd.ModelRouters = temp.ModelRouters
+	cd.CircuitBreaker = temp.CircuitBreaker
 	cd.Governance = temp.Governance
 	cd.Plugins = temp.Plugins
 	cd.WebSocket = temp.WebSocket
@@ -911,6 +919,11 @@ type Config struct {
 	// layered overrides (DB then file). May be wired with a SyncDelegate
 	// by enterprise for cluster-wide gossip.
 	FeatureFlags *featureflags.Store
+
+	// CircuitBreakerConfig is the resolved policy document from config.json or
+	// the config store. The circuit breaker plugin hydrates it during its own
+	// init, like the governance plugin does with its config.
+	CircuitBreakerConfig *configstore.CircuitBreakerConfig
 
 	// Catalog managers
 	ModelCatalog *modelcatalog.ModelCatalog
@@ -1396,6 +1409,11 @@ func LoadConfig(ctx context.Context, configDirPath string) (*Config, error) {
 	}
 	// 12a. Feature flags, kept in the live store (nothing reads them before the server starts)
 	if err := initFeatureFlags(ctx, config, &configData); err != nil {
+		return nil, err
+	}
+	// 12b. Circuit breaker: the config.json section owns the policy document;
+	// the plugin hydrates it when the server initializes built-in plugins.
+	if err := loadCircuitBreakerConfig(ctx, config, &configData, logger); err != nil {
 		return nil, err
 	}
 	if err := initFrameworkConfig(ctx, config, &configData); err != nil {
@@ -9450,6 +9468,35 @@ func initFeatureFlags(ctx context.Context, config *Config, configData *ConfigDat
 			store.ApplyFile(id, val.Enabled)
 		}
 	}
+	return nil
+}
+
+// loadCircuitBreakerConfig resolves the policy document from config.json (or
+// the config store) and keeps it on Config for the plugin to hydrate during
+// its own init in the server, as the governance config is handed to its plugin.
+// A failed config-store read is logged and falls back to the file's policies
+// rather than blocking boot.
+func loadCircuitBreakerConfig(ctx context.Context, config *Config, configData *ConfigData, logger schemas.Logger) error {
+	if config.boot != nil {
+		config.boot.circuitBreaker = configData.CircuitBreaker
+	}
+	resolved := configData.CircuitBreaker
+	if config.ConfigStore != nil {
+		if resolved != nil {
+			if err := config.ConfigStore.SetCircuitBreakerConfig(ctx, resolved); err != nil {
+				return fmt.Errorf("failed to sync circuit breaker policies: %w", err)
+			}
+		}
+		stored, err := config.ConfigStore.GetCircuitBreakerConfig(ctx)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("[circuit-breaker] hydrate from configstore failed: %v", err)
+			}
+		} else {
+			resolved = stored
+		}
+	}
+	config.CircuitBreakerConfig = resolved
 	return nil
 }
 
