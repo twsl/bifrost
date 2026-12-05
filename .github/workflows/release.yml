@@ -55,6 +55,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          file: ./transports/Dockerfile
           push: true
           tags: ${{ steps.docker-meta.outputs.tags }}
           labels: ${{ steps.docker-meta.outputs.labels }}
