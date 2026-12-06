@@ -39,6 +39,7 @@
 		"oauthGrants": "OAuth Grants",
 		"mcpSettings": "MCP Settings",
 		"plugins": "Plugins",
+		"pluginLogs": "Plugin Logs",
 		"alerting": "Alerting",
 		"channels": "Channels",
 		"rules": "Rules",

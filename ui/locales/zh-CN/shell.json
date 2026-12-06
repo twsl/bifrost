@@ -39,6 +39,7 @@
 		"oauthGrants": "OAuth 授权",
 		"mcpSettings": "MCP 设置",
 		"plugins": "插件",
+		"pluginLogs": "插件日志",
 		"alerting": "告警",
 		"channels": "通知渠道",
 		"rules": "规则",

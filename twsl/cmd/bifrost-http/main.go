@@ -21,6 +21,7 @@ import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/profiling"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	"github.com/twsl/bifrost/twsl/boot"
+	"github.com/twsl/bifrost/twsl/pluginlogs"
 )
 
 // Version is the edition build version; the build target overrides it with
@@ -55,9 +56,17 @@ func main() {
 
 	logger.SetOutputType(schemas.LoggerOutputType(server.LogOutputStyle))
 	logger.SetLevel(schemas.LogLevel(server.LogLevel))
-	lib.SetLogger(logger)
-	bifrostServer.SetLogger(logger)
-	handlers.SetLogger(logger)
+
+	// The built-in plugins receive the transport logger from SetLogger. Wrapping
+	// it here captures their lines by prefix without changing the transport;
+	// edition plugins get a logger wrapped with their own name in boot.
+	capture := pluginlogs.New(0)
+	pluginlogs.Configure(capture)
+	capture.RegisterPrefix("models.dev pricing sync:", "models-dev-pricing")
+	observed := pluginlogs.PrefixLogger(logger, capture)
+	lib.SetLogger(observed)
+	bifrostServer.SetLogger(observed)
+	handlers.SetLogger(observed)
 
 	pprofServer := profiling.Start()
 	ctx := context.Background()

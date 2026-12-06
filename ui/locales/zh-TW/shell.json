@@ -39,6 +39,7 @@
 		"oauthGrants": "OAuth 授權",
 		"mcpSettings": "MCP 設定",
 		"plugins": "外掛",
+		"pluginLogs": "外掛程式記錄",
 		"alerting": "告警",
 		"channels": "通知渠道",
 		"rules": "規則",

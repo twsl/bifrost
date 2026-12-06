@@ -252,6 +252,14 @@ export function useNavItems(): NavItem[] {
 						hasAccess: hasRelayLogsAccess,
 					},
 					{
+						id: "observability.plugin-logs",
+						title: t("nav.pluginLogs"),
+						url: "/twsl/workspace/plugin-logs",
+						icon: Puzzle,
+						enterpriseOnly: true,
+						hasAccess: hasPluginsAccess,
+					},
+					{
 						id: "observability.connectors",
 						title: t("nav.connectors"),
 						url: "/workspace/observability",

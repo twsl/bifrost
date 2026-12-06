@@ -48,6 +48,18 @@
 	      "saving": "Saving..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "Plugin Logs",
+		"description": "Log lines written by the gateway plugins, with per-request plugin logs below.",
+		"refresh": "Refresh",
+		"searchPlaceholder": "Search messages",
+		"customOnly": "Custom plugins only",
+		"custom": "Custom",
+		"captured": "Captured plugin output",
+		"requests": "Request plugin logs (last 24 hours)",
+		"loading": "Loading plugin logs…",
+		"empty": "No plugin log entries yet."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "Reroute requests to a fallback when a provider shows signs of degradation.",

@@ -39,6 +39,7 @@
 		"oauthGrants": "OAuth-Freigaben",
 		"mcpSettings": "MCP-Einstellungen",
 		"plugins": "Erweiterungen",
+		"pluginLogs": "Plugin-Protokolle",
 		"alerting": "Alarmierung",
 		"channels": "Kanäle",
 		"rules": "Regeln",

@@ -48,6 +48,18 @@
 	      "saving": "保存中..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "プラグインログ",
+		"description": "ゲートウェイプラグインが書き込んだログ行です。下にリクエストごとのプラグインログが表示されます。",
+		"refresh": "更新",
+		"searchPlaceholder": "メッセージを検索",
+		"customOnly": "カスタムプラグインのみ",
+		"custom": "カスタム",
+		"captured": "キャプチャしたプラグイン出力",
+		"requests": "リクエストごとのプラグインログ（過去24時間）",
+		"loading": "プラグインログを読み込み中…",
+		"empty": "プラグインログはまだありません。"
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "プロバイダーに劣化の兆候が見られた場合に、リクエストをフォールバックへ切り替えます。",

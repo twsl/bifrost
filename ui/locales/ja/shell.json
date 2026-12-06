@@ -39,6 +39,7 @@
 		"oauthGrants": "OAuth グラント",
 		"mcpSettings": "MCP 設定",
 		"plugins": "プラグイン",
+		"pluginLogs": "プラグインログ",
 		"alerting": "アラート",
 		"channels": "チャネル",
 		"rules": "ルール",

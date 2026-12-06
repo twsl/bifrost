@@ -39,6 +39,7 @@
 		"oauthGrants": "Concessões OAuth",
 		"mcpSettings": "Definições MCP",
 		"plugins": "Plug-ins",
+		"pluginLogs": "Registros de plugins",
 		"alerting": "Alertas",
 		"channels": "Canais",
 		"rules": "Regras",

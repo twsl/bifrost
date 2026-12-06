@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fasthttp/router"
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/providers/opencode"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -17,6 +19,7 @@ import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
+	"github.com/twsl/bifrost/twsl/pluginlogs"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
@@ -95,6 +98,39 @@ func TestNewRegistersEditionPlugins(t *testing.T) {
 	}
 	if e.plugins[4].name != opencodesession.PluginName {
 		t.Fatalf("fifth plugin = %s, want %s", e.plugins[4].name, opencodesession.PluginName)
+	}
+}
+
+func TestPluginNamesExposesEditionPluginsAsCustom(t *testing.T) {
+	names := New().PluginNames()
+	want := []string{
+		rotation.PluginName,
+		cliproxyapi.PluginName,
+		circuitbreaker.PluginName,
+		usagebudget.PluginName,
+		opencodesession.PluginName,
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("PluginNames() = %v, want %v", names, want)
+	}
+}
+
+func TestRegisterRoutesInstallsPluginLogsEndpoint(t *testing.T) {
+	edition := &Edition{
+		logs:   pluginlogs.New(1),
+		server: &bifrostServer.BifrostHTTPServer{Config: &lib.Config{}},
+	}
+	r := router.New()
+	edition.RegisterRoutes(r)
+
+	found := false
+	for _, path := range r.List()["GET"] {
+		if path == "/api/plugin-logs" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("GET /api/plugin-logs was not registered: %v", r.List()["GET"])
 	}
 }
 

@@ -39,6 +39,7 @@
 		"oauthGrants": "OAuth 권한 부여",
 		"mcpSettings": "MCP 설정",
 		"plugins": "플러그인",
+		"pluginLogs": "플러그인 로그",
 		"alerting": "알림",
 		"channels": "채널",
 		"rules": "규칙",

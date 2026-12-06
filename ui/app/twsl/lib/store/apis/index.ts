@@ -2,6 +2,7 @@
 // so every edition endpoint is injected into baseApi before first use.
 import "./circuitBreakerApi";
 import "./rotationGroupsApi";
+import "./pluginLogsApi";
 
 export const scimApi = null;
 export const guardrailsApi = null;
@@ -25,3 +26,4 @@ export {
 	useUpdateRotationGroupMutation,
 	useDeleteRotationGroupMutation,
 } from "./rotationGroupsApi";
+export { useGetPluginLogsQuery } from "./pluginLogsApi";

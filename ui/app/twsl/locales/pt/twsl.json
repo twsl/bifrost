@@ -48,6 +48,18 @@
 	      "saving": "Salvando..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "Registros de plugins",
+		"description": "Linhas de registro gravadas pelos plugins do gateway, com os registros por solicitação abaixo.",
+		"refresh": "Atualizar",
+		"searchPlaceholder": "Pesquisar mensagens",
+		"customOnly": "Apenas plugins personalizados",
+		"custom": "Personalizado",
+		"captured": "Saída capturada dos plugins",
+		"requests": "Registros de plugins por solicitação (últimas 24 horas)",
+		"loading": "Carregando registros de plugins…",
+		"empty": "Ainda não há entradas de registro de plugins."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "Redirecionar solicitações para um fallback quando um provedor mostra sinais de degradação.",

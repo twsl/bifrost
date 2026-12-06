@@ -17,6 +17,7 @@ import (
 	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
 	"github.com/twsl/bifrost/twsl/migrations"
+	"github.com/twsl/bifrost/twsl/pluginlogs"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
@@ -93,7 +94,7 @@ func newCircuitBreaker(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin
 			}
 		}
 	}
-	return circuitbreaker.Init(ctx, seed, nil, cfg.ConfigStore, cfg.LiveStore)
+	return circuitbreaker.Init(ctx, seed, pluginlogs.Wrap(circuitbreaker.PluginName, logger), cfg.ConfigStore, cfg.LiveStore)
 }
 
 var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
@@ -119,6 +120,7 @@ type Edition struct {
 	usageBudget *usagebudget.Plugin
 	rotation    *rotation.Plugin
 	server      *bifrostServer.BifrostHTTPServer
+	logs        *pluginlogs.Store
 	// suppressed holds entries hidden from the OSS loader during boot, keyed by
 	// plugin name and valued with the stored enabled state. Only those entries
 	// are restored after LoadPlugins, so an explicit disable stays disabled.
@@ -127,14 +129,21 @@ type Edition struct {
 
 // New builds the edition.
 func New() *Edition {
-	e := &Edition{}
+	logs := pluginlogs.Default()
+	if logs == nil {
+		logs = pluginlogs.New(0)
+		pluginlogs.Configure(logs)
+	}
+	e := &Edition{logs: logs}
 	// Rotation groups rewrite a rotating rule's chain. It must run after the
 	// OSS routing plugin (builtin) and before the TWSL health gates, which
 	// filter individual members in their PreLLMHooks.
 	e.register(rotation.PluginName, newRotationGroups, schemas.PluginPlacementPostBuiltin, 10)
 	// CLIProxyAPI adapter: compiled in, post-builtin like telemetry. Its factory
 	// skips it when there is no config store or config.json disables it.
-	e.register(cliproxyapi.PluginName, cliproxyapi.New, schemas.PluginPlacementPostBuiltin, 10)
+	e.register(cliproxyapi.PluginName, func(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+		return cliproxyapi.NewWithLogger(ctx, cfg, pluginlogs.Wrap(cliproxyapi.PluginName, logger))
+	}, schemas.PluginPlacementPostBuiltin, 10)
 	// Circuit breaker: compiled in, post-builtin like the other edition plugin.
 	// Its seed policies come from its config.json plugin entry.
 	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
@@ -206,6 +215,16 @@ func (e *Edition) BeforePlugins(ctx context.Context, s *bifrostServer.BifrostHTT
 // pre_builtin only when the plugin must run before governance/routing.
 func (e *Edition) register(name string, factory PluginFactory, placement schemas.PluginPlacement, order int) {
 	e.plugins = append(e.plugins, pluginRegistration{name: name, factory: factory, placement: placement, order: order})
+}
+
+// PluginNames lists the compiled-in edition plugins. They have no config-store
+// row, so the plugin log viewer uses this list to mark their lines as custom.
+func (e *Edition) PluginNames() []string {
+	names := make([]string, 0, len(e.plugins))
+	for _, reg := range e.plugins {
+		names = append(names, reg.name)
+	}
+	return names
 }
 
 // AfterPlugins installs the edition's plugins into the OSS config after the OSS
@@ -298,7 +317,14 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 	cb, err := twslhandlers.NewCircuitBreakerHandler(twslhandlers.NewManager(e.server), e.server.Config.ConfigStore)
 	if err != nil {
 		logger.Error("circuit breaker handler not created: %v", err)
+	} else {
+		cb.RegisterRoutes(r, middlewares...)
+	}
+
+	pluginLogs, err := twslhandlers.NewPluginLogsHandler(e.logs, e.PluginNames())
+	if err != nil {
+		logger.Error("plugin logs handler not created: %v", err)
 		return
 	}
-	cb.RegisterRoutes(r, middlewares...)
+	pluginLogs.RegisterRoutes(r, middlewares...)
 }

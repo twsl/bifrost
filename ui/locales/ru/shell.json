@@ -39,6 +39,7 @@
 		"oauthGrants": "Выдачи OAuth",
 		"mcpSettings": "Настройки MCP",
 		"plugins": "Плагины",
+		"pluginLogs": "Журналы плагинов",
 		"alerting": "Оповещения",
 		"channels": "Каналы",
 		"rules": "Правила",
