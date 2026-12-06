@@ -34,9 +34,15 @@ func New(_ context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
 	if cfg.ConfigStore == nil {
 		return nil, nil
 	}
-	pluginConfig, err := server.MarshalPluginConfig[Config](configValue)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal %s plugin config: %w", PluginName, err)
+	// The adapter has no operator-supplied settings, so an absent entry (or an
+	// entry with no config object) uses the empty config rather than failing boot.
+	var pluginConfig *Config
+	if configValue != nil {
+		var err error
+		pluginConfig, err = server.MarshalPluginConfig[Config](configValue)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal %s plugin config: %w", PluginName, err)
+		}
 	}
 	return Init(pluginConfig, bifrost.NewDefaultLogger(schemas.LogLevelInfo), cfg.ConfigStore, cfg.ModelCatalog)
 }

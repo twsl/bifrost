@@ -109,3 +109,29 @@ func TestFactoryBuildsAdapterWithConfigEntry(t *testing.T) {
 		t.Fatalf("plugin = %v, want %s", plugin, PluginName)
 	}
 }
+
+func TestFactoryBuildsAdapterWithoutConfigEntry(t *testing.T) {
+	plugin, err := New(t.Context(), &lib.Config{ConfigStore: &fakeStore{}})
+	if err != nil {
+		t.Fatalf("New without a config entry: %v", err)
+	}
+	if plugin == nil || plugin.GetName() != PluginName {
+		t.Fatalf("plugin = %v, want %s", plugin, PluginName)
+	}
+}
+
+func TestFactoryBuildsAdapterWithEmptyConfigEntry(t *testing.T) {
+	cfg := &lib.Config{
+		ConfigStore: &fakeStore{},
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name: PluginName, Enabled: true,
+		}},
+	}
+	plugin, err := New(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("New with an empty config entry: %v", err)
+	}
+	if plugin == nil || plugin.GetName() != PluginName {
+		t.Fatalf("plugin = %v, want %s", plugin, PluginName)
+	}
+}
