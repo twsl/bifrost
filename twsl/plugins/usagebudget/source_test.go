@@ -1,0 +1,413 @@
+package usagebudget
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/maximhq/bifrost/core/schemas"
+)
+
+func mustParseTime(t *testing.T, value string) time.Time {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		t.Fatalf("parse test time %q: %v", value, err)
+	}
+	return parsed
+}
+
+type expectedWindow struct {
+	name       string
+	used       float64
+	limit      float64
+	unit       string
+	status     string
+	resetAt    time.Time
+	resetAfter time.Duration
+}
+
+func checkWindows(t *testing.T, got []Window, want []expectedWindow, start time.Time) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d windows (%+v), want %d", len(got), got, len(want))
+	}
+	for i, expected := range want {
+		window := got[i]
+		if window.Name != expected.name || window.Used != expected.used || window.Limit != expected.limit ||
+			window.Unit != expected.unit || window.Status != expected.status {
+			t.Errorf("window %d = %+v, want %+v", i, window, expected)
+		}
+		switch {
+		case !expected.resetAt.IsZero():
+			if !window.ResetAt.Equal(expected.resetAt) {
+				t.Errorf("window %q ResetAt = %v, want %v", window.Name, window.ResetAt, expected.resetAt)
+			}
+		case expected.resetAfter > 0:
+			delta := window.ResetAt.Sub(start.Add(expected.resetAfter))
+			if delta < -2*time.Second || delta > 2*time.Second {
+				t.Errorf("window %q ResetAt = %v, want about %v", window.Name, window.ResetAt, start.Add(expected.resetAfter))
+			}
+		case !window.ResetAt.IsZero():
+			t.Errorf("window %q ResetAt = %v, want zero", window.Name, window.ResetAt)
+		}
+	}
+}
+
+func testServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func assertBearer(t *testing.T, request *http.Request, want string) {
+	t.Helper()
+	if got := request.Header.Get("Authorization"); got != "Bearer "+want {
+		t.Errorf("Authorization = %q, want %q", got, "Bearer "+want)
+	}
+}
+
+func TestOpenCodeFetch(t *testing.T) {
+	const fixedReset = "2026-12-06T00:00:00Z"
+	resetAt, err := time.Parse(time.RFC3339, fixedReset)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		body string
+		want []expectedWindow
+	}{
+		{
+			name: "usage object with percent and used/limit windows",
+			body: `{"usage":{"rolling":{"status":"ok","percent":3,"resetsAt":"2026-12-06T00:00:00Z"},"weekly":{"status":"ok","used":8.42,"limit":12,"unit":"dollars","resetInSec":3600},"monthly":{"status":"ok","used":50,"limit":100}}}`,
+			want: []expectedWindow{
+				{name: "rolling", used: 3, limit: 100, unit: "percent", status: "ok", resetAt: resetAt},
+				{name: "weekly", used: 8.42, limit: 12, unit: "dollars", status: "ok", resetAfter: time.Hour},
+				{name: "monthly", used: 50, limit: 100, unit: "dollars", status: "ok"},
+			},
+		},
+		{
+			name: "rate-limited rolling window keeps its status and reset time",
+			body: `{"usage":{"rolling":{"status":"rate-limited","percent":100,"resetsAt":"2026-08-18T06:15:07.176Z"},"weekly":{"status":"ok","percent":40,"resetsAt":"2026-08-24T00:00:00.176Z"},"monthly":{"status":"ok","percent":20,"resetsAt":"2026-09-13T04:31:52.176Z"}}}`,
+			want: []expectedWindow{
+				{name: "rolling", used: 100, limit: 100, unit: "percent", status: "rate-limited", resetAt: mustParseTime(t, "2026-08-18T06:15:07.176Z")},
+				{name: "weekly", used: 40, limit: 100, unit: "percent", status: "ok", resetAt: mustParseTime(t, "2026-08-24T00:00:00.176Z")},
+				{name: "monthly", used: 20, limit: 100, unit: "percent", status: "ok", resetAt: mustParseTime(t, "2026-09-13T04:31:52.176Z")},
+			},
+		},
+		{
+			name: "windows array with legacy resetInSec and percent-only window",
+			body: `{"windows":[{"name":"5-hour","used":8.42,"limit":12,"resetInSec":8100},{"name":"weekly","used":20,"limit":30,"unit":"tokens"},{"name":"monthly","percent":42}]}`,
+			want: []expectedWindow{
+				{name: "5-hour", used: 8.42, limit: 12, unit: "dollars", resetAfter: 8100 * time.Second},
+				{name: "weekly", used: 20, limit: 30, unit: "tokens"},
+				{name: "monthly", used: 42, limit: 100, unit: "percent"},
+			},
+		},
+		{
+			name: "legacy usage fields are ordered rolling weekly monthly",
+			body: `{"monthlyUsage":{"used":3,"limit":6,"unit":"requests"},"rollingUsage":{"used":1,"limit":2},"weeklyUsage":{"percent":5}}`,
+			want: []expectedWindow{
+				{name: "rolling", used: 1, limit: 2, unit: "dollars"},
+				{name: "weekly", used: 5, limit: 100, unit: "percent"},
+				{name: "monthly", used: 3, limit: 6, unit: "requests"},
+			},
+		},
+	}
+
+	source := &opencodeSource{}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/usage" {
+					t.Errorf("path = %q, want /usage", r.URL.Path)
+				}
+				assertBearer(t, r, "oc-secret")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(test.body))
+			})
+
+			start := time.Now()
+			snapshot, err := source.Fetch(context.Background(), Config{
+				Provider: schemas.OpencodeGo,
+				Endpoint: server.URL + "/usage",
+			}, schemas.Key{Value: schemas.SecretVar{Val: "oc-secret"}})
+			if err != nil {
+				t.Fatalf("Fetch() error: %v", err)
+			}
+			if snapshot.Provider != schemas.OpencodeGo || snapshot.Source != "opencode" {
+				t.Errorf("snapshot provider/source = %q/%q", snapshot.Provider, snapshot.Source)
+			}
+			if snapshot.FetchedAt.Before(start) {
+				t.Errorf("FetchedAt = %v, want at least %v", snapshot.FetchedAt, start)
+			}
+			checkWindows(t, snapshot.Windows, test.want, start)
+		})
+	}
+}
+
+func TestDeepSeekFetch(t *testing.T) {
+	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/balance" {
+			t.Errorf("path = %q, want /user/balance", r.URL.Path)
+		}
+		assertBearer(t, r, "ds-secret")
+		_, _ = w.Write([]byte(`{"balance_infos":[{"total_balance":"8.25","granted_balance":"2.5","topped_up_balance":"0","currency":"CNY","is_available":true}]}`))
+	})
+
+	snapshot, err := (&deepseekSource{}).Fetch(context.Background(), Config{
+		Provider: schemas.DeepSeek,
+		BaseURL:  server.URL,
+	}, schemas.Key{Value: schemas.SecretVar{Val: "ds-secret"}})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	if snapshot.Source != "deepseek" || snapshot.Provider != schemas.DeepSeek {
+		t.Errorf("snapshot provider/source = %q/%q", snapshot.Provider, snapshot.Source)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "balance", used: 8.25, unit: "CNY", status: "ok"},
+		{name: "granted", used: 2.5, unit: "CNY", status: "ok"},
+	}, time.Now())
+}
+
+func TestDeepSeekUnavailable(t *testing.T) {
+	server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"balance_infos":[{"total_balance":1,"granted_balance":0,"topped_up_balance":2,"currency":"USD","is_available":false}]}`))
+	})
+	snapshot, err := (&deepseekSource{}).Fetch(context.Background(), Config{BaseURL: server.URL}, schemas.Key{})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "balance", used: 1, unit: "USD", status: "unavailable"},
+		{name: "topped_up", used: 2, unit: "USD", status: "unavailable"},
+	}, time.Now())
+}
+
+func TestPerplexityFetch(t *testing.T) {
+	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Cookie"); got != "__Secure-next-auth.session-token=sess-abc" {
+			t.Errorf("Cookie = %q", got)
+		}
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("Authorization = %q, want none", got)
+		}
+		switch r.URL.Path {
+		case "/rest/pplx-api/v2/groups":
+			_, _ = w.Write([]byte(`{"groups":[{"id":"other","is_default_org":false},{"id":"org-123","is_default_org":true}]}`))
+		case "/rest/pplx-api/v2/groups/org-123":
+			_, _ = w.Write([]byte(`{"customerInfo":{"balance":42.5,"pending_balance":1.25,"spend":{"total_spend":7.75},"auto_top_up_amount":10,"auto_top_up_threshold":5}}`))
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	t.Setenv("BIFROST_TEST_PPLX_COOKIE", "sess-abc")
+	snapshot, err := (&perplexitySource{}).Fetch(context.Background(), Config{
+		Provider:      schemas.Perplexity,
+		BaseURL:       server.URL,
+		SessionCookie: "env.BIFROST_TEST_PPLX_COOKIE",
+	}, schemas.Key{})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	if snapshot.Source != "perplexity" || snapshot.Provider != schemas.Perplexity {
+		t.Errorf("snapshot provider/source = %q/%q", snapshot.Provider, snapshot.Source)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "balance", used: 42.5, unit: "USD"},
+		{name: "auto_top_up_amount", used: 10, unit: "USD"},
+		{name: "auto_top_up_threshold", used: 5, unit: "USD"},
+	}, time.Now())
+}
+
+func TestPerplexityRequiresCookie(t *testing.T) {
+	_, err := (&perplexitySource{}).Fetch(context.Background(), Config{Provider: schemas.Perplexity}, schemas.Key{})
+	if err == nil || !strings.Contains(err.Error(), "session cookie") {
+		t.Fatalf("Fetch() error = %v, want a missing-cookie error", err)
+	}
+}
+
+func TestGenericFetch(t *testing.T) {
+	start := time.Now()
+	resetAt := start.Add(2 * time.Hour).UTC().Format(time.RFC3339)
+
+	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assertBearer(t, r, "generic-secret")
+		_, _ = w.Write([]byte(`{"windows":[{"name":"daily","used":12,"limit":20,"unit":"requests","resetAt":"` + resetAt + `"},{"name":"quota","percent":75,"resetInSec":600}]}`))
+	})
+
+	snapshot, err := (&genericSource{}).Fetch(context.Background(), Config{
+		Provider: schemas.OpenAI,
+		Endpoint: server.URL,
+	}, schemas.Key{Value: schemas.SecretVar{Val: "generic-secret"}})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	if snapshot.Source != "generic" || snapshot.Provider != schemas.OpenAI {
+		t.Errorf("snapshot provider/source = %q/%q", snapshot.Provider, snapshot.Source)
+	}
+	parsedReset, err := time.Parse(time.RFC3339, resetAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "daily", used: 12, limit: 20, unit: "requests", resetAt: parsedReset},
+		{name: "quota", used: 75, limit: 100, unit: "percent", resetAfter: 600 * time.Second},
+	}, start)
+}
+
+func TestFetchNon2xx(t *testing.T) {
+	const keyValue = "never-echo-secret"
+	tests := []struct {
+		name   string
+		source Source
+		config func(string) Config
+	}{
+		{
+			name:   "opencode",
+			source: &opencodeSource{},
+			config: func(url string) Config { return Config{Endpoint: url} },
+		},
+		{
+			name:   "deepseek",
+			source: &deepseekSource{},
+			config: func(url string) Config { return Config{BaseURL: url} },
+		},
+		{
+			name:   "perplexity",
+			source: &perplexitySource{},
+			config: func(url string) Config {
+				return Config{BaseURL: url, SessionCookie: "sess-abc"}
+			},
+		},
+		{
+			name:   "generic",
+			source: &genericSource{},
+			config: func(url string) Config { return Config{Endpoint: url} },
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte("rate limited for " + strings.Repeat("x", 2048)))
+			})
+			_, err := test.source.Fetch(context.Background(), test.config(server.URL), schemas.Key{
+				Value: schemas.SecretVar{Val: keyValue},
+			})
+			if err == nil {
+				t.Fatal("Fetch() error = nil, want status error")
+			}
+			for _, want := range []string{"429", "rate limited", "...(truncated)"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Fetch() error %q does not contain %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), keyValue) {
+				t.Errorf("Fetch() error leaked the key value: %q", err)
+			}
+		})
+	}
+}
+
+func TestResolvedCookie(t *testing.T) {
+	t.Setenv("BIFROST_TEST_COOKIE", "from-env")
+	tests := []struct{ name, cookie, want string }{
+		{name: "plain", cookie: "plain-cookie", want: "plain-cookie"},
+		{name: "environment", cookie: "env.BIFROST_TEST_COOKIE", want: "from-env"},
+		{name: "missing environment", cookie: "env.BIFROST_TEST_MISSING", want: ""},
+		{name: "blank", cookie: "  ", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := (Config{SessionCookie: test.cookie}).resolvedCookie(); got != test.want {
+				t.Errorf("resolvedCookie() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestNewSourceSelection(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  Config
+		want    string
+		wantErr bool
+	}{
+		{name: "opencode-go inferred", config: Config{Provider: schemas.OpencodeGo}, want: "opencode"},
+		{name: "opencode-zen inferred", config: Config{Provider: schemas.OpencodeZen}, want: "opencode"},
+		{name: "deepseek inferred", config: Config{Provider: schemas.DeepSeek}, want: "deepseek"},
+		{name: "perplexity inferred", config: Config{Provider: schemas.Perplexity}, want: "perplexity"},
+		{name: "other provider defaults to generic", config: Config{Provider: schemas.OpenAI}, want: "generic"},
+		{name: "explicit source wins", config: Config{Provider: schemas.OpenAI, Source: "opencode"}, want: "opencode"},
+		{name: "explicit generic", config: Config{Source: "generic"}, want: "generic"},
+		{name: "unsupported source", config: Config{Source: "unknown"}, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			source, err := New(test.config)
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("New() error = nil, want an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("New() error: %v", err)
+			}
+			if source.Name() != test.want {
+				t.Errorf("Name() = %q, want %q", source.Name(), test.want)
+			}
+		})
+	}
+}
+
+func TestGenericRequiresEndpoint(t *testing.T) {
+	_, err := (&genericSource{}).Fetch(context.Background(), Config{}, schemas.Key{})
+	if err == nil || !strings.Contains(err.Error(), "endpoint") {
+		t.Fatalf("Fetch() error = %v, want a missing-endpoint error", err)
+	}
+}
+
+func TestProviderWindowExhaustion(t *testing.T) {
+	now := time.Now()
+	usage := &counters{}
+	usage.requests.Store(2)
+	r := &reading{counters: usage, snapshot: &Snapshot{Windows: []Window{
+		{Name: "rolling", Status: "rate-limited", Used: 10, Limit: 100, ResetAt: now.Add(time.Minute)},
+	}}}
+	if !exhausted(r, now) || exhausted(r, now.Add(2*time.Minute)) {
+		t.Fatal("provider status must enforce until its reported reset")
+	}
+	r.policy = Policy{Mode: "remaining", UsageType: "requests"}
+	r.snapshot.Windows[0] = Window{Name: "weekly", Used: 8, Limit: 10, Unit: "requests"}
+	if !exhausted(r, now) {
+		t.Fatal("local requests must consume provider-reported remaining requests")
+	}
+	r.snapshot.Windows[0].Unit = "USD"
+	if exhausted(r, now) {
+		t.Fatal("local usage must not consume a quota expressed in another unit")
+	}
+}
+
+func BenchmarkUsageBudgetWindow(b *testing.B) {
+	now := time.Now()
+	r := &reading{snapshot: &Snapshot{Windows: []Window{
+		{Name: "rolling", Status: "ok", Used: 10, Limit: 100, ResetAt: now.Add(time.Minute)},
+		{Name: "weekly", Status: "ok", Used: 20, Limit: 100, ResetAt: now.Add(time.Hour)},
+	}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		exhausted(r, now)
+	}
+}
