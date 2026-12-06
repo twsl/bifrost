@@ -421,7 +421,15 @@ build: build-ui ## Build bifrost-http binary (BUILD_TAGS adds Go build tags; the
 		$(MAKE) _build-with-docker TARGET_OS=$$TARGET_OS TARGET_ARCH=$$TARGET_ARCH $(if $(DYNAMIC),DYNAMIC=$(DYNAMIC)); \
 	fi
 
-build-twsl: ## Build the twsl edition server (run make setup-workspace first)
+build-ui-twsl: install-ui ## Build the twsl edition UI into its embed directory
+	@$(ECHO) "$(GREEN)Building twsl edition UI...$(NC)"
+	@cd ui && BIFROST_UI_EDITION=twsl bunx vite build && bun run typecheck
+	@mkdir -p twsl/cmd/bifrost-http/ui
+	@find twsl/cmd/bifrost-http/ui -mindepth 1 ! -name .keep -delete
+	@cp -R ui/out/. twsl/cmd/bifrost-http/ui/
+	@$(ECHO) "$(GREEN)Built: twsl/cmd/bifrost-http/ui$(NC)"
+
+build-twsl: build-ui-twsl ## Build the twsl edition server (run make setup-workspace first)
 	@if [ ! -f go.work ]; then \
 		$(ECHO) "$(YELLOW)go.work missing: run 'make setup-workspace' first so the edition builds against this checkout.$(NC)"; \
 		exit 1; \

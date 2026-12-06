@@ -74,8 +74,8 @@ interface RbacContextType {
 	refetch: () => void;
 }
 
-const disabledContext: RbacContextType = {
-	isAllowed: () => false,
+const allowedContext: RbacContextType = {
+	isAllowed: () => true,
 	permissions: {},
 	isLoading: false,
 	refetch: () => {},
@@ -83,18 +83,20 @@ const disabledContext: RbacContextType = {
 
 const RbacContext = createContext<RbacContextType | null>(null);
 
-// Provider with every permission disabled.
+// Provider that allows every permission. The edition enforces roles on the
+// API; the dashboard has no per-resource permission feed yet, so hiding
+// resources here would only lock the operator out.
 export function RbacProvider({ children }: { children: React.ReactNode }) {
-	return <RbacContext.Provider value={disabledContext}>{children}</RbacContext.Provider>;
+	return <RbacContext.Provider value={allowedContext}>{children}</RbacContext.Provider>;
 }
 
-// Hook that denies every resource/operation.
+// Hook that allows every resource/operation.
 export function useRbac(_resource: RbacResource, _operation: RbacOperation): boolean {
-	return false;
+	return true;
 }
 
 // Hook to access the full RBAC context.
 export function useRbacContext() {
 	const context = useContext(RbacContext);
-	return context ?? disabledContext;
+	return context ?? allowedContext;
 }

@@ -267,3 +267,7 @@ bifrost-migration-cli
 tests/e2e/clis/reports
 # Local assistant output, never committed
 Claude outputs/
+
+# Built twsl edition UI (make build-ui-twsl); the .keep file keeps the embed dir
+/twsl/cmd/bifrost-http/ui/*
+!/twsl/cmd/bifrost-http/ui/.keep

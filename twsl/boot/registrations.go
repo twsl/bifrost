@@ -5,6 +5,7 @@ package boot
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/fasthttp/router"
@@ -24,6 +25,10 @@ import (
 // circuitBreakerSection is the twsl.json section holding the seed policy
 // document. The plugin itself never reads twsl.json or lib.Config.
 const circuitBreakerSection = "circuit_breaker"
+
+// ssoSection is the twsl.json section holding the seed SSO document. It seeds
+// the config-store row on a fresh database; the admin API owns it afterwards.
+const ssoSection = "sso"
 
 // newCircuitBreaker adapts the edition settings and OSS handles to the plugin's
 // explicit constructor. A configured store owns the document after boot;
@@ -107,6 +112,11 @@ func (e *Edition) register(name string, factory PluginFactory, placement schemas
 // plugin for where it reads its settings.
 func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
 	e.server = s
+	if s.Config != nil && s.Config.ConfigStore != nil {
+		if err := e.setupSSO(ctx, s.Config, e.Config); err != nil {
+			return err
+		}
+	}
 	if len(e.plugins) == 0 {
 		return nil
 	}
@@ -136,6 +146,45 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 	return nil
 }
 
+// setupSSO creates the edition's SSO tables and seeds the settings row from
+// twsl.json on a fresh database. An existing row is never overwritten: the
+// admin API owns the document after the first boot.
+func (e *Edition) setupSSO(ctx context.Context, cfg *lib.Config, settings *twslconfig.Config) error {
+	if err := migrations.RegisterSSOTables(ctx, cfg.ConfigStore.DB(), migrations.NoopLogger()); err != nil {
+		return fmt.Errorf("failed to migrate SSO tables: %w", err)
+	}
+	raw, ok := settings.Section(ssoSection)
+	if !ok {
+		return nil
+	}
+	exists, err := editionstore.SSOConfigExists(ctx, cfg.ConfigStore)
+	if err != nil {
+		return fmt.Errorf("failed to read SSO config: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	seed := &twsltypes.SSOConfig{}
+	if err := settings.Decode(ssoSection, seed); err != nil {
+		return err
+	}
+	// The section may omit allow_password_login; its documented default is on.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err == nil {
+		if _, set := fields["allow_password_login"]; !set {
+			allowed := true
+			seed.AllowPasswordLogin = &allowed
+		}
+	}
+	if err := twsltypes.ValidateSSOConfig(seed); err != nil {
+		return fmt.Errorf("twsl.json section %q: %w", ssoSection, err)
+	}
+	if err := editionstore.SetSSOConfig(ctx, cfg.ConfigStore, seed); err != nil {
+		return fmt.Errorf("failed to seed SSO config: %w", err)
+	}
+	return nil
+}
+
 // RegisterRoutes adds the edition's own routes after the OSS route table is in
 // place. It is passed to BootstrapWith(WithRouteRegistrar(...)), which runs it
 // after every OSS route, so a conflict here is an edition bug rather than a
@@ -151,6 +200,11 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 	}
 	if e.server == nil || e.server.Config == nil {
 		return
+	}
+	if sso, err := twslhandlers.NewSSOHandler(e.server.Config.ConfigStore); err != nil {
+		logger.Error("SSO handler not created: %v", err)
+	} else {
+		sso.RegisterRoutes(r, middlewares...)
 	}
 	cb, err := twslhandlers.NewCircuitBreakerHandler(twslhandlers.NewManager(e.server), e.server.Config.ConfigStore)
 	if err != nil {

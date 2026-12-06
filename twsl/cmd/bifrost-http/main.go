@@ -31,6 +31,9 @@ var Version = "v0.1.0-twsl"
 
 var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
 
+//go:embed all:ui
+var uiContent embed.FS
+
 var server *bifrostServer.BifrostHTTPServer
 
 func init() {
@@ -42,9 +45,9 @@ func init() {
 	if defaultLogLevel == "" {
 		defaultLogLevel = bifrostServer.DefaultLogLevel
 	}
-	// The edition embeds no UI assets yet. A twsl UI build can be embedded here
-	// later; the OSS UI stays with the OSS build.
-	server = bifrostServer.NewBifrostHTTPServer(Version, embed.FS{})
+	// The edition serves its own UI, embedded from ./ui. `make build-twsl`
+	// rebuilds it with the twsl edition tree; an unbuilt tree serves no UI.
+	server = bifrostServer.NewBifrostHTTPServer(Version, uiContent)
 	flag.StringVar(&server.Port, "port", bifrostServer.DefaultPort, "Port to run the server on")
 	flag.StringVar(&server.Host, "host", defaultHost, "Host to bind the server to (override with BIFROST_HOST)")
 	flag.StringVar(&server.AppDir, "app-dir", bifrostServer.DefaultAppDir, "Application data directory (contains config.json and logs)")

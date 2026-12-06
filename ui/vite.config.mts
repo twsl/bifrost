@@ -8,7 +8,16 @@ import { defineConfig } from "vite";
 import { renderBuiltUrl } from "./lib/utils/builtUrl";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// The twsl edition's UI tree mirrors the enterprise layout. It is opt-in so a
+// plain OSS build keeps resolving @enterprise to the fallbacks: set
+// BIFROST_UI_EDITION=twsl.
+const isTwslBuild = process.env.BIFROST_UI_EDITION === "twsl";
 const isEnterpriseBuild = fs.existsSync(path.join(__dirname, "app", "enterprise"));
+const editionRoot = isTwslBuild
+	? path.join(__dirname, "app", "twsl")
+	: isEnterpriseBuild
+		? path.join(__dirname, "app", "enterprise")
+		: null;
 
 export default defineConfig({
 	plugins: [
@@ -36,9 +45,7 @@ export default defineConfig({
 		preserveSymlinks: true,
 		alias: {
 			"@": path.resolve(__dirname),
-			"@enterprise": isEnterpriseBuild
-				? path.resolve(__dirname, "app", "enterprise")
-				: path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
+			"@enterprise": editionRoot ?? path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
 			"@schemas": isEnterpriseBuild
 				? path.resolve(__dirname, "app", "enterprise", "lib", "schemas")
 				: path.resolve(__dirname, "app", "_fallbacks", "enterprise", "lib", "schemas"),
@@ -46,7 +53,7 @@ export default defineConfig({
 	},
 	define: {
 		"process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"),
-		"process.env.BIFROST_IS_ENTERPRISE": JSON.stringify(isEnterpriseBuild ? "true" : "false"),
+		"process.env.BIFROST_IS_ENTERPRISE": JSON.stringify(editionRoot ? "true" : "false"),
 		"process.env.BIFROST_DISABLE_PROFILER": JSON.stringify(process.env.BIFROST_DISABLE_PROFILER ?? ""),
 		"process.env.BIFROST_ENTERPRISE_TRIAL_EXPIRY": JSON.stringify(process.env.ENTERPRISE_TRIAL_EXPIRY ?? ""),
 		"process.env.BIFROST_PORT": JSON.stringify(process.env.BIFROST_PORT ?? ""),
