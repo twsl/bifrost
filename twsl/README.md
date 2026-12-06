@@ -236,3 +236,65 @@ credential failures cool the key for **every model of that provider** (a charge
 or account failure is not model-specific); rate limits cool only the model that
 was refused. A key named in the budget plugin can also be keyed by name instead
 of its generated ID, so the example's budgets are registered as written.
+
+## SSO and user provisioning (OIDC)
+
+The edition signs users in through any OpenID Connect provider (Logto, Keycloak,
+Okta, Entra ID, ...) and provisions a dashboard user for each identity. The
+settings are one document in the `sso_config` table; an `sso` entry in
+`config.json` seeds it on a fresh database and the admin API (`/api/sso/config`)
+owns it afterwards.
+
+```json
+{
+  "plugins": [
+    {
+      "name": "sso",
+      "enabled": true,
+      "config": {
+        "enabled": true,
+        "issuer_url": "https://your-tenant.logto.app/oidc",
+        "client_id": "your-web-app-id",
+        "client_secret": "env.BIFROST_SSO_CLIENT_SECRET",
+        "scopes": ["openid", "profile", "email", "offline_access"],
+        "trusted_networks": ["10.0.0.0/8"],
+        "claims": { "groups": "roles" },
+        "admin_roles": ["bifrost-admin"],
+        "default_role": "member",
+        "auto_provision": true,
+        "allow_password_login": true
+      }
+    }
+  ]
+}
+```
+
+- The entry is a seed document, not a plugin: boot hides it from the plugin
+  loader and only reads it when the `sso_config` row does not exist yet.
+  `enabled: false` on the entry skips the seed; an existing document is never
+  overwritten.
+- Register `https://<dashboard>/api/sso/callback` as the redirect URI on the
+  provider (or set `redirect_url` to the exact registered value). The default is
+  derived from the request, including `server.base_path`.
+- `offline_access` makes the provider issue a refresh token; the dashboard
+  refreshes the IdP session behind a live dashboard session with
+  `POST /api/sso/refresh`.
+- A private/self-hosted IdP is reachable only when its network is listed in
+  `trusted_networks`; metadata and link-local addresses stay blocked.
+- The callback validates the ID token against the provider's JWKS, checks the
+  issuer, audience, expiry and nonce, and then creates the same OSS dashboard
+  session the password login creates, so the existing auth middleware accepts it
+  unchanged.
+- `allow_password_login` defaults to true, so a provider outage cannot lock the
+  administrator out.
+- The authenticated user directory is `/api/users` (list), `/api/users/{id}`
+  (get, patch, delete) and `/api/users/me`. Deactivating or deleting a user
+  revokes their dashboard sessions.
+- Roles are enforced on the edition's SSO and user endpoints. The OSS
+  management API still accepts any valid dashboard session, so a member can
+  reach it until the RBAC matrix replaces that check.
+
+The UI lives in `ui/app/twsl`: `components/scim/scimView.tsx` is the provider
+settings page and `components/user-groups/usersView.tsx` the user directory.
+Build the edition binary with `make build-twsl`, which builds the UI into the
+edition's embed directory.
