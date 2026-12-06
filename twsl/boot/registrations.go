@@ -16,8 +16,10 @@ import (
 	"github.com/twsl/bifrost/twsl/migrations"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
+	"github.com/twsl/bifrost/twsl/plugins/usagebudget"
 	editionstore "github.com/twsl/bifrost/twsl/store"
 	twsltypes "github.com/twsl/bifrost/twsl/types"
+	"gorm.io/gorm"
 )
 
 // newCircuitBreaker adapts the OSS handles to the plugin's explicit
@@ -79,9 +81,10 @@ type pluginRegistration struct {
 // Edition carries the edition's compiled-in plugins into the server's
 // registration seams.
 type Edition struct {
-	plugins  []pluginRegistration
-	cliproxy *cliproxyapi.Plugin
-	server   *bifrostServer.BifrostHTTPServer
+	plugins     []pluginRegistration
+	cliproxy    *cliproxyapi.Plugin
+	usageBudget *usagebudget.Plugin
+	server      *bifrostServer.BifrostHTTPServer
 }
 
 // New builds the edition.
@@ -93,6 +96,7 @@ func New() *Edition {
 	// Circuit breaker: compiled in, post-builtin like the other edition plugin.
 	// Its seed policies come from its config.json plugin entry.
 	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
+	e.register(usagebudget.PluginName, newUsageBudget, schemas.PluginPlacementPostBuiltin, 12)
 	return e
 }
 
@@ -126,6 +130,9 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 		if adapter, ok := plugin.(*cliproxyapi.Plugin); ok {
 			e.cliproxy = adapter
 		}
+		if budget, ok := plugin.(*usagebudget.Plugin); ok {
+			e.usageBudget = budget
+		}
 		if err := s.Config.ReloadPlugin(plugin); err != nil {
 			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
 		}
@@ -154,6 +161,18 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 	}
 	if e.server == nil || e.server.Config == nil {
 		return
+	}
+	if e.usageBudget != nil {
+		var db *gorm.DB
+		if e.server.Config.ConfigStore != nil {
+			db = e.server.Config.ConfigStore.DB()
+		}
+		h, err := twslhandlers.NewUsageBudgetHandler(e.usageBudget, db)
+		if err != nil {
+			logger.Error("usage budget handler not created: %v", err)
+		} else {
+			h.RegisterRoutes(r, middlewares...)
+		}
 	}
 	cb, err := twslhandlers.NewCircuitBreakerHandler(twslhandlers.NewManager(e.server), e.server.Config.ConfigStore)
 	if err != nil {

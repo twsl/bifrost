@@ -1,0 +1,6 @@
+{
+	"title": "Budget synchronisé avec l'usage",
+	"help": "Reprendre un budget de dépenses à partir de l'utilisation du fournisseur amont, par exemple un abonnement OpenCode ou un solde DeepSeek.",
+	"saveFailed": "Could not save the usage budget preference",
+	"refreshFailed": "Could not refresh provider usage"
+}

@@ -597,7 +597,8 @@ build-twsl: ## Build the twsl edition server (run make setup-workspace first)
 	fi
 	@$(ECHO) "$(GREEN)Building twsl edition server...$(NC)"
 	@mkdir -p ./tmp
-	@cd twsl && go build -ldflags "-w -s -X main.Version=v$(VERSION)-twsl" -o ../tmp/bifrost-http-twsl ./cmd/bifrost-http
+	@cd ui && bun x vite build --outDir ../twsl/cmd/bifrost-http/ui --emptyOutDir
+	@cd twsl && go build -tags twsl_ui -ldflags "-w -s -X main.Version=v$(VERSION)-twsl" -o ../tmp/bifrost-http-twsl ./cmd/bifrost-http
 	@$(ECHO) "$(GREEN)Built: tmp/bifrost-http-twsl$(NC)"
 
 build-cli: ## Build bifrost CLI binary
