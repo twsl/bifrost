@@ -3,6 +3,8 @@ package modelsdevpricing
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -289,6 +291,153 @@ func TestApplyOverridesSkipsUnchangedOwnedRow(t *testing.T) {
 		[]configstoreTables.TableDatasheetOverride{row})
 	if created+updated+deleted+failures != 0 {
 		t.Fatalf("unchanged row was rewritten: %d %d %d %d", created, updated, deleted, failures)
+	}
+}
+
+// recordingLogger captures the plugin's log lines. Only Info and Debug are used by
+// the sync; the embedded logger supplies the rest of schemas.Logger.
+type recordingLogger struct {
+	schemas.Logger
+	infos  []string
+	debugs []string
+}
+
+func (l *recordingLogger) Info(format string, args ...any) {
+	l.infos = append(l.infos, fmt.Sprintf(format, args...))
+}
+
+func (l *recordingLogger) Debug(format string, args ...any) {
+	l.debugs = append(l.debugs, fmt.Sprintf(format, args...))
+}
+
+func hasLog(logs []string, substr string) bool {
+	for _, line := range logs {
+		if strings.Contains(line, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestApplyOverridesLogsEachChange pins that every individual override action has
+// its own log line, carrying the override ID and the (provider, model, mode) target.
+func TestApplyOverridesLogsEachChange(t *testing.T) {
+	patch, err := marshalPatch(map[string]any{"input_cost_per_token": 2.5e-6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPatch, err := marshalPatch(map[string]any{"input_cost_per_token": 1e-6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRow := configstoreTables.TableDatasheetOverride{
+		ID: overrideID("openai", "gpt-4o", "chat"), Provider: "openai", Model: "gpt-4o", Mode: "chat", PricingPatch: patch,
+	}
+	replacedRow := configstoreTables.TableDatasheetOverride{
+		ID: overrideID("openai", "gpt-4o-mini", "chat"), Provider: "openai", Model: "gpt-4o-mini", Mode: "chat", PricingPatch: patch,
+	}
+	unchangedRow := configstoreTables.TableDatasheetOverride{
+		ID: overrideID("openai", "o1", "chat"), Provider: "openai", Model: "o1", Mode: "chat", PricingPatch: patch,
+	}
+	orphanRow := configstoreTables.TableDatasheetOverride{
+		ID: overrideID("openai", "retired", "chat"), Provider: "openai", Model: "retired", Mode: "chat", PricingPatch: patch,
+	}
+	desired := map[string]configstoreTables.TableDatasheetOverride{
+		targetKey(newRow):       newRow,
+		targetKey(replacedRow):  replacedRow,
+		targetKey(unchangedRow): unchangedRow,
+	}
+	stored := []configstoreTables.TableDatasheetOverride{
+		{ID: "user-uuid", Provider: "openai", Model: "gpt-4o-mini", Mode: "chat", PricingPatch: otherPatch},
+		unchangedRow,
+		orphanRow,
+	}
+	logger := &recordingLogger{Logger: bifrost.NewNoOpLogger()}
+	p := testPlugin(&fakeCatalog{})
+	p.logger = logger
+	p.applyOverrides(context.Background(), desired, stored)
+
+	for _, want := range []string{
+		"created override " + newRow.ID + " for openai/gpt-4o (chat)",
+		"deleted override user-uuid for openai/gpt-4o-mini (chat)",
+		"created override " + replacedRow.ID + " for openai/gpt-4o-mini (chat)",
+		"deleted override " + orphanRow.ID + " for openai/retired (chat)",
+	} {
+		if !hasLog(logger.infos, want) {
+			t.Errorf("missing log line %q; got %v", want, logger.infos)
+		}
+	}
+	if !hasLog(logger.debugs, "unchanged override "+unchangedRow.ID+" for openai/o1 (chat)") {
+		t.Errorf("missing unchanged log line; got %v", logger.debugs)
+	}
+}
+
+// TestPruneRemovedProvidersDeletesOnlyPluginOwnedRows pins that the pre-fetch
+// cleanup removes just the overrides this plugin owns for providers no longer
+// configured, leaving user edits and still-configured providers alone.
+func TestPruneRemovedProvidersDeletesOnlyPluginOwnedRows(t *testing.T) {
+	patch, err := marshalPatch(map[string]any{"input_cost_per_token": 2.5e-6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(provider, model string, own bool) configstoreTables.TableDatasheetOverride {
+		id := "user-uuid-" + model
+		if own {
+			id = overrideID(provider, model, "chat")
+		}
+		return configstoreTables.TableDatasheetOverride{
+			ID: id, Provider: provider, Model: model, Mode: "chat", PricingPatch: patch,
+		}
+	}
+	keptOpenAI := row("openai", "gpt-4o", true)
+	keptCaseVariant := row("OPENAI", "gpt-4o-mini", true)
+	keptUser := row("anthropic", "user-edit", false)
+	removedAnthropic := row("anthropic", "claude", true)
+	removedGemini := row("gemini", "flash", true)
+	stored := []configstoreTables.TableDatasheetOverride{keptOpenAI, keptCaseVariant, keptUser, removedAnthropic, removedGemini}
+
+	catalog := &fakeCatalog{providers: []schemas.ModelProvider{schemas.OpenAI}}
+	logger := &recordingLogger{Logger: bifrost.NewNoOpLogger()}
+	p := testPlugin(catalog)
+	p.logger = logger
+	kept := p.pruneRemovedProviders(context.Background(), stored)
+
+	if len(catalog.deleted) != 2 || catalog.deleted[0] != removedAnthropic.ID || catalog.deleted[1] != removedGemini.ID {
+		t.Fatalf("unexpected deletes: %v", catalog.deleted)
+	}
+	if len(kept) != 3 || kept[0].ID != keptOpenAI.ID || kept[1].ID != keptCaseVariant.ID || kept[2].ID != keptUser.ID {
+		t.Fatalf("unexpected kept rows: %v", kept)
+	}
+	for _, want := range []string{
+		"deleted override " + removedAnthropic.ID + " for anthropic/claude (chat)",
+		"deleted override " + removedGemini.ID + " for gemini/flash (chat)",
+	} {
+		if !hasLog(logger.infos, want) {
+			t.Errorf("missing log line %q; got %v", want, logger.infos)
+		}
+	}
+}
+
+// TestSyncOncePrunesRemovedProvidersWhenFetchFails pins that a removed provider's
+// overrides are deleted even when the catalog cannot be fetched.
+func TestSyncOncePrunesRemovedProvidersWhenFetchFails(t *testing.T) {
+	patch, err := marshalPatch(map[string]any{"input_cost_per_token": 2.5e-6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := configstoreTables.TableDatasheetOverride{
+		ID: overrideID("anthropic", "claude", "chat"), Provider: "anthropic", Model: "claude", Mode: "chat", PricingPatch: patch,
+	}
+	catalog := &fakeCatalog{providers: []schemas.ModelProvider{schemas.OpenAI}}
+	p := testPlugin(catalog)
+	p.store = fakeOverrideStore{rows: []configstoreTables.TableDatasheetOverride{removed}}
+	p.fetch = func(context.Context, string) (modelsDevPayload, error) {
+		return nil, errors.New("catalog unavailable")
+	}
+	p.syncOnce(context.Background())
+
+	if len(catalog.deleted) != 1 || catalog.deleted[0] != removed.ID {
+		t.Fatalf("removed provider's override was not pruned: %v", catalog.deleted)
 	}
 }
 
