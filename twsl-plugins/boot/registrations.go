@@ -4,8 +4,10 @@
 package boot
 
 import (
-	"context"
+	"fmt"
+	"os"
 
+	"github.com/fasthttp/router"
 	"github.com/maximhq/bifrost/core/schemas"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	"github.com/twsl/bifrost/twsl-plugins/handlers"
@@ -15,16 +17,22 @@ import (
 func init() {
 	// Circuit breaker: a compiled-in LLM plugin, registered as a built-in
 	// factory so the OSS plugin loader creates it without importing twsl.
-	_ = bifrostServer.RegisterPluginFactory(circuitbreaker.PluginName, circuitbreaker.New, schemas.PluginPlacementBuiltin, 6)
+	if err := bifrostServer.RegisterPluginFactory(circuitbreaker.PluginName, circuitbreaker.New, schemas.PluginPlacementBuiltin, 6); err != nil {
+		fmt.Fprintf(os.Stderr, "circuit breaker plugin factory not registered: %v\n", err)
+	}
 }
 
-// RegisterRoutes adds the edition's admin routes after the OSS route table is
-// in place. Passed to BootstrapWith(WithRouteRegistrar(...)).
-func RegisterRoutes(ctx context.Context, s *bifrostServer.BifrostHTTPServer, middlewares ...schemas.BifrostHTTPMiddleware) error {
-	h, err := handlers.NewCircuitBreakerHandler(handlers.NewManager(s), s.Config.ConfigStore)
-	if err != nil {
-		return err
+// RegisterRoutes builds the edition's route registrar. The registrar runs after
+// the OSS route table is in place, so an edition cannot shadow a built-in
+// route. It captures the server because the handler reaches its config store
+// and plugin manager through the server.
+func RegisterRoutes(s *bifrostServer.BifrostHTTPServer) bifrostServer.RouteRegistrar {
+	return func(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware) {
+		h, err := handlers.NewCircuitBreakerHandler(handlers.NewManager(s), s.Config.ConfigStore)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "circuit breaker routes not registered: %v\n", err)
+			return
+		}
+		h.RegisterRoutes(r, middlewares...)
 	}
-	h.RegisterRoutes(s.Router, middlewares...)
-	return nil
 }

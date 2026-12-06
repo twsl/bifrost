@@ -16,7 +16,6 @@ import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	"github.com/twsl/bifrost/twsl-plugins/boot"
-	_ "github.com/twsl/bifrost/twsl-plugins/boot"
 )
 
 var (
@@ -50,7 +49,7 @@ func main() {
 
 	ctx := context.WithValue(context.Background(), schemas.BifrostContextKeyIsEnterprise, true)
 	if err := server.BootstrapWith(ctx,
-		bifrostServer.WithRouteRegistrar(boot.RegisterRoutes),
+		bifrostServer.WithRouteRegistrar(boot.RegisterRoutes(server)),
 	); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to bootstrap server: %v\n", err)
 		os.Exit(1)
