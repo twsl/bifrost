@@ -51,7 +51,8 @@ export function useProviderUsageBudget(provider: string, keyID: string, creating
 	);
 	const [savePreference] = api.useSetProviderUsageBudgetMutation();
 	const enabled = (choice?.id === keyID ? choice.enabled : undefined) ?? status?.enabled ?? false;
-	const dirty = status != null && enabled !== status.enabled;
+	const canToggle = canEdit && status?.editable === true && status.available;
+	const dirty = canToggle && enabled !== status.enabled;
 
 	return {
 		dirty,
@@ -66,12 +67,12 @@ export function useProviderUsageBudget(provider: string, keyID: string, creating
 				throw error;
 			}
 		},
-		panel: status && (status.available || status.enabled) && (
+		panel: status && (
 			<section className="mt-4 space-y-2 rounded-md border p-4">
 				<label className="flex items-center gap-2 font-medium">
 					<Checkbox
 						checked={enabled}
-						disabled={!canEdit || !status.editable}
+						disabled={!canToggle}
 						onCheckedChange={(checked) => setChoice({ id: keyID, enabled: checked === true })}
 					/>
 					{t("title")}

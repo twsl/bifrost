@@ -152,25 +152,28 @@ func (p *Plugin) Cleanup() error {
 	return nil
 }
 
-func (p *Plugin) policy(key *registry.ProviderKey) (Policy, Config) {
+func (p *Plugin) policy(key *registry.ProviderKey) (Policy, Config, bool) {
 	settings, _ := p.settings.Get(PluginName)
+	providerPolicy, providerConfigured := settings.Providers[key.Provider]
 	policy, ok := settings.Keys[key.Key.ID]
 	if !ok {
-		policy = settings.Providers[key.Provider]
+		policy = providerPolicy
 	}
-	if enabled, ok := p.preferences.Get(key.Key.ID); ok {
-		policy.Enabled = enabled
+	if providerConfigured {
+		if enabled, ok := p.preferences.Get(key.Key.ID); ok {
+			policy.Enabled = enabled
+		}
 	}
 	cfg := Config{Provider: key.Provider, Source: policy.Source, Endpoint: policy.Endpoint, SessionCookie: policy.SessionCookie}
-	return policy, cfg
+	return policy, cfg, providerConfigured
 }
 
 func (p *Plugin) SetPreference(id string, enabled bool) { p.preferences.Put(id, enabled) }
 
 func (p *Plugin) Preview(id string, provider schemas.ModelProvider) Status {
 	key := &registry.ProviderKey{Provider: provider, Key: schemas.Key{ID: id}}
-	policy, cfg := p.policy(key)
-	return Status{Available: sourceAvailable(cfg), Editable: p.editable, Enabled: policy.Enabled}
+	policy, cfg, providerConfigured := p.policy(key)
+	return Status{Available: providerConfigured && sourceAvailable(cfg), Editable: p.editable, Enabled: policy.Enabled}
 }
 
 func sourceAvailable(cfg Config) bool {
@@ -193,8 +196,8 @@ func (p *Plugin) Status(id string) (Status, bool) {
 	if !ok {
 		return Status{}, false
 	}
-	policy, cfg := p.policy(key)
-	status := Status{Available: sourceAvailable(cfg), Editable: p.editable, Enabled: policy.Enabled}
+	policy, cfg, providerConfigured := p.policy(key)
+	status := Status{Available: providerConfigured && sourceAvailable(cfg), Editable: p.editable, Enabled: policy.Enabled}
 	if r, ok := p.readings.Get(id); ok && r.key == key && r.policy == policy {
 		status.Snapshot, status.RefreshFailed = r.snapshot, r.failed
 		status.Exhausted = policy.Enabled && exhausted(r, time.Now())
@@ -227,7 +230,7 @@ func (p *Plugin) refresh(ctx context.Context) {
 }
 
 func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey) {
-	policy, cfg := p.policy(key)
+	policy, cfg, _ := p.policy(key)
 	id := key.Key.ID
 	if !policy.Enabled || (key.Key.Enabled != nil && !*key.Key.Enabled) {
 		p.readings.Delete(id)
@@ -341,7 +344,7 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 		if r, ok := p.readings.Get(key.ID); ok {
 			record, present := p.live.Collections.ProviderKeys.Get(key.ID)
 			if present && record == r.key {
-				policy, _ := p.policy(record)
+				policy, _, _ := p.policy(record)
 				if policy.Enabled && policy == r.policy {
 					active = true
 					if exhausted(r, now) {

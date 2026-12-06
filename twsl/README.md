@@ -55,7 +55,8 @@ Enable the edition plugin with a `plugins` entry in `config.json`.
 ```
 
 Provider policies are defaults. A key policy replaces its provider default. When a
-config store is available, the provider key form saves an explicit opt-in or
+config store is available and the provider appears in the plugin's `config.providers`,
+the provider key form saves an explicit opt-in or
 opt-out in the edition's preference table. That choice takes precedence over the
 policy's `enabled` setting. Key preferences saved on one node apply immediately
 on that node and load on other nodes at boot.
