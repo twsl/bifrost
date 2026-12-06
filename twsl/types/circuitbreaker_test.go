@@ -1,0 +1,93 @@
+package types
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func validPolicy(signal CircuitBreakerSignal) CircuitBreakerPolicy {
+	return CircuitBreakerPolicy{
+		Name:             "p",
+		PrimaryProvider:  "azure",
+		PrimaryModel:     "gpt-4o-ptu",
+		FallbackProvider: "azure",
+		FallbackModel:    "gpt-4o-paygo",
+		Condition: CircuitBreakerCondition{
+			Operator: "OR",
+			Signals:  []CircuitBreakerSignal{signal},
+		},
+		DefaultCooldown: CircuitBreakerDuration{Duration: time.Minute},
+	}
+}
+
+func TestValidateCircuitBreakerSignalSources(t *testing.T) {
+	cases := []struct {
+		name    string
+		signal  CircuitBreakerSignal
+		wantErr string
+	}{
+		{
+			name:   "exact status",
+			signal: CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusCode: 429},
+		},
+		{
+			name:   "status range",
+			signal: CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusMin: 500, StatusMax: 599},
+		},
+		{
+			name:   "header signal defaults its source",
+			signal: CircuitBreakerSignal{HeaderName: "X-Spill"},
+		},
+		{
+			name:    "status with no value",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceStatus},
+			wantErr: "has no status",
+		},
+		{
+			name:    "status mixed with header",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusCode: 429, HeaderName: "X-Spill"},
+			wantErr: "sets header fields",
+		},
+		{
+			name:    "exact status mixed with range",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusCode: 429, StatusMax: 499},
+			wantErr: "mixes an exact status",
+		},
+		{
+			name:    "status out of range",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusCode: 99},
+			wantErr: "invalid status",
+		},
+		{
+			name:    "inverted range",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusMin: 500, StatusMax: 400},
+			wantErr: "minimum status above",
+		},
+		{
+			name:    "header signal with status",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceHeader, HeaderName: "X-Spill", StatusCode: 429},
+			wantErr: "sets status fields",
+		},
+		{
+			name:    "unknown source",
+			signal:  CircuitBreakerSignal{Source: "response_body", StatusCode: 429},
+			wantErr: "unsupported signal source",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := validPolicy(tc.signal)
+			err := ValidateCircuitBreakerPolicy(&policy)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateCircuitBreakerPolicy: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}

@@ -3,15 +3,21 @@
 
 export type CircuitBreakerOperator = "OR" | "AND";
 
-export type CircuitBreakerSignalSource = "response_header";
+export type CircuitBreakerSignalSource = "response_header" | "response_status";
 
 export interface CircuitBreakerSignal {
 	source: CircuitBreakerSignalSource;
-	header_name: string;
-	// Set header_value for an exact match, header_contains for a substring match,
-	// or neither to trip whenever the header is present.
+	// A header signal inspects one response header. Set header_value for an exact
+	// match, header_contains for a substring match, or neither to trip whenever
+	// the header is present.
+	header_name?: string;
 	header_value?: string;
 	header_contains?: string;
+	// A status signal matches the provider's HTTP status: an exact code, or an
+	// inclusive range bounded by status_min and/or status_max.
+	status_code?: number;
+	status_min?: number;
+	status_max?: number;
 }
 
 export interface CircuitBreakerCondition {
@@ -63,6 +69,11 @@ export interface GetCircuitBreakerStateResponse {
 	// The main circuit uses the policy name; a per-key sub-circuit uses
 	// "<policy name>\0<key id>".
 	circuits: Record<string, CircuitBreakerCircuitState>;
+}
+
+export interface GetCircuitBreakerRecentHeadersResponse {
+	// Header names observed on recent responses for this provider+model route.
+	headers: string[];
 }
 
 // The backend returns a duration in nanoseconds on reads and accepts Go

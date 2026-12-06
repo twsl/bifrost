@@ -2,6 +2,7 @@ import {
 	CircuitBreakerPolicy,
 	CircuitBreakerPolicyRequest,
 	GetCircuitBreakerPoliciesResponse,
+	GetCircuitBreakerRecentHeadersResponse,
 	GetCircuitBreakerStateResponse,
 } from "@/lib/types/circuitBreaker";
 import { baseApi } from "@/lib/store/apis/baseApi";
@@ -16,6 +17,15 @@ export const circuitBreakerApi = baseApi.injectEndpoints({
 		getCircuitBreakerState: builder.query<GetCircuitBreakerStateResponse, void>({
 			query: () => ({ url: "/circuit-breaker/state" }),
 			providesTags: ["CircuitBreakerState"],
+		}),
+		// Response headers are observed as requests flow, so this is never cached
+		// between sheet openings: the editor wants what the model returned lately.
+		getCircuitBreakerRecentHeaders: builder.query<GetCircuitBreakerRecentHeadersResponse, { provider: string; model: string }>({
+			query: ({ provider, model }) => ({
+				url: "/circuit-breaker/recent-headers",
+				params: { provider, model },
+			}),
+			keepUnusedDataFor: 0,
 		}),
 		createCircuitBreakerPolicy: builder.mutation<CircuitBreakerPolicy, CircuitBreakerPolicyRequest>({
 			query: (body) => ({ url: "/circuit-breaker/policies", method: "POST", body }),
@@ -42,6 +52,7 @@ export const circuitBreakerApi = baseApi.injectEndpoints({
 export const {
 	useListCircuitBreakerPoliciesQuery,
 	useGetCircuitBreakerStateQuery,
+	useGetCircuitBreakerRecentHeadersQuery,
 	useCreateCircuitBreakerPolicyMutation,
 	useUpdateCircuitBreakerPolicyMutation,
 	useDeleteCircuitBreakerPolicyMutation,

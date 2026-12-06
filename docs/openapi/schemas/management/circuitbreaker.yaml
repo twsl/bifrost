@@ -1,29 +1,58 @@
 # Schemas for Circuit Breaker policy management.
 
 Signal:
-  type: object
-  required:
-    - source
-    - header_name
-  properties:
-    source:
-      type: string
-      enum:
-        - response_header
-      description: Part of the HTTP response to inspect. Only `response_header` is currently supported.
-    header_name:
-      type: string
-      description: HTTP response header name to inspect (case-insensitive).
-    header_value:
-      type: string
+  description: One signal evaluated against a provider response.
+  oneOf:
+    - type: object
+      required:
+        - source
+        - header_name
+      properties:
+        source:
+          type: string
+          enum:
+            - response_header
+          description: Inspect an HTTP response header.
+        header_name:
+          type: string
+          description: HTTP response header name to inspect (case-insensitive).
+        header_value:
+          type: string
+          description: |
+            Trips when the header value exactly equals this string (case-insensitive).
+            Mutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.
+        header_contains:
+          type: string
+          description: |
+            Trips when the header value contains this substring (case-insensitive).
+            Mutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.
+    - type: object
+      required:
+        - source
+      properties:
+        source:
+          type: string
+          enum:
+            - response_status
+          description: Inspect the provider's HTTP status code.
+        status_code:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`.
+        status_min:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: Inclusive lower bound of the status range. Either bound may be omitted.
+        status_max:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: Inclusive upper bound of the status range. Either bound may be omitted.
       description: |
-        Trips when the header value exactly equals this string (case-insensitive).
-        Mutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.
-    header_contains:
-      type: string
-      description: |
-        Trips when the header value contains this substring (case-insensitive).
-        Mutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.
+        At least one of `status_code`, `status_min` or `status_max` is required.
+        A status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.
 
 Condition:
   type: object
@@ -134,6 +163,16 @@ CircuitState:
       type: string
       format: date-time
       description: When the cooldown expires and the circuit will be probed again.
+
+RecentHeadersResponse:
+  type: object
+  description: Header names observed on recent responses for a provider+model route.
+  properties:
+    headers:
+      type: array
+      items:
+        type: string
+      description: Distinct header names, most recently seen last. Empty when no responses were observed.
 
 CircuitBreakerStateResponse:
   type: object
