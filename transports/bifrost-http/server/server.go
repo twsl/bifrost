@@ -549,8 +549,9 @@ type modelsDevPricingTrigger interface {
 }
 
 // triggerModelsDevPricing asks the models-dev-pricing plugin to re-sync after the live model
-// catalog changed, so a key add or a models refresh prices the models it revealed without waiting
-// for the background interval. It is a no-op when the plugin is disabled.
+// catalog changed, so a key add or a models refresh prices the models it revealed, and a provider
+// removal prunes the overrides it created for that provider, without waiting for the background
+// interval. It is a no-op when the plugin is disabled.
 func (s *BifrostHTTPServer) triggerModelsDevPricing() {
 	if s.Config == nil {
 		return
@@ -1176,16 +1177,19 @@ func (s *BifrostHTTPServer) syncIgnoreProviderCost(provider schemas.ModelProvide
 // keys granted it are re-read (see removeRecord). The runtime then stops serving the provider
 // whatever the refresh returned; a failure there is returned as a *lib.SavedNotAppliedError,
 // joined with the refresh's. The catalog's live models, key configs and cost setting for the
-// provider are evicted on every exit. Without the governance plugin the removal stands and its
-// absence is returned.
+// provider are evicted on every exit, and the models-dev-pricing plugin is asked to re-sync so
+// the overrides it created for the removed provider are pruned. Without the governance plugin
+// the removal stands and its absence is returned.
 func (s *BifrostHTTPServer) RemoveProvider(ctx context.Context, provider schemas.ModelProvider) error {
 	defer func() {
-		if s.Config.ModelCatalog == nil {
-			return // no catalog means no cached pricing or live models to drop
+		if s.Config.ModelCatalog != nil {
+			s.Config.ModelCatalog.InvalidateLiveProvider(provider)
+			s.Config.ModelCatalog.RemoveKeyConfigForProvider(provider)
+			s.Config.ModelCatalog.SetIgnoreProviderCost(provider, false)
 		}
-		s.Config.ModelCatalog.InvalidateLiveProvider(provider)
-		s.Config.ModelCatalog.RemoveKeyConfigForProvider(provider)
-		s.Config.ModelCatalog.SetIgnoreProviderCost(provider, false)
+		// Once the catalog no longer lists the provider, the pricing plugin's sync
+		// prunes its overrides; asking now avoids waiting for the background interval.
+		s.triggerModelsDevPricing()
 	}()
 	err := s.removeRecord(ctx, livestore.KindProvider, string(provider))
 	if stopErr := s.Client.RemoveProvider(provider); stopErr != nil && !strings.Contains(stopErr.Error(), "not found") {

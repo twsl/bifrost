@@ -4189,6 +4189,53 @@ func TestRemoveProviderWithoutGovernanceOrCatalog(t *testing.T) {
 	}
 }
 
+// modelsDevPricingCountingPlugin stands in for the models-dev-pricing plugin and counts the
+// on-demand syncs the server asks for.
+type modelsDevPricingCountingPlugin struct {
+	triggers atomic.Int32
+}
+
+func (*modelsDevPricingCountingPlugin) GetName() string { return "models-dev-pricing" }
+
+func (*modelsDevPricingCountingPlugin) Cleanup() error { return nil }
+
+func (p *modelsDevPricingCountingPlugin) Trigger() { p.triggers.Add(1) }
+
+// TestRemoveProviderTriggersModelsDevPricing pins that provider deletion also asks the
+// models-dev-pricing plugin to re-sync, so the overrides it created for that provider are
+// pruned without waiting for the background interval.
+func TestRemoveProviderTriggersModelsDevPricing(t *testing.T) {
+	prevLogger := logger
+	logger = noopTestLogger{}
+	defer func() { logger = prevLogger }()
+	lib.SetLogger(noopTestLogger{})
+
+	const provider schemas.ModelProvider = "priced-provider"
+	cfg := libtest.Config(t, map[schemas.ModelProvider]configstore.ProviderConfig{
+		provider: {
+			NetworkConfig:        &schemas.NetworkConfig{BaseURL: "http://127.0.0.1:1", DefaultRequestTimeoutInSeconds: 5},
+			CustomProviderConfig: &schemas.CustomProviderConfig{IsKeyLess: true, BaseProviderType: schemas.OpenAI},
+		},
+	}, nil)
+	catalog, err := modelcatalog.NewTestCatalog(nil)
+	require.NoError(t, err)
+	cfg.ModelCatalog = catalog
+	client, err := bifrost.Init(context.Background(), schemas.BifrostConfig{
+		Account: lib.NewBaseAccount(cfg),
+		Logger:  bifrost.NewDefaultLogger(schemas.LogLevelError),
+	})
+	require.NoError(t, err)
+	defer client.Shutdown()
+
+	plugin := &modelsDevPricingCountingPlugin{}
+	plugins := []schemas.BasePlugin{plugin}
+	cfg.BasePlugins.Store(&plugins)
+	server := &BifrostHTTPServer{Config: cfg, Client: client, Ctx: schemas.NewBifrostContext(context.Background(), time.Time{})}
+	require.NoError(t, cfg.ConfigStore.DeleteProvider(context.Background(), provider))
+	require.NoError(t, server.RemoveProvider(context.Background(), provider))
+	require.Equal(t, int32(1), plugin.triggers.Load(), "expected exactly one models-dev-pricing sync")
+}
+
 // The app directory holds the config and log databases, so a directory Bootstrap
 // creates is accessible to the process owner only. An existing directory keeps
 // the mode its operator gave it.
