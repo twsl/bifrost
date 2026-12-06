@@ -187,7 +187,7 @@ func TestTokenError(t *testing.T) {
 }
 
 func TestRedirectURL(t *testing.T) {
-	require.Equal(t, "https://example.com/base/login", RedirectURL("", "https://example.com/base/"))
+	require.Equal(t, "https://example.com/base/api/sso/callback", RedirectURL("", "https://example.com/base/"))
 	require.Equal(t, "https://idp.example.com/cb", RedirectURL("https://idp.example.com/cb", "https://example.com"))
 }
 

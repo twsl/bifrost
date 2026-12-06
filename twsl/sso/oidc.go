@@ -519,10 +519,10 @@ func stringSliceClaim(claims map[string]any, configured, fallback string) []stri
 func NormalizeIssuer(issuer string) string { return strings.TrimRight(strings.TrimSpace(issuer), "/") }
 
 // RedirectURL derives the callback from the request when the settings do not
-// name one: <scheme>://<host><base path>/login.
+// name one: <scheme>://<host><base path>/api/sso/callback.
 func RedirectURL(configured, baseURL string) string {
 	if configured != "" {
 		return configured
 	}
-	return strings.TrimRight(baseURL, "/") + "/login"
+	return strings.TrimRight(baseURL, "/") + "/api/sso/callback"
 }
