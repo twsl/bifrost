@@ -31,6 +31,12 @@ ECHO := printf '%b\n'
 # nvm requires bash-compatible shell semantics; /bin/sh is dash on some Linux distros.
 SHELL := /usr/bin/env bash
 
+GO_BIN_DIR=$(or $(shell go env GOBIN 2>/dev/null),$(shell go env GOPATH 2>/dev/null)/bin)
+
+# `go install` puts tools in GOBIN/GOPATH/bin, which is not on PATH by default.
+# Export it so recipe shells can find air, pulse, dlv, and other installed tools.
+export PATH := $(GO_BIN_DIR):$(PATH)
+
 # Ensures the Node version pinned in .nvmrc is active before any node/npx call.
 # nvm is a shell function, so each recipe that needs it must inline this snippet
 # via `$(USE_NODE); <your command>`.
