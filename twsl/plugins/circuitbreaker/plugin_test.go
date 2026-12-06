@@ -2,16 +2,11 @@ package circuitbreaker
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/livestore/livestoretest"
-	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
-	twslconfig "github.com/twsl/bifrost/twsl/config"
 	"github.com/twsl/bifrost/twsl/types"
 )
 
@@ -32,31 +27,6 @@ func testPolicy() types.CircuitBreakerPolicy {
 			}},
 		},
 		DefaultCooldown: types.CircuitBreakerDuration{Duration: time.Minute},
-	}
-}
-
-func TestFactoryReadsPoliciesFromTwslConfig(t *testing.T) {
-	policies, err := json.Marshal(types.CircuitBreakerConfig{Policies: []types.CircuitBreakerPolicy{testPolicy()}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), twslconfig.FileName)
-	body := append([]byte(`{"version":1,"circuit_breaker":`), policies...)
-	body = append(body, '}')
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	settings, err := twslconfig.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plugin, err := New(context.Background(), &lib.Config{LiveStore: livestoretest.New(t)}, settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot := plugin.(*Plugin).store.Snapshot()
-	if snapshot == nil || len(snapshot.Policies) != 1 || snapshot.Policies[0].Name != "azure-spillover" {
-		t.Fatalf("policies = %+v, want the policy from twsl.json", snapshot)
 	}
 }
 
@@ -170,6 +140,25 @@ func TestSubCircuitOnlyRedirectsTheTrippedKey(t *testing.T) {
 	}
 	if req.ChatRequest.Model != "gpt-4o-ptu" {
 		t.Fatalf("healthy key should stay on the primary, got %s", req.ChatRequest.Model)
+	}
+}
+
+func BenchmarkCircuitBreakerPreRequestHookDisabled(b *testing.B) {
+	plugin, _ := newTestPlugin(b)
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "openai", Model: "gpt-4o"}}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = plugin.PreRequestHook(ctx, req)
+	}
+}
+
+func BenchmarkCircuitBreakerPostLLMHookDisabled(b *testing.B) {
+	plugin, _ := newTestPlugin(b)
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = plugin.PostLLMHook(ctx, nil, nil)
 	}
 }
 

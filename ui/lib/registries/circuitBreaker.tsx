@@ -1,9 +1,9 @@
 // Runtime registry for the Circuit Breaker store.
 //
 // OSS owns the typed seam but registers nothing: the view stays inactive until
-// a build fills the registry. The twsl build registers its RTK Query hooks by
-// side-effect-importing @/app/twsl/lib/registrations/circuitBreaker from the
-// Circuit Breaker page.
+// a build fills the registry. The twsl build registers its RTK Query hooks in
+// app/twsl/lib/registrations/circuitBreaker, reached through the @enterprise
+// alias from the page and the registration index.
 
 import type {
 	CircuitBreakerPolicy,

@@ -12,8 +12,8 @@ import (
 )
 
 // RegisterCircuitBreakerTable creates the single-row policy document table.
-// It is called from the edition's boot registration before the server loads
-// configuration, using the OSS RunSingleMigration seam.
+// It is called from the edition's plugin factory during boot, using the OSS
+// RunSingleMigration seam.
 func RegisterCircuitBreakerTable(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
 	const name = "twsl_circuit_breaker_config"
 	return configstore.RunSingleMigration(ctx, nil, db, logger, &migrator.Migration{

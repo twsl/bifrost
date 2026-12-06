@@ -14,9 +14,46 @@ import (
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	twslconfig "github.com/twsl/bifrost/twsl/config"
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
+	"github.com/twsl/bifrost/twsl/migrations"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
+	editionstore "github.com/twsl/bifrost/twsl/store"
+	twsltypes "github.com/twsl/bifrost/twsl/types"
 )
+
+// circuitBreakerSection is the twsl.json section holding the seed policy
+// document. The plugin itself never reads twsl.json or lib.Config.
+const circuitBreakerSection = "circuit_breaker"
+
+// newCircuitBreaker adapts the edition settings and OSS handles to the plugin's
+// explicit constructor. A configured store owns the document after boot;
+// twsl.json seeds it only when the row is first created.
+func newCircuitBreaker(ctx context.Context, cfg *lib.Config, settings *twslconfig.Config) (schemas.BasePlugin, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("circuit breaker factory requires the transport config")
+	}
+	var seed *twsltypes.CircuitBreakerConfig
+	if _, ok := settings.Section(circuitBreakerSection); ok {
+		seed = &twsltypes.CircuitBreakerConfig{}
+		if err := settings.Decode(circuitBreakerSection, seed); err != nil {
+			return nil, err
+		}
+		if err := twsltypes.ValidateCircuitBreakerConfig(seed); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.ConfigStore != nil {
+		if err := migrations.RegisterCircuitBreakerTable(ctx, cfg.ConfigStore.DB(), migrations.NoopLogger()); err != nil {
+			return nil, fmt.Errorf("failed to migrate circuit breaker table: %w", err)
+		}
+		if seed != nil {
+			if err := editionstore.Set(ctx, cfg.ConfigStore, seed); err != nil {
+				return nil, fmt.Errorf("failed to sync circuit breaker policies: %w", err)
+			}
+		}
+	}
+	return circuitbreaker.Init(ctx, seed, nil, cfg.ConfigStore, cfg.LiveStore)
+}
 
 var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
 
@@ -52,7 +89,7 @@ func New(cfg *twslconfig.Config) *Edition {
 	e.register(cliproxyapi.PluginName, cliproxyapi.New, schemas.PluginPlacementPostBuiltin, 10)
 	// Circuit breaker: compiled in, post-builtin like the other edition plugin.
 	// Its seed policies come from the twsl.json circuit_breaker section.
-	e.register(circuitbreaker.PluginName, circuitbreaker.New, schemas.PluginPlacementPostBuiltin, 11)
+	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
 	return e
 }
 

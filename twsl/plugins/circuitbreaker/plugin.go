@@ -4,8 +4,6 @@ package circuitbreaker
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,9 +11,6 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/maximhq/bifrost/framework/livestore"
-	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
-	twslconfig "github.com/twsl/bifrost/twsl/config"
-	"github.com/twsl/bifrost/twsl/migrations"
 	editionstore "github.com/twsl/bifrost/twsl/store"
 	"github.com/twsl/bifrost/twsl/types"
 )
@@ -46,42 +41,10 @@ type Plugin struct {
 	logger schemas.Logger
 }
 
-// ConfigSection is the twsl.json section that seeds the policy document.
-const ConfigSection = "circuit_breaker"
-
-// New is the compiled-in edition plugin factory. Policies come from the twsl
-// edition's own settings, never from the OSS config.json schema. A configured
-// store owns the document after boot, so the admin API can replace it.
-func New(ctx context.Context, cfg *lib.Config, settings *twslconfig.Config) (schemas.BasePlugin, error) {
-	if cfg == nil {
-		return nil, fmt.Errorf("circuit breaker factory requires the transport config")
-	}
-	var config *types.CircuitBreakerConfig
-	if raw, ok := settings.Section(ConfigSection); ok {
-		config = &types.CircuitBreakerConfig{}
-		if err := json.Unmarshal(raw, config); err != nil {
-			return nil, fmt.Errorf("twsl.json section %q: %w", ConfigSection, err)
-		}
-		if err := types.ValidateCircuitBreakerConfig(config); err != nil {
-			return nil, err
-		}
-	}
-	if cfg.ConfigStore != nil {
-		if err := migrations.RegisterCircuitBreakerTable(ctx, cfg.ConfigStore.DB(), migrations.NoopLogger()); err != nil {
-			return nil, fmt.Errorf("failed to migrate circuit breaker table: %w", err)
-		}
-		if config != nil {
-			if err := editionstore.Set(ctx, cfg.ConfigStore, config); err != nil {
-				return nil, fmt.Errorf("failed to sync circuit breaker policies: %w", err)
-			}
-		}
-	}
-	return Init(ctx, config, nil, cfg.ConfigStore, cfg.LiveStore)
-}
-
-// Init builds the plugin like the governance plugin: it takes its config and
-// the transport's handles, hydrates policies from the config store when one is
-// configured, and publishes them into its live-store table before boot ends.
+// Init builds the plugin from explicit handles and a decoded policy document.
+// The boot adapter owns twsl.json and lib.Config; this package only consumes
+// the resolved config. When a store is configured it owns the document, and
+// its stored value wins over the seed.
 func Init(
 	ctx context.Context,
 	config *types.CircuitBreakerConfig,
