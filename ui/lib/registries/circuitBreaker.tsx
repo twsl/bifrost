@@ -9,12 +9,13 @@ import type {
 	CircuitBreakerPolicy,
 	CircuitBreakerPolicyRequest,
 	GetCircuitBreakerPoliciesResponse,
+	GetCircuitBreakerRecentHeadersResponse,
 	GetCircuitBreakerStateResponse,
 } from "@/lib/types/circuitBreaker";
 
 export type CircuitBreakerQueryHook<TData, TArg = void> = (
 	arg: TArg,
-	options?: { pollingInterval?: number },
+	options?: { pollingInterval?: number; skip?: boolean; refetchOnMountOrArgChange?: boolean },
 ) => {
 	data?: TData;
 	isLoading: boolean;
@@ -30,6 +31,10 @@ export type CircuitBreakerMutationHook<TResult, TArg> = () => readonly [
 export interface CircuitBreakerStore {
 	useListCircuitBreakerPoliciesQuery: CircuitBreakerQueryHook<GetCircuitBreakerPoliciesResponse>;
 	useGetCircuitBreakerStateQuery: CircuitBreakerQueryHook<GetCircuitBreakerStateResponse>;
+	useGetCircuitBreakerRecentHeadersQuery: CircuitBreakerQueryHook<
+		GetCircuitBreakerRecentHeadersResponse,
+		{ provider: string; model: string }
+	>;
 	useCreateCircuitBreakerPolicyMutation: CircuitBreakerMutationHook<CircuitBreakerPolicy, CircuitBreakerPolicyRequest>;
 	useUpdateCircuitBreakerPolicyMutation: CircuitBreakerMutationHook<
 		CircuitBreakerPolicy,

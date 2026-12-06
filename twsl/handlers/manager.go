@@ -38,3 +38,12 @@ func (m *Manager) State() map[string]circuitbreaker.CircuitState {
 	}
 	return plugin.Manager().State()
 }
+
+// RecentHeaders returns the header names observed for a provider+model route.
+func (m *Manager) RecentHeaders(provider, model string) []string {
+	plugin, err := m.plugin()
+	if err != nil {
+		return nil
+	}
+	return plugin.Manager().RecentHeaders(provider, model)
+}
