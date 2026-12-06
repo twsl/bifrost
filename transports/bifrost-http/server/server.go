@@ -46,6 +46,7 @@ import (
 	"github.com/maximhq/bifrost/plugins/compat"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/plugins/logging"
+	"github.com/maximhq/bifrost/plugins/modelsdevpricing"
 	"github.com/maximhq/bifrost/plugins/otel"
 	"github.com/maximhq/bifrost/plugins/routing"
 	"github.com/maximhq/bifrost/plugins/routing/complexity"
@@ -540,6 +541,25 @@ func (s *BifrostHTTPServer) ReloadUserAgentMappings(ctx context.Context) error {
 		return nil
 	}
 	return reloader.ReloadUserAgentMappings(ctx)
+}
+
+// modelsDevPricingTrigger is the on-demand sync entrypoint of the models-dev-pricing plugin.
+type modelsDevPricingTrigger interface {
+	Trigger()
+}
+
+// triggerModelsDevPricing asks the models-dev-pricing plugin to re-sync after the live model
+// catalog changed, so a key add or a models refresh prices the models it revealed without waiting
+// for the background interval. It is a no-op when the plugin is disabled.
+func (s *BifrostHTTPServer) triggerModelsDevPricing() {
+	if s.Config == nil {
+		return
+	}
+	plugin, err := lib.FindPluginAs[modelsDevPricingTrigger](s.Config, modelsdevpricing.PluginName)
+	if err != nil || plugin == nil {
+		return
+	}
+	plugin.Trigger()
 }
 
 // RefreshPrompts brings the named prompts, with their versions, into memory after a write, or drops
@@ -1137,6 +1157,7 @@ func (s *BifrostHTTPServer) ReloadProvider(ctx context.Context, provider schemas
 		s.Config.ModelCatalog.RetainLiveKeys(provider, keep)
 		s.RefreshLiveModelsForProvider(ctx, provider, inMemoryKeys)
 	}
+	s.triggerModelsDevPricing()
 	return updatedProvider, nil
 }
 
@@ -1207,6 +1228,7 @@ func (s *BifrostHTTPServer) OnKeyAdded(ctx context.Context, provider schemas.Mod
 		return nil
 	}
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
+	s.triggerModelsDevPricing()
 	return nil
 }
 
@@ -1230,10 +1252,10 @@ func (s *BifrostHTTPServer) OnKeyUpdated(ctx context.Context, provider schemas.M
 	s.Config.ModelCatalog.InvalidateLive(provider, keyID)
 	// Skip the fetch for a disabled key — the invalidate above still clears
 	// its stale cached entries, but re-fetching would just fail against core.
-	if !keyEnabled(key) {
-		return nil
+	if keyEnabled(key) {
+		s.FetchAndStoreLiveForKey(ctx, provider, keyID)
 	}
-	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
+	s.triggerModelsDevPricing()
 	return nil
 }
 
@@ -1250,6 +1272,7 @@ func (s *BifrostHTTPServer) OnKeyDeleted(ctx context.Context, provider schemas.M
 	keys := s.Config.GetProviderKeys(provider)
 	setKeyConfig(s.Config.ModelCatalog, provider, keys, isKeylessProvider(provider, s.Config))
 	s.Config.ModelCatalog.InvalidateLive(provider, keyID)
+	s.triggerModelsDevPricing()
 	return nil
 }
 
@@ -2084,6 +2107,7 @@ func (s *BifrostHTTPServer) RefreshLiveModelsForKey(ctx context.Context, provide
 	defer release()
 
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
+	s.triggerModelsDevPricing()
 	return nil
 }
 
@@ -2105,6 +2129,7 @@ func (s *BifrostHTTPServer) RefreshLiveModelsForAllKeys(ctx context.Context, pro
 	defer release()
 
 	s.RefreshLiveModelsForProvider(ctx, provider, keys)
+	s.triggerModelsDevPricing()
 	return nil
 }
 
