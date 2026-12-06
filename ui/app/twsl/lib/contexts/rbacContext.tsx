@@ -76,11 +76,12 @@ interface RbacContextType {
 
 type RbacRules = Partial<Record<RbacResource, readonly (RbacOperation | "*")[]>>;
 
-// Allowed by default. Fill `disabled` when there are fewer things to hide;
-// fill `enabled` instead to switch to an allow-list (everything else hidden).
-// "*" matches every operation of a resource, and `disabled` wins on a clash.
+// Allowed unless a rule says otherwise. `disabled` hides a resource/operation;
+// `enabled` re-enables one (e.g. an exception to a disabled "*" rule). A key
+// listed in neither stays enabled, so one entry never hides the other pages.
 const enabled: RbacRules = {
 	// [RbacResource.VirtualKeys]: [RbacOperation.View],
+	[RbacResource.CircuitBreaker]: ["*"],
 };
 
 const disabled: RbacRules = {
@@ -90,12 +91,10 @@ const disabled: RbacRules = {
 const matches = (rules: RbacRules, resource: RbacResource, operation: RbacOperation): boolean =>
 	rules[resource]?.some((candidate) => candidate === "*" || candidate === operation) ?? false;
 
-const allowListMode = Object.keys(enabled).length > 0;
-
 const isAllowed = (resource: RbacResource, operation: RbacOperation): boolean => {
-	if (matches(disabled, resource, operation)) return false;
 	if (matches(enabled, resource, operation)) return true;
-	return !allowListMode;
+	if (matches(disabled, resource, operation)) return false;
+	return true;
 };
 
 const editionContext: RbacContextType = {
