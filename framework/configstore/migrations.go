@@ -473,7 +473,6 @@ var configstoreMigrationSteps = []migrationStep{
 	{IDs: []string{"add_bedrock_batch_role_arn_column"}, run: migrationAddBedrockBatchRoleARNColumn},
 	{IDs: []string{"add_budget_override_columns"}, run: migrationAddBudgetOverrideColumns},
 	{IDs: []string{"add_budget_override_anchor_columns"}, run: migrationAddBudgetOverrideAnchorColumns},
-	{IDs: []string{"add_circuit_breaker_config_table"}, run: migrationAddCircuitBreakerConfigTable},
 	{IDs: []string{"add_live_models_sync_interval_column"}, run: migrationAddLiveModelsSyncIntervalColumn},
 	{IDs: []string{"add_pricing_override_user_id_column"}, run: migrationAddPricingOverrideUserIDColumn},
 	{IDs: []string{"add_budget_reset_config_column"}, run: migrationAddBudgetResetConfigColumn},
@@ -1737,24 +1736,6 @@ func migrationAddFeatureFlagsTable(ctx context.Context, db *gorm.DB, logger sche
 				}
 			}
 			return nil
-		},
-	}})
-	if err := m.Migrate(); err != nil {
-		return fmt.Errorf("error while running db migration: %s", err.Error())
-	}
-	return nil
-}
-
-// migrationAddCircuitBreakerConfigTable creates the single-row policy document
-// used by the circuit breaker's config store and admin API.
-func migrationAddCircuitBreakerConfigTable(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
-	migrationName := "add_circuit_breaker_config_table"
-	logger.Info("[configstore] starting migration %s", migrationName)
-	defer logger.Info("[configstore] finished migration %s", migrationName)
-	m := migrator.New(db, migrator.DefaultOptions, []*migrator.Migration{{
-		ID: migrationName,
-		Migrate: func(tx *gorm.DB) error {
-			return tx.WithContext(ctx).AutoMigrate(&tables.TableCircuitBreakerConfig{})
 		},
 	}})
 	if err := m.Migrate(); err != nil {

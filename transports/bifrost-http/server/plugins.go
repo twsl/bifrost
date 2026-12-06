@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/maximhq/bifrost/core/schemas"
-	"github.com/maximhq/bifrost/plugins/circuitbreaker"
 	"github.com/maximhq/bifrost/plugins/compat"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/plugins/logging"
@@ -99,6 +98,9 @@ func loggingPluginConfig(pluginConfig any, bifrostConfig *lib.Config) (*logging.
 
 // loadBuiltinPlugin instantiates a built-in plugin by name
 func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifrostConfig *lib.Config) (schemas.BasePlugin, error) {
+	if entry, ok := lookupPluginFactory(name); ok {
+		return entry.factory(ctx, bifrostConfig)
+	}
 	switch name {
 	case telemetry.PluginName:
 		telConfig := &telemetry.Config{}
@@ -155,9 +157,6 @@ func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifro
 		}
 		governancePlugin.StartResetWorkers(ctx)
 		return governancePlugin, nil
-
-	case circuitbreaker.PluginName:
-		return circuitbreaker.Init(ctx, bifrostConfig.CircuitBreakerConfig, logger, bifrostConfig.ConfigStore, bifrostConfig.LiveStore)
 
 	case routing.PluginName:
 		routingConfig, err := MarshalPluginConfig[routing.Config](pluginConfig)
@@ -335,11 +334,13 @@ func (s *BifrostHTTPServer) loadBuiltinPlugins(ctx context.Context) error {
 	}
 	s.Config.SetPluginOrderInfo(routing.PluginName, builtinPlacement, schemas.Ptr(5))
 
-	// 5a. Circuit breaker. Registered like the other built-ins so it gets the
-	// normal plugin status and routing order; it redirects the provider a rule
-	// or the governance load balancer just chose.
-	s.registerPluginWithStatus(ctx, circuitbreaker.PluginName, nil, nil, false)
-	s.Config.SetPluginOrderInfo(circuitbreaker.PluginName, builtinPlacement, schemas.Ptr(6))
+	// Downstream editions: every registered factory is loaded through the same
+	// status and ordering path as the built-ins above.
+	for name, entry := range allPluginFactories() {
+		placement, order := entry.placement, entry.order
+		s.registerPluginWithStatus(ctx, name, nil, nil, false)
+		s.Config.SetPluginOrderInfo(name, &placement, &order)
+	}
 
 	// 6. OTEL (if configured in PluginConfigs)
 	otelConfig := s.getPluginConfig(otel.PluginName)

@@ -83,7 +83,6 @@ var enterprisePlugins = []string{
 // own implementation to wrap any method, for example to reach other nodes.
 type Managers interface {
 	handlers.AgentManager
-	handlers.CircuitBreakerManager
 	handlers.ConfigManager
 	handlers.GovernanceManager
 	handlers.MCPManager
@@ -3091,11 +3090,6 @@ func (s *BifrostHTTPServer) RegisterAPIRoutes(ctx context.Context, managers Mana
 	// Routing rules and the complexity analyzer config live in the config store. With the store
 	// disabled the handler is still built, and its routes answer 503 like every configuration route.
 	if h, ok := CreateHandler(handlers.NewRoutingHandler(managers, s.Config.ConfigStore)); ok {
-		h.RegisterRoutes(s.Router, configRoutes...)
-	}
-	// Circuit breaker policies live in the config store and are served by the
-	// built-in plugin; its manager makes the plugin's live-store tables follow.
-	if h, ok := CreateHandler(handlers.NewCircuitBreakerHandler(managers, s.Config.ConfigStore)); ok {
 		h.RegisterRoutes(s.Router, configRoutes...)
 	}
 	// Resolve the semantic_cache plugin per request so plugin reloads via

@@ -302,10 +302,6 @@ type ConfigStore interface {
 	ListFeatureFlags(ctx context.Context) ([]tables.TableFeatureFlag, error)
 	UpsertFeatureFlag(ctx context.Context, id string, enabled bool, updatedAt int64) error
 
-	// Circuit breaker policies: one stored document, replaced as a whole by the admin API.
-	GetCircuitBreakerConfig(ctx context.Context) (*CircuitBreakerConfig, error)
-	SetCircuitBreakerConfig(ctx context.Context, config *CircuitBreakerConfig) error
-
 	// Provider config CRUD
 	// UpdateProvidersConfig upserts providers and, for each provider with an entry in keys, its keys
 	// (the config.json sync).

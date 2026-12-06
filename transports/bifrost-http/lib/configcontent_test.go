@@ -115,10 +115,7 @@ func TestConfigJSONContentPerMode(t *testing.T) {
 		require.True(t, flag.Enabled, tc.mode)
 		require.Equal(t, featureflags.SourceFile, flag.Source, tc.mode)
 
-		policies := tc.config.CircuitBreakerConfig
-		require.NotNil(t, policies, "%s: circuit breaker policies load in both modes", tc.mode)
-		require.Len(t, policies.Policies, 1, tc.mode)
-		require.Equal(t, "cb-content", policies.Policies[0].Name, tc.mode)
+		require.NotEmpty(t, tc.config.CircuitBreakerRaw, "%s: the circuit breaker section reaches the edition seam in both modes", tc.mode)
 
 		require.Nil(t, tc.config.boot, "%s: the boot struct is dropped once the live store is loaded", tc.mode)
 		settings := tc.config.LiveStore.Singletons
