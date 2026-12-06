@@ -157,7 +157,6 @@ var builtinPluginNames = []string{
 	maxim.PluginName,
 	routing.PluginName,
 	modelsdevpricing.PluginName,
-	"circuit-breaker",
 }
 
 func GetBuiltinPluginNames() []string {
@@ -179,7 +178,6 @@ var fixedBuiltinPluginNames = []string{
 	prompts.PluginName,
 	compat.PluginName,
 	modelcatalogresolver.PluginName,
-	"circuit-breaker",
 }
 
 // IsFixedBuiltinPlugin reports whether name is a built-in plugin the plugins API may not create,
@@ -284,7 +282,6 @@ type ConfigData struct {
 	Relays             []*schemas.RelayConfig                `json:"relays,omitempty"`
 	DatasheetOverrides []DatasheetOverrideFileConfig         `json:"datasheet_overrides,omitempty"`
 	ModelRouters       []configstore.ModelRouter             `json:"model_routers,omitempty"`
-	CircuitBreaker     json.RawMessage                       `json:"circuit_breaker_config,omitempty"`
 	Governance         *configstore.GovernanceConfig         `json:"governance,omitempty"`
 	VectorStoreConfig  *vectorstore.Config                   `json:"vector_store,omitempty"`
 	ConfigStoreConfig  *configstore.Config                   `json:"config_store,omitempty"`
@@ -564,8 +561,6 @@ func (cd *ConfigData) sectionPresent(name string) bool {
 		return cd.DatasheetOverrides != nil
 	case "model_routers":
 		return cd.ModelRouters != nil
-	case "circuit_breaker_config":
-		return cd.CircuitBreaker != nil
 	case "governance":
 		return cd.Governance != nil
 	case "plugins":
@@ -663,7 +658,6 @@ func (cd *ConfigData) UnmarshalJSON(data []byte) error {
 		Relays             []*schemas.RelayConfig         `json:"relays,omitempty"`
 		DatasheetOverrides []DatasheetOverrideFileConfig  `json:"datasheet_overrides,omitempty"`
 		ModelRouters       []configstore.ModelRouter      `json:"model_routers,omitempty"`
-		CircuitBreaker     json.RawMessage                `json:"circuit_breaker_config,omitempty"`
 		Governance         *configstore.GovernanceConfig  `json:"governance,omitempty"`
 		VectorStoreConfig  json.RawMessage                `json:"vector_store,omitempty"`
 		ConfigStoreConfig  json.RawMessage                `json:"config_store,omitempty"`
@@ -706,7 +700,6 @@ func (cd *ConfigData) UnmarshalJSON(data []byte) error {
 	cd.Relays = temp.Relays
 	cd.DatasheetOverrides = temp.DatasheetOverrides
 	cd.ModelRouters = temp.ModelRouters
-	cd.CircuitBreaker = temp.CircuitBreaker
 	cd.Governance = temp.Governance
 	cd.Plugins = temp.Plugins
 	cd.WebSocket = temp.WebSocket
@@ -918,11 +911,6 @@ type Config struct {
 	// layered overrides (DB then file). May be wired with a SyncDelegate
 	// by enterprise for cluster-wide gossip.
 	FeatureFlags *featureflags.Store
-
-	// CircuitBreakerConfig is the resolved policy document from config.json or
-	// the config store. The circuit breaker plugin hydrates it during its own
-	// init, like the governance plugin does with its config.
-	CircuitBreakerRaw json.RawMessage
 
 	// Catalog managers
 	ModelCatalog *modelcatalog.ModelCatalog
@@ -1410,9 +1398,6 @@ func LoadConfig(ctx context.Context, configDirPath string) (*Config, error) {
 	if err := initFeatureFlags(ctx, config, &configData); err != nil {
 		return nil, err
 	}
-	// 12b. Circuit breaker: the config.json section owns the policy document;
-	// the plugin hydrates it when the server initializes built-in plugins.
-	loadCircuitBreakerConfig(config, &configData)
 	if err := initFrameworkConfig(ctx, config, &configData); err != nil {
 		return nil, err
 	}
@@ -9466,16 +9451,6 @@ func initFeatureFlags(ctx context.Context, config *Config, configData *ConfigDat
 		}
 	}
 	return nil
-}
-
-// loadCircuitBreakerConfig exposes the raw config.json section as an OSS seam.
-// The injected edition parses it, syncs it to its own table and hydrates its
-// plugin; OSS only carries the bytes and never interprets them.
-func loadCircuitBreakerConfig(config *Config, configData *ConfigData) {
-	if config.boot != nil {
-		config.boot.circuitBreaker = configData.CircuitBreaker
-	}
-	config.CircuitBreakerRaw = configData.CircuitBreaker
 }
 
 // GetLoadedMCPPlugins returns the current snapshot of loaded MCP plugins.

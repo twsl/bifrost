@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/maximhq/bifrost/framework/livestore"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	"github.com/twsl/bifrost/twsl/types"
 )
 
 const (

@@ -3,8 +3,8 @@ package handlers
 import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
-	"github.com/twsl/bifrost/twsl-plugins/plugins/circuitbreaker"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	"github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
+	"github.com/twsl/bifrost/twsl/types"
 )
 
 // Manager makes the edition's live state follow a saved policy write. It is a

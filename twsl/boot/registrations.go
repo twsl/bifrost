@@ -14,6 +14,7 @@ import (
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	twslconfig "github.com/twsl/bifrost/twsl/config"
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
+	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 )
 
@@ -37,6 +38,7 @@ type Edition struct {
 	Config   *twslconfig.Config
 	plugins  []pluginRegistration
 	cliproxy *cliproxyapi.Plugin
+	server   *bifrostServer.BifrostHTTPServer
 }
 
 // New builds the edition. A nil config behaves like an absent twsl.json.
@@ -48,6 +50,9 @@ func New(cfg *twslconfig.Config) *Edition {
 	// CLIProxyAPI adapter: compiled in, post-builtin like telemetry. Its factory
 	// skips it when there is no config store or config.json disables it.
 	e.register(cliproxyapi.PluginName, cliproxyapi.New, schemas.PluginPlacementPostBuiltin, 10)
+	// Circuit breaker: compiled in, post-builtin like the other edition plugin.
+	// Its seed policies come from the twsl.json circuit_breaker section.
+	e.register(circuitbreaker.PluginName, circuitbreaker.New, schemas.PluginPlacementPostBuiltin, 11)
 	return e
 }
 
@@ -64,6 +69,7 @@ func (e *Edition) register(name string, factory PluginFactory, placement schemas
 // sees these names. A factory may opt out at runtime; see the individual
 // plugin for where it reads its settings.
 func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
+	e.server = s
 	if len(e.plugins) == 0 {
 		return nil
 	}
@@ -98,13 +104,21 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 // after every OSS route, so a conflict here is an edition bug rather than a
 // shadowed built-in.
 func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware) {
-	if e.cliproxy == nil {
+	if e.cliproxy != nil {
+		h, err := twslhandlers.NewCliproxyAPIHandler(e.cliproxy)
+		if err != nil {
+			logger.Error("cliproxyapi handler not created: %v", err)
+		} else {
+			h.RegisterRoutes(r, middlewares...)
+		}
+	}
+	if e.server == nil || e.server.Config == nil {
 		return
 	}
-	h, err := twslhandlers.NewCliproxyAPIHandler(e.cliproxy)
+	cb, err := twslhandlers.NewCircuitBreakerHandler(twslhandlers.NewManager(e.server), e.server.Config.ConfigStore)
 	if err != nil {
-		logger.Error("cliproxyapi handler not created: %v", err)
+		logger.Error("circuit breaker handler not created: %v", err)
 		return
 	}
-	h.RegisterRoutes(r, middlewares...)
+	cb.RegisterRoutes(r, middlewares...)
 }

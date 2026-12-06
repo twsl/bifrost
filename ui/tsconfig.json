@@ -16,9 +16,8 @@
 		"types": ["vite/client"],
 		"paths": {
 			"@/*": ["./*"],
-			"@enterprise/*": ["./app/twsl/*", "./app/_fallbacks/enterprise/*"],
-			"@twsl/*": ["./app/twsl/*", "./app/_fallbacks/enterprise/*"],
-			"@schemas/*": ["./app/twsl/lib/schemas/*", "./app/_fallbacks/enterprise/lib/schemas/*"]
+			"@enterprise/*": ["./app/enterprise/*", "./app/twsl/*", "./app/_fallbacks/enterprise/*"],
+			"@schemas/*": ["./app/enterprise/lib/schemas/*", "./app/_fallbacks/enterprise/lib/schemas/*"]
 		}
 	},
 	"include": ["**/*.ts", "**/*.tsx"],

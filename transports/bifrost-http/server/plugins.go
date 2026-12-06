@@ -98,9 +98,6 @@ func loggingPluginConfig(pluginConfig any, bifrostConfig *lib.Config) (*logging.
 
 // loadBuiltinPlugin instantiates a built-in plugin by name
 func loadBuiltinPlugin(ctx context.Context, name string, pluginConfig any, bifrostConfig *lib.Config) (schemas.BasePlugin, error) {
-	if entry, ok := lookupPluginFactory(name); ok {
-		return entry.factory(ctx, bifrostConfig)
-	}
 	switch name {
 	case telemetry.PluginName:
 		telConfig := &telemetry.Config{}
@@ -333,14 +330,6 @@ func (s *BifrostHTTPServer) loadBuiltinPlugins(ctx context.Context) error {
 		s.markPluginDisabled(routing.PluginName)
 	}
 	s.Config.SetPluginOrderInfo(routing.PluginName, builtinPlacement, schemas.Ptr(5))
-
-	// Downstream editions: every registered factory is loaded through the same
-	// status and ordering path as the built-ins above.
-	for name, entry := range allPluginFactories() {
-		placement, order := entry.placement, entry.order
-		s.registerPluginWithStatus(ctx, name, nil, nil, false)
-		s.Config.SetPluginOrderInfo(name, &placement, &order)
-	}
 
 	// 6. OTEL (if configured in PluginConfigs)
 	otelConfig := s.getPluginConfig(otel.PluginName)

@@ -8,8 +8,8 @@ import (
 
 	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/stretchr/testify/require"
-	"github.com/twsl/bifrost/twsl-plugins/migrations"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	"github.com/twsl/bifrost/twsl/migrations"
+	"github.com/twsl/bifrost/twsl/types"
 )
 
 func validCircuitBreakerPolicy(name string) types.CircuitBreakerPolicy {

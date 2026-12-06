@@ -14,9 +14,10 @@ import (
 	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/maximhq/bifrost/framework/livestore"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
-	"github.com/twsl/bifrost/twsl-plugins/migrations"
-	editionstore "github.com/twsl/bifrost/twsl-plugins/store"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	twslconfig "github.com/twsl/bifrost/twsl/config"
+	"github.com/twsl/bifrost/twsl/migrations"
+	editionstore "github.com/twsl/bifrost/twsl/store"
+	"github.com/twsl/bifrost/twsl/types"
 )
 
 // attemptRouteKey carries the route of the current attempt from PreLLMHook to
@@ -45,18 +46,21 @@ type Plugin struct {
 	logger schemas.Logger
 }
 
-// New is the compiled-in plugin factory registered by the edition's boot
-// module. It parses the raw config.json seam, migrates and syncs the policy
-// document, then builds the plugin.
-func New(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+// ConfigSection is the twsl.json section that seeds the policy document.
+const ConfigSection = "circuit_breaker"
+
+// New is the compiled-in edition plugin factory. Policies come from the twsl
+// edition's own settings, never from the OSS config.json schema. A configured
+// store owns the document after boot, so the admin API can replace it.
+func New(ctx context.Context, cfg *lib.Config, settings *twslconfig.Config) (schemas.BasePlugin, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("circuit breaker factory requires the transport config")
 	}
 	var config *types.CircuitBreakerConfig
-	if len(cfg.CircuitBreakerRaw) > 0 {
+	if raw, ok := settings.Section(ConfigSection); ok {
 		config = &types.CircuitBreakerConfig{}
-		if err := json.Unmarshal(cfg.CircuitBreakerRaw, config); err != nil {
-			return nil, fmt.Errorf("failed to parse circuit_breaker_config: %w", err)
+		if err := json.Unmarshal(raw, config); err != nil {
+			return nil, fmt.Errorf("twsl.json section %q: %w", ConfigSection, err)
 		}
 		if err := types.ValidateCircuitBreakerConfig(config); err != nil {
 			return nil, err
@@ -86,7 +90,7 @@ func Init(
 	live *livestore.Store,
 ) (*Plugin, error) {
 	if configStore == nil && logger != nil {
-		logger.Warn("circuit breaker plugin has no config store; policies come from config.json only")
+		logger.Warn("circuit breaker plugin has no config store; policies come from twsl.json only")
 	}
 	store, err := NewStore(ctx, live)
 	if err != nil {

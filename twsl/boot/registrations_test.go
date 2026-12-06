@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/framework/livestore/livestoretest"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	twslconfig "github.com/twsl/bifrost/twsl/config"
+	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 )
 
@@ -18,8 +20,8 @@ func (p *testPlugin) GetName() string { return p.name }
 func (p *testPlugin) Cleanup() error  { return nil }
 
 func TestAfterPluginsInstallsAndOrders(t *testing.T) {
-	s := &bifrostServer.BifrostHTTPServer{Config: &lib.Config{}}
-	e := New(&twslconfig.Config{})
+	s := &bifrostServer.BifrostHTTPServer{Config: &lib.Config{LiveStore: livestoretest.New(t)}}
+	e := &Edition{}
 	e.register("edition-late", func(context.Context, *lib.Config, *twslconfig.Config) (schemas.BasePlugin, error) {
 		return &testPlugin{name: "edition-late"}, nil
 	}, schemas.PluginPlacementPostBuiltin, 20)
@@ -52,10 +54,16 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 	}
 }
 
-func TestNewRegistersCliproxyAPIAdapter(t *testing.T) {
+func TestNewRegistersEditionPlugins(t *testing.T) {
 	e := New(nil)
-	if len(e.plugins) != 1 || e.plugins[0].name != cliproxyapi.PluginName {
-		t.Fatalf("plugins = %+v, want the cliproxyapi adapter", e.plugins)
+	if len(e.plugins) != 2 {
+		t.Fatalf("plugins = %+v, want the cliproxyapi adapter and the circuit breaker", e.plugins)
+	}
+	if e.plugins[0].name != cliproxyapi.PluginName {
+		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, cliproxyapi.PluginName)
+	}
+	if e.plugins[1].name != circuitbreaker.PluginName {
+		t.Fatalf("second plugin = %s, want %s", e.plugins[1].name, circuitbreaker.PluginName)
 	}
 }
 

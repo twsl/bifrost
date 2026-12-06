@@ -7,7 +7,7 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/maximhq/bifrost/framework/migrator"
-	"github.com/twsl/bifrost/twsl-plugins/tables"
+	"github.com/twsl/bifrost/twsl/tables"
 	"gorm.io/gorm"
 )
 

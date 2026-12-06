@@ -20871,6 +20871,7 @@ var enterpriseSchemaPaths = map[string]bool{
 	"access_profiles":            true,
 	"alerting":                   true,
 	"audit_logs":                 true,
+	"circuit_breaker_config":     true,
 	"cluster_config":             true,
 	"scim_config":                true,
 	"load_balancer_config":       true,

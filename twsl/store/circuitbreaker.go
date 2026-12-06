@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/maximhq/bifrost/framework/configstore"
-	"github.com/twsl/bifrost/twsl-plugins/tables"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	"github.com/twsl/bifrost/twsl/tables"
+	"github.com/twsl/bifrost/twsl/types"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

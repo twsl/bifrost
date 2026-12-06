@@ -18,9 +18,9 @@ import (
 	"github.com/maximhq/bifrost/framework/configstore"
 	ossHandlers "github.com/maximhq/bifrost/transports/v2/bifrost-http/handlers"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
-	"github.com/twsl/bifrost/twsl-plugins/plugins/circuitbreaker"
-	editionstore "github.com/twsl/bifrost/twsl-plugins/store"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	"github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
+	editionstore "github.com/twsl/bifrost/twsl/store"
+	"github.com/twsl/bifrost/twsl/types"
 	"github.com/valyala/fasthttp"
 )
 
@@ -212,7 +212,7 @@ func (h *CircuitBreakerHandler) deletePolicy(ctx *fasthttp.RequestCtx) {
 }
 
 // findPolicy finds a policy by name, case-insensitively, as names are unique
-// case-insensitively in config.json.
+// case-insensitively in the stored policy document.
 func pathID(ctx *fasthttp.RequestCtx, name string) string {
 	id, _ := ctx.UserValue(name).(string)
 	return strings.TrimSpace(id)

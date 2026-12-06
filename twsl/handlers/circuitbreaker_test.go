@@ -11,10 +11,10 @@ import (
 	"github.com/maximhq/bifrost/framework/configstore"
 	ossHandlers "github.com/maximhq/bifrost/transports/v2/bifrost-http/handlers"
 	"github.com/stretchr/testify/require"
-	"github.com/twsl/bifrost/twsl-plugins/migrations"
-	"github.com/twsl/bifrost/twsl-plugins/plugins/circuitbreaker"
-	editionstore "github.com/twsl/bifrost/twsl-plugins/store"
-	"github.com/twsl/bifrost/twsl-plugins/types"
+	"github.com/twsl/bifrost/twsl/migrations"
+	"github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
+	editionstore "github.com/twsl/bifrost/twsl/store"
+	"github.com/twsl/bifrost/twsl/types"
 	"github.com/valyala/fasthttp"
 )
 
