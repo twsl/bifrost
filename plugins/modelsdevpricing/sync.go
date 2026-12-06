@@ -100,6 +100,41 @@ func (p *Plugin) run(ctx context.Context) {
 	}
 }
 
+// logOverride writes one line per override action with the override ID, its
+// (provider, model, mode) target and the pricing patch that was written or removed.
+func (p *Plugin) logOverride(action string, row configstoreTables.TableDatasheetOverride) {
+	p.logger.Info("models.dev pricing sync: %s override %s for %s/%s (%s): %s",
+		action, row.ID, row.Provider, row.Model, row.Mode, row.PricingPatch)
+}
+
+// pruneRemovedProviders drops this plugin's overrides for providers that are no
+// longer configured. It runs before the catalog fetch so a provider removal takes
+// effect even when models.dev is unreachable. Rows it could not delete are kept
+// for applyOverrides to retry; user-owned overrides are never touched here.
+func (p *Plugin) pruneRemovedProviders(ctx context.Context, stored []configstoreTables.TableDatasheetOverride) []configstoreTables.TableDatasheetOverride {
+	configured := p.catalog.ConfiguredProviders()
+	names := make(map[string]struct{}, len(configured))
+	for _, provider := range configured {
+		names[strings.ToLower(string(provider))] = struct{}{}
+	}
+	kept := make([]configstoreTables.TableDatasheetOverride, 0, len(stored))
+	for _, row := range stored {
+		if strings.HasPrefix(row.ID, overrideIDPrefix) {
+			if _, ok := names[strings.ToLower(row.Provider)]; !ok {
+				if err := p.catalog.DeleteDatasheetOverride(ctx, row.ID); err != nil {
+					p.logger.Warn("models.dev pricing sync: could not remove override %s for removed provider %s: %v", row.ID, row.Provider, err)
+					kept = append(kept, row)
+					continue
+				}
+				p.logOverride("deleted", row)
+				continue
+			}
+		}
+		kept = append(kept, row)
+	}
+	return kept
+}
+
 func (p *Plugin) syncOnce(ctx context.Context) {
 	if p.lockManager != nil {
 		held, release, err := p.lockManager.Acquire(ctx, lockKey)
@@ -111,6 +146,13 @@ func (p *Plugin) syncOnce(ctx context.Context) {
 		ctx = held
 	}
 
+	stored, err := p.store.GetDatasheetOverrides(ctx)
+	if err != nil {
+		p.logger.Warn("models.dev pricing sync: could not read stored overrides: %v", err)
+		return
+	}
+	stored = p.pruneRemovedProviders(ctx, stored)
+
 	payload, err := p.fetch(ctx, p.cfg.URL)
 	if err != nil {
 		p.logger.Warn("models.dev pricing sync: fetch failed: %v", err)
@@ -119,11 +161,6 @@ func (p *Plugin) syncOnce(ctx context.Context) {
 	desired, err := p.desiredOverrides(payload)
 	if err != nil {
 		p.logger.Warn("models.dev pricing sync: conversion failed: %v", err)
-		return
-	}
-	stored, err := p.store.GetDatasheetOverrides(ctx)
-	if err != nil {
-		p.logger.Warn("models.dev pricing sync: could not read stored overrides: %v", err)
 		return
 	}
 	created, updated, deleted, failures := p.applyOverrides(ctx, desired, stored)
@@ -193,11 +230,16 @@ func (p *Plugin) applyOverrides(ctx context.Context, desired map[string]configst
 
 	for target, row := range desired {
 		existing, found := byTarget[target]
+		action := "created"
 		if found {
 			if existing.ID == row.ID && bytes.Equal(existing.PricingPatch, row.PricingPatch) {
+				p.logger.Debug("models.dev pricing sync: unchanged override %s for %s/%s (%s): %s",
+					row.ID, row.Provider, row.Model, row.Mode, row.PricingPatch)
 				continue
 			}
-			if existing.ID != row.ID {
+			if existing.ID == row.ID {
+				action = "updated"
+			} else {
 				// Delete first so the replacement keeps our deterministic ID,
 				// which is how later syncs recognise ownership.
 				if err := p.catalog.DeleteDatasheetOverride(ctx, existing.ID); err != nil {
@@ -205,6 +247,7 @@ func (p *Plugin) applyOverrides(ctx context.Context, desired map[string]configst
 					failures++
 					continue
 				}
+				p.logOverride("deleted", existing)
 			}
 		}
 		if err := p.catalog.SaveDatasheetOverride(ctx, &row); err != nil {
@@ -216,6 +259,7 @@ func (p *Plugin) applyOverrides(ctx context.Context, desired map[string]configst
 			failures++
 			continue
 		}
+		p.logOverride(action, row)
 		if found {
 			updated++
 		} else {
@@ -235,6 +279,7 @@ func (p *Plugin) applyOverrides(ctx context.Context, desired map[string]configst
 			failures++
 			continue
 		}
+		p.logOverride("deleted", row)
 		deleted++
 	}
 	return created, updated, deleted, failures
