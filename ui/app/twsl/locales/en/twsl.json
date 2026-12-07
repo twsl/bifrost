@@ -147,5 +147,113 @@
 		"update": "Save changes",
 		"saving": "Saving…"
 	}
-}
+},
+	"users": {
+		"title": "Users",
+		"description": "People who can sign in to this dashboard, provisioned from your identity provider or managed here.",
+		"roleUpdated": "Role updated for {{name}}",
+		"updateFailed": "Could not update user: {{message}}",
+		"deactivated": "User deactivated",
+		"reactivated": "User reactivated",
+		"deleted": "User deleted",
+		"deleteFailed": "Could not delete user: {{message}}",
+		"loadFailed": "Could not load users: {{message}}",
+		"loading": "Loading users…",
+		"emptyTitle": "No users yet",
+		"emptyDescription": "Users appear here after their first SSO login, or when an administrator creates them.",
+		"columns": {
+			"user": "User",
+			"source": "Source",
+			"role": "Role",
+			"status": "Status",
+			"lastLogin": "Last login",
+			"actions": "Actions"
+		},
+		"source": {
+			"idp": "Identity provider",
+			"admin": "Admin"
+		},
+		"roles": {
+			"admin": "Admin",
+			"member": "Member",
+			"viewer": "Viewer"
+		},
+		"active": "Active",
+		"inactive": "Inactive",
+		"deleteTitle": "Delete user",
+		"deleteDescription": "Delete {{name}}? Their sessions are revoked and they must be provisioned again to sign in.",
+		"cancel": "Cancel",
+		"delete": "Delete"
+	},
+	"sso": {
+		"title": "User provisioning",
+		"description": "Connect an OpenID Connect identity provider to sign users in and provision their dashboard accounts.",
+		"issuerRequired": "Enter the issuer URL first",
+		"discoverSuccess": "Endpoints discovered",
+		"discoverFailed": "Could not discover endpoints: {{message}}",
+		"saved": "SSO settings saved",
+		"saveFailed": "Could not save SSO settings: {{message}}",
+		"loading": "Loading SSO settings…",
+		"loadFailed": "Could not load SSO settings: {{message}}",
+		"provider": {
+			"title": "Identity provider",
+			"issuer": "Issuer URL",
+			"issuerHelp": "The OIDC issuer, e.g. https://your-tenant.logto.app/oidc. Discovery is read from <issuer>/.well-known/openid-configuration.",
+			"clientId": "Client ID",
+			"clientSecret": "Client secret",
+			"clientSecretHelp": "Stored encrypted. Leave the masked value to keep it.",
+			"scopes": "Scopes",
+			"audience": "Audience",
+			"audiencePlaceholder": "Optional API resource",
+			"redirect": "Redirect URL",
+			"redirectPlaceholder": "https://bifrost.example.com/api/sso/callback",
+			"redirectHelp": "Register this URL on the identity provider. Leave empty to derive it from the dashboard URL.",
+			"trustedNetworks": "Trusted networks",
+			"trustedNetworksHelp": "Allow a private identity provider on these IP ranges or hostnames, e.g. 10.0.0.0/8. Metadata and link-local addresses stay blocked.",
+			"discover": "Discover endpoints",
+			"discovered": "Discovered",
+			"issuerLabel": "Issuer",
+			"authorization": "Authorization",
+			"token": "Token",
+			"jwks": "JWKS",
+			"userinfo": "User info"
+		},
+		"claims": {
+			"title": "Claims",
+			"description": "Name the ID-token claims your provider emits. Empty fields fall back to the standard OIDC claims.",
+			"subject": "Subject",
+			"email": "Email",
+			"name": "Name",
+			"username": "Username",
+			"groups": "Groups / roles"
+		},
+		"provisioning": {
+			"title": "Provisioning",
+			"autoProvision": "Create users on first login",
+			"autoProvisionHelp": "When off, an administrator must create the user before they can sign in.",
+			"defaultRole": "Default role",
+			"adminRoles": "Admin role values",
+			"adminRolesHelp": "Comma-separated group or role claim values that grant the admin role."
+		},
+		"roles": {
+			"admin": "Admin",
+			"member": "Member",
+			"viewer": "Viewer"
+		},
+		"login": {
+			"title": "Login page",
+			"buttonLabel": "SSO button label",
+			"buttonLabelPlaceholder": "Continue with SSO",
+			"allowPassword": "Keep password login",
+			"allowPasswordHelp": "The admin password form stays available next to SSO, protecting against an identity-provider lockout.",
+			"enabled": "Enable SSO",
+			"enabledHelp": "Show the SSO button on the login page."
+		},
+		"reset": "Reset",
+		"save": "Save settings"
+	},
+	"loginPage": {
+		"or": "or",
+		"continueWithSso": "Continue with SSO"
+	}
 }

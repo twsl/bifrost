@@ -2,6 +2,7 @@
 // so every edition endpoint is injected into baseApi before first use.
 import "./circuitBreakerApi";
 import "./rotationGroupsApi";
+import "./ssoApi";
 
 export const scimApi = null;
 export const guardrailsApi = null;
@@ -25,3 +26,15 @@ export {
 	useUpdateRotationGroupMutation,
 	useDeleteRotationGroupMutation,
 } from "./rotationGroupsApi";
+
+export {
+	useGetSSOStatusQuery,
+	useGetSSOConfigQuery,
+	useUpdateSSOConfigMutation,
+	useDiscoverSSOMutation,
+	useRefreshSSOSessionMutation,
+	useListSSOUsersQuery,
+	useGetSSOUserQuery,
+	useUpdateSSOUserMutation,
+	useDeleteSSOUserMutation,
+} from "./ssoApi";
