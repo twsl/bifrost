@@ -56,6 +56,11 @@ func newOpencodeSession(_ context.Context, cfg *lib.Config) (schemas.BasePlugin,
 	return opencodesession.Init(pluginConfig)
 }
 
+// ssoEntryName is the config.json plugin entry holding the seed SSO document.
+// SSO is served by the edition's own handler rather than a plugin, so boot
+// hides the entry from the OSS plugin loader and seeds the stored row from it.
+const ssoEntryName = "sso"
+
 // newCircuitBreaker adapts the OSS handles to the plugin's explicit
 // constructor. Its seed policies come from the circuit-breaker entry in
 // config.json; a configured store owns the document after boot and seeds it
@@ -125,6 +130,9 @@ type Edition struct {
 	// plugin name and valued with the stored enabled state. Only those entries
 	// are restored after LoadPlugins, so an explicit disable stays disabled.
 	suppressed map[string]bool
+	// ssoSeedEnabled records whether config.json's SSO entry was enabled before
+	// boot hid it from the OSS plugin loader.
+	ssoSeedEnabled bool
 }
 
 // New builds the edition.
@@ -162,7 +170,21 @@ const opencodeSessionOrder = 13
 // is held disabled until AfterPlugins so the OSS loader does not try to open a
 // compiled-in plugin as a shared object.
 func (e *Edition) BeforePlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
-	if s.Config == nil || s.Config.ConfigStore == nil {
+	if s.Config == nil {
+		return nil
+	}
+	// The SSO document is served by the edition's own handler, not a plugin, so
+	// hide its config.json entry from the OSS loader and remember whether the
+	// operator enabled it for the seed step.
+	for _, entry := range s.Config.PluginConfigs {
+		if entry == nil || entry.Name != ssoEntryName {
+			continue
+		}
+		e.ssoSeedEnabled = entry.Enabled
+		entry.Enabled = false
+		break
+	}
+	if s.Config.ConfigStore == nil {
 		return nil
 	}
 	rows, err := s.Config.ConfigStore.GetPlugins(ctx)
@@ -235,6 +257,11 @@ func (e *Edition) PluginNames() []string {
 // plugin for where it reads its settings.
 func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
 	e.server = s
+	if s.Config != nil && s.Config.ConfigStore != nil {
+		if err := e.setupSSO(ctx, s.Config); err != nil {
+			return err
+		}
+	}
 	if len(e.plugins) == 0 {
 		return nil
 	}
@@ -278,6 +305,57 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 	return nil
 }
 
+// setupSSO creates the edition's SSO tables and seeds the settings row from
+// the "sso" config.json entry on a fresh database. An existing row is never
+// overwritten: the admin API owns the document after the first boot.
+func (e *Edition) setupSSO(ctx context.Context, cfg *lib.Config) error {
+	if err := migrations.RegisterSSOTables(ctx, cfg.ConfigStore.DB(), migrations.NoopLogger()); err != nil {
+		return fmt.Errorf("failed to migrate SSO tables: %w", err)
+	}
+	if !e.ssoSeedEnabled {
+		return nil
+	}
+	var entry *schemas.PluginConfig
+	for _, candidate := range cfg.PluginConfigs {
+		if candidate != nil && candidate.Name == ssoEntryName {
+			entry = candidate
+			break
+		}
+	}
+	if entry == nil {
+		return nil
+	}
+	var seed *twsltypes.SSOConfig
+	if entry.Config == nil {
+		seed = &twsltypes.SSOConfig{}
+	} else {
+		parsed, err := bifrostServer.MarshalPluginConfig[twsltypes.SSOConfig](entry.Config)
+		if err != nil {
+			return fmt.Errorf("invalid %s plugin config: %w", ssoEntryName, err)
+		}
+		seed = parsed
+	}
+	// The entry may omit allow_password_login; its documented default is on.
+	if seed.AllowPasswordLogin == nil {
+		allowed := true
+		seed.AllowPasswordLogin = &allowed
+	}
+	if err := twsltypes.ValidateSSOConfig(seed); err != nil {
+		return fmt.Errorf("config.json plugins entry %q: %w", ssoEntryName, err)
+	}
+	exists, err := editionstore.SSOConfigExists(ctx, cfg.ConfigStore)
+	if err != nil {
+		return fmt.Errorf("failed to read SSO config: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	if err := editionstore.SetSSOConfig(ctx, cfg.ConfigStore, seed); err != nil {
+		return fmt.Errorf("failed to seed SSO config: %w", err)
+	}
+	return nil
+}
+
 // RegisterRoutes adds the edition's own routes after the OSS route table is in
 // place. It is passed to BootstrapWith(WithRouteRegistrar(...)), which runs it
 // after every OSS route, so a conflict here is an edition bug rather than a
@@ -313,6 +391,11 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 		} else {
 			h.RegisterRoutes(r, middlewares...)
 		}
+	}
+	if sso, err := twslhandlers.NewSSOHandler(e.server.Config.ConfigStore); err != nil {
+		logger.Error("SSO handler not created: %v", err)
+	} else {
+		sso.RegisterRoutes(r, middlewares...)
 	}
 	cb, err := twslhandlers.NewCircuitBreakerHandler(twslhandlers.NewManager(e.server), e.server.Config.ConfigStore)
 	if err != nil {

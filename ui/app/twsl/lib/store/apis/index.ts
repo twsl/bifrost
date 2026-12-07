@@ -3,6 +3,7 @@
 import "./circuitBreakerApi";
 import "./rotationGroupsApi";
 import "./pluginLogsApi";
+import "./ssoApi";
 
 export const scimApi = null;
 export const guardrailsApi = null;
@@ -26,4 +27,17 @@ export {
 	useUpdateRotationGroupMutation,
 	useDeleteRotationGroupMutation,
 } from "./rotationGroupsApi";
+
 export { useGetPluginLogsQuery } from "./pluginLogsApi";
+
+export {
+	useGetSSOStatusQuery,
+	useGetSSOConfigQuery,
+	useUpdateSSOConfigMutation,
+	useDiscoverSSOMutation,
+	useRefreshSSOSessionMutation,
+	useListSSOUsersQuery,
+	useGetSSOUserQuery,
+	useUpdateSSOUserMutation,
+	useDeleteSSOUserMutation,
+} from "./ssoApi";

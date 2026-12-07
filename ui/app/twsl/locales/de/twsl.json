@@ -159,5 +159,113 @@
 		"update": "Änderungen speichern",
 		"saving": "Wird gespeichert…"
 	}
-}
+},
+	"users": {
+		"title": "Benutzer",
+		"description": "Personen, die sich bei diesem Dashboard anmelden können – bereitgestellt vom Identitätsanbieter oder hier verwaltet.",
+		"roleUpdated": "Rolle für {{name}} aktualisiert",
+		"updateFailed": "Benutzer konnte nicht aktualisiert werden: {{message}}",
+		"deactivated": "Benutzer deaktiviert",
+		"reactivated": "Benutzer reaktiviert",
+		"deleted": "Benutzer gelöscht",
+		"deleteFailed": "Benutzer konnte nicht gelöscht werden: {{message}}",
+		"loadFailed": "Benutzer konnten nicht geladen werden: {{message}}",
+		"loading": "Benutzer werden geladen…",
+		"emptyTitle": "Noch keine Benutzer",
+		"emptyDescription": "Benutzer erscheinen hier nach ihrer ersten SSO-Anmeldung oder wenn ein Administrator sie anlegt.",
+		"columns": {
+			"user": "Benutzer",
+			"source": "Quelle",
+			"role": "Rolle",
+			"status": "Status",
+			"lastLogin": "Letzte Anmeldung",
+			"actions": "Aktionen"
+		},
+		"source": {
+			"idp": "Identitätsanbieter",
+			"admin": "Administrator"
+		},
+		"roles": {
+			"admin": "Administrator",
+			"member": "Mitglied",
+			"viewer": "Betrachter"
+		},
+		"active": "Aktiv",
+		"inactive": "Inaktiv",
+		"deleteTitle": "Benutzer löschen",
+		"deleteDescription": "{{name}} löschen? Die Sitzungen werden widerrufen und der Benutzer muss erneut bereitgestellt werden.",
+		"cancel": "Abbrechen",
+		"delete": "Löschen"
+	},
+	"sso": {
+		"title": "Benutzerbereitstellung",
+		"description": "Verbinden Sie einen OpenID-Connect-Identitätsanbieter, um Benutzer anzumelden und Dashboard-Konten bereitzustellen.",
+		"issuerRequired": "Geben Sie zuerst die Issuer-URL ein",
+		"discoverSuccess": "Endpunkte ermittelt",
+		"discoverFailed": "Endpunkte konnten nicht ermittelt werden: {{message}}",
+		"saved": "SSO-Einstellungen gespeichert",
+		"saveFailed": "SSO-Einstellungen konnten nicht gespeichert werden: {{message}}",
+		"loading": "SSO-Einstellungen werden geladen…",
+		"loadFailed": "SSO-Einstellungen konnten nicht geladen werden: {{message}}",
+		"provider": {
+			"title": "Identitätsanbieter",
+			"issuer": "Issuer-URL",
+			"issuerHelp": "Der OIDC-Issuer, z. B. https://ihre-tenant.logto.app/oidc. Die Discovery wird unter <issuer>/.well-known/openid-configuration gelesen.",
+			"clientId": "Client-ID",
+			"clientSecret": "Client-Secret",
+			"clientSecretHelp": "Verschlüsselt gespeichert. Lassen Sie den maskierten Wert stehen, um ihn zu behalten.",
+			"scopes": "Scopes",
+			"audience": "Audience",
+			"audiencePlaceholder": "Optional: API-Ressource",
+			"redirect": "Redirect-URL",
+			"redirectPlaceholder": "https://bifrost.example.com/api/sso/callback",
+			"redirectHelp": "Diese URL beim Identitätsanbieter registrieren. Leer lassen, um sie aus der Dashboard-URL abzuleiten.",
+			"trustedNetworks": "Vertrauenswürdige Netze",
+			"trustedNetworksHelp": "Erlaubt einen privaten Identitätsanbieter auf diesen IP-Bereichen oder Hostnamen, z. B. 10.0.0.0/8. Metadaten- und Link-Local-Adressen bleiben gesperrt.",
+			"discover": "Endpunkte ermitteln",
+			"discovered": "Ermittelt",
+			"issuerLabel": "Issuer",
+			"authorization": "Autorisierung",
+			"token": "Token",
+			"jwks": "JWKS",
+			"userinfo": "Benutzerinfo"
+		},
+		"claims": {
+			"title": "Claims",
+			"description": "Benennen Sie die ID-Token-Claims, die Ihr Anbieter ausgibt. Leere Felder verwenden die Standard-OIDC-Claims.",
+			"subject": "Subject",
+			"email": "E-Mail",
+			"name": "Name",
+			"username": "Benutzername",
+			"groups": "Gruppen / Rollen"
+		},
+		"provisioning": {
+			"title": "Bereitstellung",
+			"autoProvision": "Benutzer bei der ersten Anmeldung anlegen",
+			"autoProvisionHelp": "Wenn deaktiviert, muss ein Administrator den Benutzer vor der Anmeldung anlegen.",
+			"defaultRole": "Standardrolle",
+			"adminRoles": "Werte für die Administratorrolle",
+			"adminRolesHelp": "Kommagetrennte Gruppen- oder Rollen-Claim-Werte, die die Administratorrolle vergeben."
+		},
+		"roles": {
+			"admin": "Administrator",
+			"member": "Mitglied",
+			"viewer": "Betrachter"
+		},
+		"login": {
+			"title": "Anmeldeseite",
+			"buttonLabel": "Beschriftung des SSO-Buttons",
+			"buttonLabelPlaceholder": "Mit SSO fortfahren",
+			"allowPassword": "Passwortanmeldung beibehalten",
+			"allowPasswordHelp": "Das Administrator-Passwortformular bleibt neben SSO verfügbar, um eine Sperre durch den Identitätsanbieter zu verhindern.",
+			"enabled": "SSO aktivieren",
+			"enabledHelp": "Den SSO-Button auf der Anmeldeseite anzeigen."
+		},
+		"reset": "Zurücksetzen",
+		"save": "Einstellungen speichern"
+	},
+	"loginPage": {
+		"or": "oder",
+		"continueWithSso": "Mit SSO fortfahren"
+	}
 }

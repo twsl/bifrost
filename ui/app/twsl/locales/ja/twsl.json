@@ -159,5 +159,113 @@
 		"update": "変更を保存",
 		"saving": "保存中…"
 	}
-}
+},
+	"users": {
+		"title": "ユーザー",
+		"description": "このダッシュボードにサインインできるユーザーです。ID プロバイダーからプロビジョニングされるか、ここで管理されます。",
+		"roleUpdated": "{{name}} のロールを更新しました",
+		"updateFailed": "ユーザーを更新できませんでした: {{message}}",
+		"deactivated": "ユーザーを無効化しました",
+		"reactivated": "ユーザーを再有効化しました",
+		"deleted": "ユーザーを削除しました",
+		"deleteFailed": "ユーザーを削除できませんでした: {{message}}",
+		"loadFailed": "ユーザーを読み込めませんでした: {{message}}",
+		"loading": "ユーザーを読み込み中…",
+		"emptyTitle": "ユーザーはまだありません",
+		"emptyDescription": "最初の SSO ログイン後、または管理者が作成するとここに表示されます。",
+		"columns": {
+			"user": "ユーザー",
+			"source": "ソース",
+			"role": "ロール",
+			"status": "状態",
+			"lastLogin": "最終ログイン",
+			"actions": "操作"
+		},
+		"source": {
+			"idp": "ID プロバイダー",
+			"admin": "管理者"
+		},
+		"roles": {
+			"admin": "管理者",
+			"member": "メンバー",
+			"viewer": "閲覧者"
+		},
+		"active": "有効",
+		"inactive": "無効",
+		"deleteTitle": "ユーザーを削除",
+		"deleteDescription": "{{name}} を削除しますか？セッションは失効し、再度プロビジョニングされるまでサインインできません。",
+		"cancel": "キャンセル",
+		"delete": "削除"
+	},
+	"sso": {
+		"title": "ユーザープロビジョニング",
+		"description": "OpenID Connect ID プロバイダーを接続して、ユーザーのサインインとダッシュボードアカウントのプロビジョニングを行います。",
+		"issuerRequired": "先に発行者 URL を入力してください",
+		"discoverSuccess": "エンドポイントを検出しました",
+		"discoverFailed": "エンドポイントを検出できませんでした: {{message}}",
+		"saved": "SSO 設定を保存しました",
+		"saveFailed": "SSO 設定を保存できませんでした: {{message}}",
+		"loading": "SSO 設定を読み込み中…",
+		"loadFailed": "SSO 設定を読み込めませんでした: {{message}}",
+		"provider": {
+			"title": "ID プロバイダー",
+			"issuer": "発行者 URL",
+			"issuerHelp": "OIDC 発行者（例: https://your-tenant.logto.app/oidc）。ディスカバリーは <issuer>/.well-known/openid-configuration から読み取ります。",
+			"clientId": "クライアント ID",
+			"clientSecret": "クライアントシークレット",
+			"clientSecretHelp": "暗号化して保存されます。マスクされた値を残すと保持されます。",
+			"scopes": "スコープ",
+			"audience": "オーディエンス",
+			"audiencePlaceholder": "任意の API リソース",
+			"redirect": "リダイレクト URL",
+			"redirectPlaceholder": "https://bifrost.example.com/api/sso/callback",
+			"redirectHelp": "この URL を ID プロバイダーに登録してください。空欄の場合はダッシュボード URL から導出します。",
+			"trustedNetworks": "信頼済みネットワーク",
+			"trustedNetworksHelp": "プライベートな ID プロバイダーをこれらの IP 範囲またはホスト名で許可します（例: 10.0.0.0/8）。メタデータとリンクローカルアドレスは常にブロックされます。",
+			"discover": "エンドポイントを検出",
+			"discovered": "検出済み",
+			"issuerLabel": "発行者",
+			"authorization": "認可",
+			"token": "トークン",
+			"jwks": "JWKS",
+			"userinfo": "ユーザー情報"
+		},
+		"claims": {
+			"title": "クレーム",
+			"description": "プロバイダーが発行する ID トークンのクレーム名を指定します。空欄は標準の OIDC クレームを使用します。",
+			"subject": "サブジェクト",
+			"email": "メール",
+			"name": "名前",
+			"username": "ユーザー名",
+			"groups": "グループ / ロール"
+		},
+		"provisioning": {
+			"title": "プロビジョニング",
+			"autoProvision": "初回ログイン時にユーザーを作成",
+			"autoProvisionHelp": "オフの場合、管理者がユーザーを作成するまでサインインできません。",
+			"defaultRole": "既定のロール",
+			"adminRoles": "管理者ロールの値",
+			"adminRolesHelp": "管理者ロールを付与するグループまたはロールクレームの値（カンマ区切り）。"
+		},
+		"roles": {
+			"admin": "管理者",
+			"member": "メンバー",
+			"viewer": "閲覧者"
+		},
+		"login": {
+			"title": "ログインページ",
+			"buttonLabel": "SSO ボタンのラベル",
+			"buttonLabelPlaceholder": "SSO で続行",
+			"allowPassword": "パスワードログインを維持",
+			"allowPasswordHelp": "管理者パスワードフォームを SSO と並べて残し、ID プロバイダーでのロックアウトに備えます。",
+			"enabled": "SSO を有効化",
+			"enabledHelp": "ログインページに SSO ボタンを表示します。"
+		},
+		"reset": "リセット",
+		"save": "設定を保存"
+	},
+	"loginPage": {
+		"or": "または",
+		"continueWithSso": "SSO で続行"
+	}
 }

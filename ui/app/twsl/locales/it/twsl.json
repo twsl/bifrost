@@ -159,5 +159,113 @@
 		"update": "Salva modifiche",
 		"saving": "Salvataggio…"
 	}
-}
+},
+	"users": {
+		"title": "Utenti",
+		"description": "Persone che possono accedere a questa dashboard, provisionate dal provider di identità o gestite qui.",
+		"roleUpdated": "Ruolo aggiornato per {{name}}",
+		"updateFailed": "Impossibile aggiornare l'utente: {{message}}",
+		"deactivated": "Utente disattivato",
+		"reactivated": "Utente riattivato",
+		"deleted": "Utente eliminato",
+		"deleteFailed": "Impossibile eliminare l'utente: {{message}}",
+		"loadFailed": "Impossibile caricare gli utenti: {{message}}",
+		"loading": "Caricamento utenti…",
+		"emptyTitle": "Nessun utente",
+		"emptyDescription": "Gli utenti compaiono qui dopo il primo accesso SSO o quando un amministratore li crea.",
+		"columns": {
+			"user": "Utente",
+			"source": "Origine",
+			"role": "Ruolo",
+			"status": "Stato",
+			"lastLogin": "Ultimo accesso",
+			"actions": "Azioni"
+		},
+		"source": {
+			"idp": "Provider di identità",
+			"admin": "Amministratore"
+		},
+		"roles": {
+			"admin": "Amministratore",
+			"member": "Membro",
+			"viewer": "Visitatore"
+		},
+		"active": "Attivo",
+		"inactive": "Inattivo",
+		"deleteTitle": "Elimina utente",
+		"deleteDescription": "Eliminare {{name}}? Le sessioni vengono revocate e dovrà essere riprovisionato per accedere.",
+		"cancel": "Annulla",
+		"delete": "Elimina"
+	},
+	"sso": {
+		"title": "Provisioning utenti",
+		"description": "Collega un provider di identità OpenID Connect per l'accesso e il provisioning degli account della dashboard.",
+		"issuerRequired": "Inserisci prima l'URL dell'emittente",
+		"discoverSuccess": "Endpoint individuati",
+		"discoverFailed": "Impossibile individuare gli endpoint: {{message}}",
+		"saved": "Impostazioni SSO salvate",
+		"saveFailed": "Impossibile salvare le impostazioni SSO: {{message}}",
+		"loading": "Caricamento impostazioni SSO…",
+		"loadFailed": "Impossibile caricare le impostazioni SSO: {{message}}",
+		"provider": {
+			"title": "Provider di identità",
+			"issuer": "URL emittente",
+			"issuerHelp": "L'emittente OIDC, ad es. https://tuo-tenant.logto.app/oidc. La discovery viene letta da <issuer>/.well-known/openid-configuration.",
+			"clientId": "Client ID",
+			"clientSecret": "Client secret",
+			"clientSecretHelp": "Salvato cifrato. Lascia il valore mascherato per conservarlo.",
+			"scopes": "Scope",
+			"audience": "Audience",
+			"audiencePlaceholder": "Risorsa API opzionale",
+			"redirect": "URL di reindirizzamento",
+			"redirectPlaceholder": "https://bifrost.example.com/api/sso/callback",
+			"redirectHelp": "Registra questo URL sul provider di identità. Lascia vuoto per ricavarlo dall'URL della dashboard.",
+			"trustedNetworks": "Reti fidate",
+			"trustedNetworksHelp": "Consente un provider di identità privato su questi intervalli IP o hostname, ad es. 10.0.0.0/8. Gli indirizzi metadata e link-local restano bloccati.",
+			"discover": "Individua endpoint",
+			"discovered": "Individuato",
+			"issuerLabel": "Emittente",
+			"authorization": "Autorizzazione",
+			"token": "Token",
+			"jwks": "JWKS",
+			"userinfo": "Info utente"
+		},
+		"claims": {
+			"title": "Claim",
+			"description": "Indica i claim del token ID emessi dal provider. I campi vuoti usano i claim OIDC standard.",
+			"subject": "Soggetto",
+			"email": "Email",
+			"name": "Nome",
+			"username": "Nome utente",
+			"groups": "Gruppi / ruoli"
+		},
+		"provisioning": {
+			"title": "Provisioning",
+			"autoProvision": "Crea utenti al primo accesso",
+			"autoProvisionHelp": "Se disattivato, un amministratore deve creare l'utente prima che possa accedere.",
+			"defaultRole": "Ruolo predefinito",
+			"adminRoles": "Valori del ruolo amministratore",
+			"adminRolesHelp": "Valori di gruppo o ruolo separati da virgole che concedono il ruolo amministratore."
+		},
+		"roles": {
+			"admin": "Amministratore",
+			"member": "Membro",
+			"viewer": "Visitatore"
+		},
+		"login": {
+			"title": "Pagina di accesso",
+			"buttonLabel": "Etichetta pulsante SSO",
+			"buttonLabelPlaceholder": "Continua con SSO",
+			"allowPassword": "Mantieni accesso con password",
+			"allowPasswordHelp": "Il modulo password amministratore resta disponibile accanto a SSO, proteggendo da un blocco del provider di identità.",
+			"enabled": "Abilita SSO",
+			"enabledHelp": "Mostra il pulsante SSO nella pagina di accesso."
+		},
+		"reset": "Reimposta",
+		"save": "Salva impostazioni"
+	},
+	"loginPage": {
+		"or": "oppure",
+		"continueWithSso": "Continua con SSO"
+	}
 }

@@ -20,10 +20,12 @@ import (
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
 	"github.com/twsl/bifrost/twsl/pluginlogs"
+	"github.com/twsl/bifrost/twsl/migrations"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
 	"github.com/twsl/bifrost/twsl/plugins/usagebudget"
+	editionstore "github.com/twsl/bifrost/twsl/store"
 	twsltypes "github.com/twsl/bifrost/twsl/types"
 )
 
@@ -457,5 +459,160 @@ func TestOpencodeSessionPluginFeedsProviderHeaderResolution(t *testing.T) {
 	}
 	if again := resolve(request("a later turn")); again != first {
 		t.Fatalf("session changed across turns: %q vs %q", first, again)
+	}
+}
+
+func newBootConfigStore(t *testing.T) configstore.ConfigStore {
+	t.Helper()
+	ctx := context.Background()
+	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(t.TempDir(), "config.db")},
+	}, bifrost.NewDefaultLogger(schemas.LogLevelError))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
+	return store
+}
+
+func TestSetupSSOSeedsFromConfigEntry(t *testing.T) {
+	ctx := context.Background()
+	store := newBootConfigStore(t)
+	cfg := &lib.Config{
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    ssoEntryName,
+			Enabled: true,
+			Config: map[string]any{
+				"enabled":       true,
+				"issuer_url":    "https://tenant.logto.app/oidc",
+				"client_id":     "web-app",
+				"client_secret": "secret",
+				"default_role":  "member",
+			},
+		}},
+	}
+	s := &bifrostServer.BifrostHTTPServer{Config: cfg}
+	e := &Edition{}
+	if err := e.BeforePlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PluginConfigs[0].Enabled {
+		t.Fatal("in-memory SSO entry must be hidden from the OSS plugin loader")
+	}
+	if err := e.AfterPlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := editionstore.GetSSOConfig(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Enabled || stored.IssuerURL != "https://tenant.logto.app/oidc" || stored.ClientID != "web-app" {
+		t.Fatalf("stored config = %+v, want the entry's document", stored)
+	}
+	if stored.AllowPasswordLogin == nil || !*stored.AllowPasswordLogin {
+		t.Fatal("allow_password_login must default to true when the entry omits it")
+	}
+}
+
+func TestSetupSSOLeavesAnAdminDocumentAlone(t *testing.T) {
+	ctx := context.Background()
+	store := newBootConfigStore(t)
+	if err := migrations.RegisterSSOTables(ctx, store.DB(), migrations.NoopLogger()); err != nil {
+		t.Fatal(err)
+	}
+	existing := &twsltypes.SSOConfig{
+		Enabled:      true,
+		IssuerURL:    "https://existing.example/oidc",
+		ClientID:     "existing",
+		ClientSecret: "secret",
+	}
+	if err := editionstore.SetSSOConfig(ctx, store, existing); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &lib.Config{
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    ssoEntryName,
+			Enabled: true,
+			Config: map[string]any{
+				"enabled":       true,
+				"issuer_url":    "https://seed.example/oidc",
+				"client_id":     "seed",
+				"client_secret": "secret",
+			},
+		}},
+	}
+	e := &Edition{}
+	s := &bifrostServer.BifrostHTTPServer{Config: cfg}
+	if err := e.BeforePlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AfterPlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := editionstore.GetSSOConfig(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.IssuerURL != "https://existing.example/oidc" || stored.ClientID != "existing" {
+		t.Fatalf("stored config = %+v, want the existing admin document", stored)
+	}
+}
+
+func TestSetupSSOSkipsADisabledEntry(t *testing.T) {
+	ctx := context.Background()
+	store := newBootConfigStore(t)
+	cfg := &lib.Config{
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    ssoEntryName,
+			Enabled: false,
+			Config: map[string]any{
+				"enabled":       true,
+				"issuer_url":    "https://tenant.logto.app/oidc",
+				"client_id":     "web-app",
+				"client_secret": "secret",
+			},
+		}},
+	}
+	e := &Edition{}
+	s := &bifrostServer.BifrostHTTPServer{Config: cfg}
+	if err := e.BeforePlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AfterPlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	exists, err := editionstore.SSOConfigExists(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("a disabled entry must not seed a document")
+	}
+}
+
+func TestSetupSSORejectsAnInvalidEntry(t *testing.T) {
+	ctx := context.Background()
+	store := newBootConfigStore(t)
+	cfg := &lib.Config{
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    ssoEntryName,
+			Enabled: true,
+			Config:  map[string]any{"enabled": true},
+		}},
+	}
+	e := &Edition{}
+	s := &bifrostServer.BifrostHTTPServer{Config: cfg}
+	if err := e.BeforePlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	err := e.AfterPlugins(ctx, s)
+	if err == nil || !strings.Contains(err.Error(), ssoEntryName) {
+		t.Fatalf("err = %v, want an error naming the %s entry", err, ssoEntryName)
 	}
 }
