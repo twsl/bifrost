@@ -28,6 +28,7 @@ import (
 type CircuitBreakerManager interface {
 	ReloadPolicies(config *types.CircuitBreakerConfig) error
 	State() map[string]circuitbreaker.CircuitState
+	RecentHeaders(provider, model string) []string
 }
 
 // CircuitBreakerHandler serves /api/circuit-breaker.
@@ -58,6 +59,7 @@ func (h *CircuitBreakerHandler) RegisterRoutes(r *router.Router, middlewares ...
 	handle(fasthttp.MethodPut, "/api/circuit-breaker/policies/{name}", h.updatePolicy)
 	handle(fasthttp.MethodDelete, "/api/circuit-breaker/policies/{name}", h.deletePolicy)
 	handle(fasthttp.MethodGet, "/api/circuit-breaker/state", h.getState)
+	handle(fasthttp.MethodGet, "/api/circuit-breaker/recent-headers", h.recentHeaders)
 }
 
 func (h *CircuitBreakerHandler) listPolicies(ctx *fasthttp.RequestCtx) {
@@ -75,6 +77,22 @@ func (h *CircuitBreakerHandler) listPolicies(ctx *fasthttp.RequestCtx) {
 
 func (h *CircuitBreakerHandler) getState(ctx *fasthttp.RequestCtx) {
 	ossHandlers.SendJSON(ctx, map[string]any{"circuits": h.manager.State()})
+}
+
+// recentHeaders lists response header names observed for a provider+model
+// route, so the policy editor can suggest headers that model actually returns.
+func (h *CircuitBreakerHandler) recentHeaders(ctx *fasthttp.RequestCtx) {
+	provider := strings.TrimSpace(string(ctx.QueryArgs().Peek("provider")))
+	model := strings.TrimSpace(string(ctx.QueryArgs().Peek("model")))
+	if provider == "" || model == "" {
+		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, "provider and model are required")
+		return
+	}
+	headers := h.manager.RecentHeaders(provider, model)
+	if headers == nil {
+		headers = []string{}
+	}
+	ossHandlers.SendJSON(ctx, map[string]any{"headers": headers})
 }
 
 // savedConfig reads the document back after a write, with the same retries a

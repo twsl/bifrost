@@ -21,6 +21,7 @@ import (
 type fakeCircuitBreakerManager struct {
 	configs []*types.CircuitBreakerConfig
 	states  map[string]circuitbreaker.CircuitState
+	headers map[string][]string
 	err     error
 }
 
@@ -37,6 +38,10 @@ func (m *fakeCircuitBreakerManager) State() map[string]circuitbreaker.CircuitSta
 		return map[string]circuitbreaker.CircuitState{}
 	}
 	return m.states
+}
+
+func (m *fakeCircuitBreakerManager) RecentHeaders(provider, model string) []string {
+	return m.headers[provider+"\x00"+model]
 }
 
 func newCircuitBreakerTestHandler(t *testing.T) (*CircuitBreakerHandler, *fakeCircuitBreakerManager, configstore.ConfigStore) {
@@ -156,6 +161,59 @@ func TestCircuitBreakerPolicyWriteFailures(t *testing.T) {
 	missing := circuitBreakerCtx(testPolicyJSON, "does-not-exist")
 	h.updatePolicy(missing)
 	require.Equal(t, fasthttp.StatusNotFound, missing.Response.StatusCode())
+}
+
+func TestCircuitBreakerRecentHeaders(t *testing.T) {
+	h, manager, _ := newCircuitBreakerTestHandler(t)
+	manager.headers = map[string][]string{
+		"azure\x00gpt-4o-ptu": {"x-ms-is-spilled-over", "retry-after-ms"},
+	}
+
+	ctx := circuitBreakerCtx("", "")
+	ctx.Request.SetRequestURI("/api/circuit-breaker/recent-headers?provider=azure&model=gpt-4o-ptu")
+	h.recentHeaders(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	require.JSONEq(t, `{"headers":["x-ms-is-spilled-over","retry-after-ms"]}`, string(ctx.Response.Body()))
+
+	missing := circuitBreakerCtx("", "")
+	missing.Request.SetRequestURI("/api/circuit-breaker/recent-headers?provider=azure")
+	h.recentHeaders(missing)
+	require.Equal(t, fasthttp.StatusBadRequest, missing.Response.StatusCode())
+
+	unknown := circuitBreakerCtx("", "")
+	unknown.Request.SetRequestURI("/api/circuit-breaker/recent-headers?provider=openai&model=gpt-4o")
+	h.recentHeaders(unknown)
+	require.Equal(t, fasthttp.StatusOK, unknown.Response.StatusCode())
+	require.JSONEq(t, `{"headers":[]}`, string(unknown.Response.Body()))
+}
+
+func TestCircuitBreakerStatusSignalPolicy(t *testing.T) {
+	h, _, _ := newCircuitBreakerTestHandler(t)
+	body := `{
+		"name": "rate-limit-spillover",
+		"enabled": true,
+		"primary_provider": "azure",
+		"primary_model": "gpt-4o-ptu",
+		"fallback_provider": "azure",
+		"fallback_model": "gpt-4o-paygo",
+		"condition": {"operator": "OR", "signals": [{"source": "response_status", "status_min": 500, "status_max": 599}]},
+		"default_cooldown": "30s"
+	}`
+	ctx := circuitBreakerCtx(body, "")
+	h.createPolicy(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+
+	invalid := circuitBreakerCtx(`{
+		"name": "invalid",
+		"primary_provider": "azure",
+		"primary_model": "gpt-4o-ptu",
+		"fallback_provider": "azure",
+		"fallback_model": "gpt-4o-paygo",
+		"condition": {"operator": "OR", "signals": [{"source": "response_status"}]},
+		"default_cooldown": "30s"
+	}`, "")
+	h.createPolicy(invalid)
+	require.Equal(t, fasthttp.StatusBadRequest, invalid.Response.StatusCode())
 }
 
 func TestCircuitBreakerReloadFailureIsSavedNotApplied(t *testing.T) {

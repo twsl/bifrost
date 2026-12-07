@@ -164,13 +164,6 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 		return resp, bifrostErr, nil
 	}
 	attempt, _ := ctx.Value(attemptRouteKey).(attemptRoute)
-	if attempt.model == "" {
-		return resp, bifrostErr, nil
-	}
-	policy := findPolicy(snapshot, attempt.provider, attempt.model)
-	if policy == nil || !policy.Enabled {
-		return resp, bifrostErr, nil
-	}
 
 	headers, _ := ctx.Value(schemas.BifrostContextKeyProviderResponseHeaders).(map[string]string)
 	if len(headers) == 0 && resp != nil {
@@ -178,7 +171,19 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 			headers = fields.ProviderResponseHeaders
 		}
 	}
-	if !conditionMatches(&policy.Condition, headers) {
+	// Observed names are offered to the policy editor for this route. Recording
+	// happens for every route once any policy exists, so a new policy can see
+	// what the model has been answering with.
+	p.store.RecordHeaders(attempt.provider, attempt.model, headers)
+
+	if attempt.model == "" {
+		return resp, bifrostErr, nil
+	}
+	policy := findPolicy(snapshot, attempt.provider, attempt.model)
+	if policy == nil || !policy.Enabled {
+		return resp, bifrostErr, nil
+	}
+	if !conditionMatches(&policy.Condition, headers, responseStatus(resp, bifrostErr)) {
 		return resp, bifrostErr, nil
 	}
 
@@ -255,24 +260,30 @@ func headerValue(headers map[string]string, name string) (string, bool) {
 	return "", false
 }
 
-// conditionMatches evaluates one signal set against the response headers.
-func conditionMatches(condition *types.CircuitBreakerCondition, headers map[string]string) bool {
+// responseStatus is the HTTP status the provider answered with. A failed
+// attempt carries it on the Bifrost error; a successful attempt is a 200. A
+// status of zero means no HTTP response was observed.
+func responseStatus(resp *schemas.BifrostResponse, bifrostErr *schemas.BifrostError) int {
+	if bifrostErr != nil && bifrostErr.StatusCode != nil {
+		return *bifrostErr.StatusCode
+	}
+	if resp != nil {
+		if resp.PassthroughResponse != nil && resp.PassthroughResponse.StatusCode > 0 {
+			return resp.PassthroughResponse.StatusCode
+		}
+		return 200
+	}
+	return 0
+}
+
+// conditionMatches evaluates one signal set against the response.
+func conditionMatches(condition *types.CircuitBreakerCondition, headers map[string]string, status int) bool {
 	if condition == nil || len(condition.Signals) == 0 {
 		return false
 	}
 	or := !strings.EqualFold(strings.TrimSpace(condition.Operator), "AND")
 	for i := range condition.Signals {
-		signal := &condition.Signals[i]
-		value, present := headerValue(headers, signal.HeaderName)
-		matched := false
-		switch {
-		case signal.HeaderValue != "":
-			matched = present && strings.EqualFold(value, signal.HeaderValue)
-		case signal.HeaderContains != "":
-			matched = present && strings.Contains(strings.ToLower(value), strings.ToLower(signal.HeaderContains))
-		default:
-			matched = present
-		}
+		matched := signalMatches(&condition.Signals[i], headers, status)
 		if or && matched {
 			return true
 		}
@@ -281,6 +292,27 @@ func conditionMatches(condition *types.CircuitBreakerCondition, headers map[stri
 		}
 	}
 	return !or
+}
+
+func signalMatches(signal *types.CircuitBreakerSignal, headers map[string]string, status int) bool {
+	if signal.Source == types.CircuitBreakerSourceStatus {
+		if status == 0 {
+			return false
+		}
+		if signal.StatusCode != 0 {
+			return status == signal.StatusCode
+		}
+		return (signal.StatusMin == 0 || status >= signal.StatusMin) && (signal.StatusMax == 0 || status <= signal.StatusMax)
+	}
+	value, present := headerValue(headers, signal.HeaderName)
+	switch {
+	case signal.HeaderValue != "":
+		return present && strings.EqualFold(value, signal.HeaderValue)
+	case signal.HeaderContains != "":
+		return present && strings.Contains(strings.ToLower(value), strings.ToLower(signal.HeaderContains))
+	default:
+		return present
+	}
 }
 
 // cooldownFor reads the optional header-driven cooldown (in milliseconds) and
