@@ -1729,6 +1729,13 @@
 		"noChangePermission": "You do not have permission to change pricing overrides"
 	},
 	"routing": {
+		"targetRotation": "Target rotation",
+		"rotationSingle": "Select one target",
+		"rotationWeighted": "Weighted rotation with failover",
+		"rotationOrdered": "Ordered failover (highest weight first)",
+		"rotationRequiresProviderAndModel": "Rotation requires a provider and model on every target.",
+		"virtualProvidersUnlockTitle": "Virtual Providers",
+		"virtualProvidersUnlockDescription": "Define a model alias that aggregates multiple providers and keys with weighted or ordered rotation.",
 		"rulesTitle": "Routing Rules",
 		"rulesDescription": "Manage CEL-based routing rules for intelligent request routing across providers",
 		"rulesEmptyTitle": "Routing rules direct requests using CEL conditions",

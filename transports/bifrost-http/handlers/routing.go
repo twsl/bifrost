@@ -173,32 +173,34 @@ type RoutingTarget struct {
 
 // CreateRoutingRuleRequest represents the request body for creating a routing rule
 type CreateRoutingRuleRequest struct {
-	Name          string                              `json:"name" validate:"required"`
-	Description   string                              `json:"description,omitempty"`
-	Enabled       *bool                               `json:"enabled,omitempty"`    // nil = use DB default (true)
-	ChainRule     *bool                               `json:"chain_rule,omitempty"` // nil = use DB default (false)
-	CelExpression string                              `json:"cel_expression"`
-	Targets       []RoutingTarget                     `json:"targets"` // Required; weights must sum to 1
-	Fallbacks     []configstoreTables.RoutingFallback `json:"fallbacks,omitempty"`
-	Scope         string                              `json:"scope,omitempty"` // Defaults to "global" if not provided
-	ScopeID       *string                             `json:"scope_id,omitempty"`
-	Query         map[string]any                      `json:"query,omitempty"`
-	Priority      int                                 `json:"priority,omitempty"` // Defaults to 0 if not provided
+	Name           string                              `json:"name" validate:"required"`
+	Description    string                              `json:"description,omitempty"`
+	Enabled        *bool                               `json:"enabled,omitempty"` // nil = use DB default (true)
+	TargetRotation string                              `json:"target_rotation,omitempty"`
+	ChainRule      *bool                               `json:"chain_rule,omitempty"` // nil = use DB default (false)
+	CelExpression  string                              `json:"cel_expression"`
+	Targets        []RoutingTarget                     `json:"targets"` // Required; weights must sum to 1
+	Fallbacks      []configstoreTables.RoutingFallback `json:"fallbacks,omitempty"`
+	Scope          string                              `json:"scope,omitempty"` // Defaults to "global" if not provided
+	ScopeID        *string                             `json:"scope_id,omitempty"`
+	Query          map[string]any                      `json:"query,omitempty"`
+	Priority       int                                 `json:"priority,omitempty"` // Defaults to 0 if not provided
 }
 
 // UpdateRoutingRuleRequest represents the request body for updating a routing rule
 type UpdateRoutingRuleRequest struct {
-	Name          *string                             `json:"name,omitempty"`
-	Description   *string                             `json:"description,omitempty"`
-	Enabled       *bool                               `json:"enabled,omitempty"`
-	ChainRule     *bool                               `json:"chain_rule,omitempty"`
-	CelExpression *string                             `json:"cel_expression,omitempty"`
-	Targets       []RoutingTarget                     `json:"targets,omitempty"` // If provided, replaces all existing targets; weights must sum to 1
-	Fallbacks     []configstoreTables.RoutingFallback `json:"fallbacks,omitempty"`
-	Query         map[string]any                      `json:"query,omitempty"`
-	Priority      *int                                `json:"priority,omitempty"`
-	Scope         *string                             `json:"scope,omitempty"`
-	ScopeID       *string                             `json:"scope_id,omitempty"`
+	Name           *string                             `json:"name,omitempty"`
+	Description    *string                             `json:"description,omitempty"`
+	Enabled        *bool                               `json:"enabled,omitempty"`
+	TargetRotation *string                             `json:"target_rotation,omitempty"`
+	ChainRule      *bool                               `json:"chain_rule,omitempty"`
+	CelExpression  *string                             `json:"cel_expression,omitempty"`
+	Targets        []RoutingTarget                     `json:"targets,omitempty"` // If provided, replaces all existing targets; weights must sum to 1
+	Fallbacks      []configstoreTables.RoutingFallback `json:"fallbacks,omitempty"`
+	Query          map[string]any                      `json:"query,omitempty"`
+	Priority       *int                                `json:"priority,omitempty"`
+	Scope          *string                             `json:"scope,omitempty"`
+	ScopeID        *string                             `json:"scope_id,omitempty"`
 }
 
 // maxRoutingTTFTTimeoutMs caps a target's TTFT deadline; it mirrors
@@ -722,6 +724,7 @@ func (h *RoutingHandler) createRoutingRule(ctx *fasthttp.RequestCtx) {
 		Description:     req.Description,
 		Enabled:         enabled,
 		ChainRule:       chainRule,
+		TargetRotation:  req.TargetRotation,
 		CelExpression:   req.CelExpression,
 		Targets:         targets,
 		Scope:           scope,
@@ -729,6 +732,11 @@ func (h *RoutingHandler) createRoutingRule(ctx *fasthttp.RequestCtx) {
 		Priority:        req.Priority,
 		ParsedFallbacks: req.Fallbacks,
 		ParsedQuery:     req.Query,
+	}
+
+	if err := rule.ValidateTargetRotation(); err != nil {
+		SendError(ctx, 400, err.Error())
+		return
 	}
 
 	// Create in database
@@ -796,6 +804,9 @@ func (h *RoutingHandler) updateRoutingRule(ctx *fasthttp.RequestCtx) {
 	}
 	if req.Enabled != nil {
 		rule.Enabled = req.Enabled
+	}
+	if req.TargetRotation != nil {
+		rule.TargetRotation = *req.TargetRotation
 	}
 	if req.ChainRule != nil {
 		rule.ChainRule = *req.ChainRule
@@ -871,6 +882,10 @@ func (h *RoutingHandler) updateRoutingRule(ctx *fasthttp.RequestCtx) {
 	}
 
 	// Update in database
+	if err := rule.ValidateTargetRotation(); err != nil {
+		SendError(ctx, 400, err.Error())
+		return
+	}
 	if err := h.configStore.UpdateRoutingRule(ctx, rule); err != nil {
 		if errors.Is(err, configstore.ErrRoutingRulePriorityTaken) {
 			SendError(ctx, fasthttp.StatusConflict, fmt.Sprintf("%v; use a different priority", err))

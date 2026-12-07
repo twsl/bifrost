@@ -129421,6 +129421,15 @@
             "type": "boolean",
             "description": "Whether the rule is enabled and active"
           },
+          "target_rotation": {
+            "type": "string",
+            "enum": [
+              "",
+              "weighted",
+              "ordered"
+            ],
+            "description": "Choose a weighted-random primary or try targets in descending weight order. Remaining targets become fallbacks. Rotation requires a terminal rule and an explicit provider and model on every target. An empty value selects a single weighted target."
+          },
           "chain_rule": {
             "type": "boolean",
             "description": "When true, a match does not end evaluation: the rule's resolved provider and model become the new context and every rule is evaluated again from the top. Each rule fires at most once per request, up to the chain's maximum depth (default 10)."
@@ -129431,7 +129440,7 @@
           },
           "targets": {
             "type": "array",
-            "description": "Weighted routing targets; weights must sum to 1; target is selected probabilistically at request time",
+            "description": "Weighted routing targets. Weights must sum to 1. Target rotation controls whether remaining targets are tried as fallbacks.",
             "items": {
               "type": "object",
               "description": "A single weighted routing target within a routing rule",
@@ -129664,6 +129673,15 @@
             "default": true,
             "description": "Whether the rule is enabled"
           },
+          "target_rotation": {
+            "type": "string",
+            "enum": [
+              "",
+              "weighted",
+              "ordered"
+            ],
+            "description": "Choose a weighted-random primary or try targets in descending weight order. Remaining targets become fallbacks. Rotation requires a terminal rule and an explicit provider and model on every target. An empty value selects a single weighted target."
+          },
           "chain_rule": {
             "type": "boolean",
             "default": false,
@@ -129676,7 +129694,7 @@
           "targets": {
             "type": "array",
             "minItems": 1,
-            "description": "Weighted routing targets; weights must sum to 1; target is selected probabilistically at request time",
+            "description": "Weighted routing targets. Weights must sum to 1. Target rotation controls whether remaining targets are tried as fallbacks.",
             "items": {
               "type": "object",
               "description": "A single weighted routing target within a routing rule",
@@ -129853,6 +129871,15 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "target_rotation": {
+            "type": "string",
+            "enum": [
+              "",
+              "weighted",
+              "ordered"
+            ],
+            "description": "Choose a weighted-random primary or try targets in descending weight order. Remaining targets become fallbacks. Rotation requires a terminal rule and an explicit provider and model on every target. An empty value selects a single weighted target."
           },
           "chain_rule": {
             "type": "boolean",

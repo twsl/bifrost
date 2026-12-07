@@ -112,9 +112,20 @@ func (a *sessionAffinity) ResolveRoute(ctx *schemas.BifrostContext, requested sc
 	// session's. A chain offering the provider on another model does not offer it: following the
 	// provider alone would move a session bound to vertex/opus-4-8 onto a vertex/opus-4-7
 	// fallback entry, an older model than the primary routing proposed, and keep it there.
-	at := slices.IndexFunc(chain, func(route schemas.Route) bool {
+	sameRoute := func(route schemas.Route) bool {
 		return route.Provider == boundRoute.Provider && route.Model == boundRoute.Model
-	})
+	}
+	at := slices.IndexFunc(chain, sameRoute)
+	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); rotating && at >= 0 {
+		key, _ := SessionStateString(a.store, SessionStateKey(ctx, SessionStateKindKey, string(boundRoute.Provider), boundRoute.Model))
+		if key != "" {
+			if pinned := slices.IndexFunc(chain, func(route schemas.Route) bool {
+				return sameRoute(route) && route.KeyID == key
+			}); pinned >= 0 {
+				at = pinned
+			}
+		}
+	}
 	if at < 0 {
 		// The chain is what this request may use, so a binding outside it is stale. Dropping it
 		// lets the next served request bind afresh and the session converge there, instead of

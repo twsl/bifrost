@@ -2353,6 +2353,10 @@ func GenerateRoutingRuleHash(r tables.TableRoutingRule) (string, error) {
 	// Hash CelExpression
 	hash.Write([]byte(r.CelExpression))
 
+	if r.TargetRotation != "" {
+		hash.Write([]byte("target_rotation:" + r.TargetRotation))
+	}
+
 	// Hash Targets: sort by canonical marshaled payload for determinism, then hash each target as a single blob
 	targets := make([]tables.TableRoutingTarget, len(r.Targets))
 	copy(targets, r.Targets)
