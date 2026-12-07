@@ -64,6 +64,8 @@ func main() {
 	edition := boot.New()
 	start := time.Now()
 	err := server.BootstrapWith(ctx,
+		bifrostServer.WithManagers(boot.NewManagers(server)),
+		bifrostServer.WithBeforePlugins(edition.BeforePlugins),
 		bifrostServer.WithAfterPlugins(edition.AfterPlugins),
 		bifrostServer.WithRouteRegistrar(edition.RegisterRoutes),
 	)

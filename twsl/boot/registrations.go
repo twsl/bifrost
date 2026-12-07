@@ -10,8 +10,11 @@ import (
 	"github.com/fasthttp/router"
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/framework/configstore"
+	configstoreTables "github.com/maximhq/bifrost/framework/configstore/tables"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
+	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
 	"github.com/twsl/bifrost/twsl/migrations"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
@@ -22,6 +25,35 @@ import (
 	twsltypes "github.com/twsl/bifrost/twsl/types"
 	"gorm.io/gorm"
 )
+
+// newOpencodeSession adapts the transport config to the plugin's explicit
+// constructor. An explicit config.json entry with enabled=false skips it; an
+// absent entry leaves it on.
+func newOpencodeSession(_ context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("%s plugin: config is required", opencodesession.PluginName)
+	}
+	var settings any
+	for _, entry := range cfg.PluginConfigs {
+		if entry == nil || entry.Name != opencodesession.PluginName {
+			continue
+		}
+		if !entry.Enabled {
+			return nil, nil
+		}
+		settings = entry.Config
+		break
+	}
+	var pluginConfig *opencodesession.Config
+	if settings != nil {
+		parsed, err := bifrostServer.MarshalPluginConfig[opencodesession.Config](settings)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s plugin config: %w", opencodesession.PluginName, err)
+		}
+		pluginConfig = parsed
+	}
+	return opencodesession.Init(pluginConfig)
+}
 
 // newCircuitBreaker adapts the OSS handles to the plugin's explicit
 // constructor. Its seed policies come from the circuit-breaker entry in
@@ -87,6 +119,10 @@ type Edition struct {
 	usageBudget *usagebudget.Plugin
 	rotation    *rotation.Plugin
 	server      *bifrostServer.BifrostHTTPServer
+	// suppressed holds entries hidden from the OSS loader during boot, keyed by
+	// plugin name and valued with the stored enabled state. Only those entries
+	// are restored after LoadPlugins, so an explicit disable stays disabled.
+	suppressed map[string]bool
 }
 
 // New builds the edition.
@@ -103,7 +139,67 @@ func New() *Edition {
 	// Its seed policies come from its config.json plugin entry.
 	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
 	e.register(usagebudget.PluginName, newUsageBudget, schemas.PluginPlacementPostBuiltin, 12)
+	// OpenCode session identity runs after routing so fallbacks to Go/Zen are
+	// covered, and after the edition plugins that edit the request in place.
+	e.register(opencodesession.PluginName, newOpencodeSession, schemas.PluginPlacementPostBuiltin, opencodeSessionOrder)
 	return e
+}
+
+const opencodeSessionOrder = 13
+
+// BeforePlugins seeds the plugin row that makes opencode-session visible in
+// the dashboard's plugin list. A missing entry means enabled: an operator can
+// still turn it off through config.json or the plugins API. The in-memory copy
+// is held disabled until AfterPlugins so the OSS loader does not try to open a
+// compiled-in plugin as a shared object.
+func (e *Edition) BeforePlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
+	if s.Config == nil || s.Config.ConfigStore == nil {
+		return nil
+	}
+	rows, err := s.Config.ConfigStore.GetPlugins(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to load plugin rows: %w", err)
+	}
+	found := false
+	rowEnabled := true
+	for _, row := range rows {
+		if row == nil || row.Name != opencodesession.PluginName {
+			continue
+		}
+		found = true
+		rowEnabled = row.Enabled
+		break
+	}
+	if !found {
+		placement := schemas.PluginPlacementPostBuiltin
+		order := opencodeSessionOrder
+		row := &configstoreTables.TablePlugin{
+			Name:      opencodesession.PluginName,
+			Enabled:   true,
+			Config:    map[string]any{},
+			Version:   1,
+			Placement: &placement,
+			Order:     &order,
+		}
+		row.ConfigHash, err = configstore.GeneratePluginHash(*row)
+		if err != nil {
+			return fmt.Errorf("failed to hash %s plugin row: %w", opencodesession.PluginName, err)
+		}
+		if err := s.Config.ConfigStore.UpsertPlugin(ctx, row); err != nil {
+			return fmt.Errorf("failed to seed %s plugin row: %w", opencodesession.PluginName, err)
+		}
+	}
+	for _, plugin := range s.Config.PluginConfigs {
+		if plugin != nil && plugin.Name == opencodesession.PluginName {
+			plugin.Enabled = false
+			if e.suppressed == nil {
+				e.suppressed = make(map[string]bool)
+			}
+			e.suppressed[opencodesession.PluginName] = rowEnabled
+			break
+		}
+	}
+	return nil
 }
 
 // register adds a compiled-in plugin. Placement decides the pipeline group:
@@ -124,6 +220,14 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 		return nil
 	}
 	for _, reg := range e.plugins {
+		if e.suppressed[reg.name] {
+			for _, entry := range s.Config.PluginConfigs {
+				if entry != nil && entry.Name == reg.name {
+					entry.Enabled = true
+					break
+				}
+			}
+		}
 		plugin, err := reg.factory(ctx, s.Config)
 		if err != nil {
 			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
