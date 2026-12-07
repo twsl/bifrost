@@ -24,7 +24,8 @@ import (
 const ssoConfigRowID = 1
 
 // SSOConfigExists reports whether the settings row has been written. It lets
-// boot seed twsl.json only on a fresh database, never over an admin edit.
+// boot seed the config.json entry only on a fresh database, never over an
+// admin edit.
 func SSOConfigExists(ctx context.Context, s configstore.ConfigStore) (bool, error) {
 	var count int64
 	if err := s.DB().WithContext(ctx).Model(&tables.TableSSOConfig{}).Where("id = ?", ssoConfigRowID).Count(&count).Error; err != nil {

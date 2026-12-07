@@ -1,6 +1,6 @@
 // Package types holds the wire contracts shared by the SSO handler, the OIDC
-// client and the edition's config-store tables. The SSO settings are a
-// twsl.json section that seeds the stored document; the admin API then owns it.
+// client and the edition's config-store tables. The SSO settings seed the
+// stored document from config.json; the admin API then owns it.
 package types
 
 import (
