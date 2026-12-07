@@ -1,6 +1,13 @@
 {
 	"title": "Budget synchronisé avec l'usage",
-	"help": "Reprendre un budget de dépenses à partir de l'utilisation du fournisseur amont, par exemple un abonnement OpenCode ou un solde DeepSeek.",
+	"help": "Suit l’utilisation, les quotas ou les soldes prépayés signalés par le fournisseur pour cette clé.",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "Budgets",
+	"prepaid": "Prépayé",
+	"notEnabled": "Non activé",
+	"noSource": "Aucune source d'utilisation configurée",
+	"noProviderKeys": "Aucune clé de fournisseur.",
+	"awaitingUsage": "En attente des données d’utilisation du fournisseur.",
+	"remainingBalance": "Restant : {{amount}} {{unit}}"
 }

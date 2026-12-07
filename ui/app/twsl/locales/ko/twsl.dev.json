@@ -1,6 +1,13 @@
 {
 	"title": "사용량 연동 예산",
-	"help": "OpenCode 구독이나 DeepSeek 잔액처럼 상위 공급자의 사용량에서 지출 예산을 가져와 반영해요.",
+	"help": "이 키에 대해 공급자가 보고한 사용량, 할당량 또는 선불 잔액을 추적합니다.",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "예산",
+	"prepaid": "선불",
+	"notEnabled": "활성화되지 않음",
+	"noSource": "사용량 소스가 구성되지 않았습니다",
+	"noProviderKeys": "공급자 키가 없습니다.",
+	"awaitingUsage": "공급자의 사용량 데이터를 기다리는 중입니다.",
+	"remainingBalance": "남은 양: {{amount}} {{unit}}"
 }

@@ -1,6 +1,13 @@
 {
 	"title": "用量同步预算",
-	"help": "从上游提供商的用量中同步支出预算，例如 OpenCode 订阅或 DeepSeek 余额。",
+	"help": "跟踪提供商为此密钥报告的用量、配额或预付余额。",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "预算",
+	"prepaid": "预付",
+	"notEnabled": "未启用",
+	"noSource": "未配置用量来源",
+	"noProviderKeys": "没有提供商密钥。",
+	"awaitingUsage": "正在等待提供商的用量数据。",
+	"remainingBalance": "剩余：{{amount}} {{unit}}"
 }
