@@ -1,6 +1,13 @@
 {
 	"title": "Бюджет, синхронизированный с использованием",
-	"help": "Брать бюджет расходов из использования вышестоящего провайдера, например подписки OpenCode или баланса DeepSeek.",
+	"help": "Отслеживает сообщаемые поставщиком использование, квоты и остатки предоплаты для этого ключа.",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "Бюджеты",
+	"prepaid": "Предоплата",
+	"notEnabled": "Не включено",
+	"noSource": "Источник использования не настроен",
+	"noProviderKeys": "Нет ключей поставщика.",
+	"awaitingUsage": "Ожидание данных об использовании от поставщика.",
+	"remainingBalance": "Остаток: {{amount}} {{unit}}"
 }

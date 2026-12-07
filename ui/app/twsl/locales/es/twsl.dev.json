@@ -1,6 +1,13 @@
 {
 	"title": "Presupuesto sincronizado con el uso",
-	"help": "Refleja un presupuesto de gasto a partir del uso del proveedor upstream, por ejemplo una suscripción de OpenCode o un saldo de DeepSeek.",
+	"help": "Registra el uso, las cuotas o los saldos de prepago que el proveedor comunica para esta clave.",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "Presupuestos",
+	"prepaid": "Prepago",
+	"notEnabled": "No activado",
+	"noSource": "No hay fuente de uso configurada",
+	"noProviderKeys": "No hay claves del proveedor.",
+	"awaitingUsage": "Esperando los datos de uso del proveedor.",
+	"remainingBalance": "Restante: {{amount}} {{unit}}"
 }

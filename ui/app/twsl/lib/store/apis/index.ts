@@ -1,6 +1,7 @@
 // Injected edition API barrel. Imported for its side effects by the OSS store,
 // so every edition endpoint is injected into baseApi before first use.
 import "./circuitBreakerApi";
+import "./rotationGroupsApi";
 
 export const scimApi = null;
 export const guardrailsApi = null;
@@ -17,3 +18,10 @@ export {
 	useUpdateCircuitBreakerPolicyMutation,
 	useDeleteCircuitBreakerPolicyMutation,
 } from "./circuitBreakerApi";
+
+export {
+	useListRotationGroupsQuery,
+	useCreateRotationGroupMutation,
+	useUpdateRotationGroupMutation,
+	useDeleteRotationGroupMutation,
+} from "./rotationGroupsApi";

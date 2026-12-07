@@ -1729,6 +1729,13 @@
 		"noChangePermission": "您无权更改定价覆盖"
 	},
 	"routing": {
+		"targetRotation": "目标轮换",
+		"rotationSingle": "选择单个目标",
+		"rotationWeighted": "支持故障转移的加权轮换",
+		"rotationOrdered": "按顺序故障转移（权重最高优先）",
+		"rotationRequiresProviderAndModel": "轮换要求每个目标指定提供商和模型。",
+		"virtualProvidersUnlockTitle": "虚拟提供商",
+		"virtualProvidersUnlockDescription": "定义一个模型别名，通过加权或有序轮换聚合多个提供商和密钥。",
 		"rulesTitle": "路由规则",
 		"rulesDescription": "管理基于 CEL 的路由规则，实现跨供应商的智能请求路由",
 		"rulesEmptyTitle": "路由规则使用 CEL 条件引导请求",

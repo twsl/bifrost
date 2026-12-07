@@ -8,6 +8,7 @@ import (
 
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/livestore/livestoretest"
+	"github.com/twsl/bifrost/twsl/plugins/rotation"
 	"github.com/twsl/bifrost/twsl/types"
 )
 
@@ -148,7 +149,7 @@ func TestRecentHeadersRecordedForEveryRoute(t *testing.T) {
 	ctx.SetValue(attemptRouteKey, attemptRoute{provider: "azure", model: "unconfigured-model"})
 	ctx.SetValue(schemas.BifrostContextKeyProviderResponseHeaders, map[string]string{
 		"x-ms-is-spilled-over": "true",
-		"Retry-After":         "30",
+		"Retry-After":          "30",
 	})
 	if _, _, err := plugin.PostLLMHook(ctx, nil, nil); err != nil {
 		t.Fatalf("PostLLMHook: %v", err)
@@ -312,5 +313,180 @@ func BenchmarkCircuitBreakerPostLLMHook(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_, _, _ = plugin.PostLLMHook(ctx, nil, nil)
+	}
+}
+
+func TestRotationCooldownSkipsOnlyTheFailingPinnedKey(t *testing.T) {
+	plugin, store := newTestPlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "azure", Model: "gpt-4o"}}
+	if _, short, err := plugin.PreLLMHook(ctx, req); short != nil || err != nil {
+		t.Fatalf("first attempt blocked: %v, %v", short, err)
+	}
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{
+		{KeyID: "limited", FailureClass: schemas.FailureClassRateLimit, RetryAfter: 120000, FailReason: new("rate limited")},
+		{KeyID: "healthy"},
+	})
+	plugin.PostLLMHook(ctx, &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{}}, nil)
+
+	route := attemptRoute{provider: "azure", model: "gpt-4o"}
+	if state := store.State()[rotationCircuitKey(route, "limited")]; state.Cooldown != int64(2*time.Minute) {
+		t.Fatalf("cooldown = %+v, want the provider's two-minute retry hint", state)
+	}
+	ctx.SetFallbackPinnedAPIKeyID("limited")
+	if _, short, err := plugin.PreLLMHook(ctx, req); short == nil || short.Error == nil || *short.Error.StatusCode != 503 || err != nil {
+		t.Fatalf("cooling target should fall through: %v, %v", short, err)
+	}
+	ctx.SetFallbackPinnedAPIKeyID("healthy")
+	if _, short, err := plugin.PreLLMHook(ctx, req); short != nil || err != nil {
+		t.Fatalf("healthy key blocked: %v, %v", short, err)
+	}
+	ctx.SetFallbackPinnedAPIKeyID("limited")
+	if plugin.rotationTargetCoolingDown(ctx, route, time.Now().Add(3*time.Minute)) {
+		t.Fatal("the target should rejoin after the cooldown")
+	}
+}
+
+// TestRotationGroupChainCoolsAFailedMember validates the full setup: a group
+// rule builds the chain, a reported quota failure cools its key, and the next
+// member of the chain stays available.
+func TestRotationGroupChainCoolsAFailedMember(t *testing.T) {
+	groups, err := rotation.New(rotation.Settings{Rules: []rotation.Rule{{
+		Model: "team-flash", Strategy: rotation.StrategyOrdered,
+		Groups: []rotation.Group{
+			{Name: "opencode", Strategy: rotation.StrategyOrdered, Weight: 2, Members: []rotation.Member{
+				{Provider: "opencode-go", Model: "flash", KeyID: "sub-1", Weight: 2},
+				{Provider: "opencode-go", Model: "flash", KeyID: "sub-2", Weight: 1},
+			}},
+			{Name: "deepseek", Strategy: rotation.StrategyOrdered, Weight: 1, Members: []rotation.Member{
+				{Provider: "deepseek", Model: "chat", KeyID: "prepaid-1", Weight: 1},
+			}},
+		},
+	}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRequestedModel, "team-flash")
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Model: "team-flash"}}
+	if err := groups.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	primary, model, rest := req.GetRequestFields()
+	pin, _ := ctx.Value(schemas.BifrostContextKeyRoutingPinnedAPIKeyID).(string)
+	type member struct {
+		provider schemas.ModelProvider
+		model    string
+		key      string
+	}
+	chain := []member{{primary, model, pin}}
+	for _, fallback := range rest {
+		chain = append(chain, member{fallback.Provider, fallback.Model, fallback.KeyID})
+	}
+	if len(chain) != 3 || chain[0].key != "sub-1" || chain[1].key != "sub-2" || chain[2].key != "prepaid-1" {
+		t.Fatalf("unexpected group chain: %+v", chain)
+	}
+
+	breaker, store := newTestPlugin(t)
+	gate := func(m member) *schemas.LLMPluginShortCircuit {
+		attemptCtx := schemas.NewBifrostContext(t.Context(), time.Time{})
+		attemptCtx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+		attemptCtx.SetFallbackPinnedAPIKeyID(m.key)
+		attemptReq := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: m.provider, Model: m.model}}
+		_, short, err := breaker.PreLLMHook(attemptCtx, attemptReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return short
+	}
+	for _, m := range chain {
+		if short := gate(m); short != nil {
+			t.Fatalf("healthy member %+v was blocked: %v", m, short)
+		}
+	}
+
+	route := attemptRoute{provider: "opencode-go", model: "flash"}
+	observeCtx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	observeCtx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	observeCtx.SetValue(attemptRouteKey, route)
+	observeCtx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{
+		KeyID: "sub-1", FailureClass: schemas.FailureClassQuota, RetryAfter: 1000, FailReason: new("quota exceeded"),
+	}})
+	breaker.PostLLMHook(observeCtx, nil, nil)
+	if state := store.State()[rotationCircuitKey(route, "sub-1")]; state.Cooldown != int64(time.Second) {
+		t.Fatalf("quota hint did not cool the member: %+v", state)
+	}
+	if short := gate(chain[0]); short == nil || short.Error == nil ||
+		(short.Error.AllowFallbacks != nil && !*short.Error.AllowFallbacks) {
+		t.Fatalf("cooled member must fall through to the next one: %v", short)
+	}
+	for _, m := range chain[1:] {
+		if short := gate(m); short != nil {
+			t.Fatalf("healthy member %+v was blocked after cooldown: %v", m, short)
+		}
+	}
+}
+
+func TestQuotaCoolsTheKeyForSiblingModels(t *testing.T) {
+	plugin, store := newTestPlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	ctx.SetValue(attemptRouteKey, attemptRoute{provider: "opencode-go", model: "flash"})
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{
+		KeyID: "sub-1", FailureClass: schemas.FailureClassQuota, RetryAfter: 1000, FailReason: new("quota"),
+	}})
+	plugin.PostLLMHook(ctx, nil, nil)
+
+	if !store.IsOpen(rotationKeyCircuitKey("opencode-go", "sub-1"), time.Now()) {
+		t.Fatal("quota should cool the key across all models of the provider")
+	}
+	for _, model := range []string{"flash", "flash-lite", "flash-pro"} {
+		attemptCtx := schemas.NewBifrostContext(t.Context(), time.Time{})
+		attemptCtx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+		attemptCtx.SetFallbackPinnedAPIKeyID("sub-1")
+		req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "opencode-go", Model: model}}
+		_, short, err := plugin.PreLLMHook(attemptCtx, req)
+		if err != nil || short == nil || short.Error == nil {
+			t.Fatalf("sibling model %s should skip the cooling key: %v, %v", model, short, err)
+		}
+	}
+	healthyCtx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	healthyCtx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	healthyCtx.SetFallbackPinnedAPIKeyID("sub-2")
+	if _, short, err := plugin.PreLLMHook(healthyCtx, &schemas.BifrostRequest{
+		ChatRequest: &schemas.BifrostChatRequest{Provider: "opencode-go", Model: "flash-lite"},
+	}); err != nil || short != nil {
+		t.Fatalf("a different key should stay usable: %v, %v", short, err)
+	}
+}
+
+func TestRotationSkipsOpenPolicyWithoutChangingItsRoute(t *testing.T) {
+	policy := testPolicy()
+	plugin, store := newTestPlugin(t, policy)
+	store.Open(circuitKey(policy.Name, ""), time.Minute, time.Now())
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{
+		Provider: schemas.ModelProvider(policy.PrimaryProvider), Model: policy.PrimaryModel,
+	}}
+	if err := plugin.PreRequestHook(ctx, req); err != nil || req.ChatRequest.Model != policy.PrimaryModel {
+		t.Fatalf("the policy rewrote a member of the pool: %v, %v", req.ChatRequest, err)
+	}
+	if _, short, err := plugin.PreLLMHook(ctx, req); short == nil || short.Error == nil || err != nil {
+		t.Fatalf("open member should be skipped: %v, %v", short, err)
+	}
+}
+
+func TestRotationDoesNotOpenPolicyForALocalBudgetRejection(t *testing.T) {
+	policy := testPolicy()
+	policy.Condition.Signals = []types.CircuitBreakerSignal{{Source: types.CircuitBreakerSourceStatus, StatusCode: 429}}
+	plugin, store := newTestPlugin(t, policy)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	ctx.SetValue(attemptRouteKey, attemptRoute{provider: policy.PrimaryProvider, model: policy.PrimaryModel})
+	plugin.PostLLMHook(ctx, nil, &schemas.BifrostError{StatusCode: new(429), IsBifrostError: true})
+	if store.IsOpen(circuitKey(policy.Name, ""), time.Now()) {
+		t.Fatal("a local budget rejection should not open an upstream circuit")
 	}
 }

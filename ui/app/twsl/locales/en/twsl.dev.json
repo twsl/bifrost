@@ -1,6 +1,13 @@
 {
 	"title": "Usage-synced budget",
-	"help": "Mirror a spend budget from the upstream provider's usage, such as an OpenCode subscription or a DeepSeek balance.",
+	"help": "Track provider-reported usage, quotas, or prepaid balances for this key.",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "Budgets",
+	"prepaid": "Prepaid",
+	"notEnabled": "Not enabled",
+	"noSource": "No usage source configured",
+	"noProviderKeys": "No provider keys.",
+	"awaitingUsage": "Waiting for provider usage.",
+	"remainingBalance": "Remaining: {{amount}} {{unit}}"
 }

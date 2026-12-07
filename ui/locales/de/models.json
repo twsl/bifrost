@@ -1729,6 +1729,13 @@
 		"noChangePermission": "Sie haben keine Berechtigung, Preisüberschreibungen zu ändern"
 	},
 	"routing": {
+		"targetRotation": "Zielrotation",
+		"rotationSingle": "Ein Ziel auswählen",
+		"rotationWeighted": "Gewichtete Rotation mit Ausweichzielen",
+		"rotationOrdered": "Geordnete Ausweichziele (höchstes Gewicht zuerst)",
+		"rotationRequiresProviderAndModel": "Für die Rotation muss jedes Ziel einen Anbieter und ein Modell angeben.",
+		"virtualProvidersUnlockTitle": "Virtuelle Provider",
+		"virtualProvidersUnlockDescription": "Definieren Sie einen Modell-Alias, der mehrere Provider und Schlüssel mit gewichteter oder geordneter Rotation bündelt.",
 		"rulesTitle": "Routing-Regeln",
 		"rulesDescription": "CEL-basierte Routing-Regeln für intelligentes Request-Routing über Anbieter hinweg verwalten",
 		"rulesEmptyTitle": "Routing-Regeln leiten Anfragen mithilfe von CEL-Bedingungen weiter",

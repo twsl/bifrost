@@ -1729,6 +1729,13 @@
 		"noChangePermission": "Non hai l'autorizzazione per modificare le sostituzioni di prezzo"
 	},
 	"routing": {
+		"targetRotation": "Rotazione delle destinazioni",
+		"rotationSingle": "Seleziona una destinazione",
+		"rotationWeighted": "Rotazione ponderata con failover",
+		"rotationOrdered": "Failover ordinato (peso maggiore per primo)",
+		"rotationRequiresProviderAndModel": "La rotazione richiede un provider e un modello per ogni destinazione.",
+		"virtualProvidersUnlockTitle": "Provider virtuali",
+		"virtualProvidersUnlockDescription": "Definisci un alias di modello che aggrega più provider e chiavi con rotazione pesata o ordinata.",
 		"rulesTitle": "Regole di routing",
 		"rulesDescription": "Gestisci le regole di routing basate su CEL per l'instradamento intelligente delle richieste tra i provider",
 		"rulesEmptyTitle": "Le regole di routing indirizzano le richieste tramite condizioni CEL",

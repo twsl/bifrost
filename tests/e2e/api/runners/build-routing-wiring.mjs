@@ -204,6 +204,9 @@ function routeAssertLines(sid, step, jsNameOf) {
       lines.push(`var expectedKey = ${jsKeyName(sid, step.expectKeyId)};`);
       lines.push("if (ri.key !== expectedKey) { throw new Error('routing_info.key=' + ri.key + ' expected ' + expectedKey); }");
     }
+    if (step.expectRoutedModel != null) {
+      lines.push(`if (ri.model !== ${JSON.stringify(step.expectRoutedModel)}) { throw new Error('routing_info.model=' + ri.model); }`);
+    }
     if (step.expectResolvedModelId != null) {
       lines.push(
         `if (!ri.resolved_key_alias || ri.resolved_key_alias.model_id !== ${JSON.stringify(step.expectResolvedModelId)}) { throw new Error('resolved_key_alias=' + JSON.stringify(ri.resolved_key_alias)); }`
@@ -502,6 +505,8 @@ function expandScenario(sc) {
       case "route": {
         const name = uniq(step.label);
         const headers = step.useVk === false ? [] : [{ key: "x-bf-vk", value: `{{vkval_${sid}}}` }];
+        if (step.session) headers.push({ key: "x-bf-session-id", value: `${step.session}-{{run_id}}` });
+        if (step.affinityOff) headers.push({ key: "x-bf-session-affinity", value: "off" });
         // pinKey pins the request to one of the scenario's keys (x-bf-api-key-id), for a check that
         // needs a particular key rather than whichever the weighted pick lands on.
         if (step.pinKey) {
@@ -592,7 +597,11 @@ function expandScenario(sc) {
         const body = {
           name: `catwiring-rt-${sid}-{{run_id}}`,
           cel_expression: step.cel,
-          targets: step.targets.map((tg) => ({ provider: nameOf(tg.providerRef), model: tg.model, weight: tg.weight ?? 1 })),
+          target_rotation: step.rotation,
+          targets: step.targets.map((tg) => ({
+            provider: nameOf(tg.providerRef), model: tg.model, weight: tg.weight ?? 1,
+            ...(tg.keyId ? { key_id: keyId(tg.keyId) } : {}),
+          })),
           fallbacks: (step.fallbacks || []).map((f) => `${nameOf(f.providerRef)}/${f.model}`),
           scope: "global",
         };
@@ -1148,6 +1157,36 @@ const SCENARIOS = [
       { type: "addProvider", ref: "b", providerType: "openai", keys: [key({ id: "kb", models: ["catwiring-mce04-{{run_id}}"], aliases: { "catwiring-mce04-{{run_id}}": MODEL_B } })] },
       { type: "route", endpoint: "anthropic", model: "catwiring-mce04-{{run_id}}", bareModel: true, useVk: false, requestId: true, expectStatus: 200, expectProviderOneOf: ["self", "b"], label: "/anthropic resolves the alias to one of the two providers (Messages-shaped 200)" },
       { type: "assertRoutingTrail", fromRequest: true, expectSubstrings: ["[model-catalog]", "No provider specified for model catwiring-mce04-{{run_id}}, found 2 options in model catalog: [", "catwiring-rt-anthropic-route-catalog-candidates-{{run_id}}", "catwiring-rt-anthropic-route-catalog-candidates-b-{{run_id}}"], waitSeconds: 2, label: "trail: the catalog's candidates are exactly the two providers, not Anthropic" },
+      { type: "cleanup" },
+    ],
+  },
+  {
+    id: "ordered-virtual-provider",
+    title: "An ordered virtual provider fails over and keeps the model that served its session",
+    description: "An alias routes to two explicitly configured provider/model targets. The higher-weight target initially refuses its key. Its session stays on the lower-weight target after the first key is repaired. A request with affinity off follows the configured order.",
+    steps: [
+      { type: "addProvider", ref: "self", keys: [key({ id: "ka", models: [MODEL_A], badKey: true })] },
+      { type: "addProvider", ref: "b", keys: [key({ id: "kb", models: [MODEL_B] })] },
+      { type: "createRule", cel: "provider == '' && model == 'catwiring-rotation-{{run_id}}'", rotation: "ordered", targets: [{ providerRef: "b", model: MODEL_B, weight: 0.25 }, { providerRef: "self", model: MODEL_A, weight: 0.75 }], label: "create the ordered virtual provider" },
+      { type: "route", model: "catwiring-rotation-{{run_id}}", bareModel: true, useVk: false, session: "rotation", requestId: true, expectStatus: 200, expectProviderOneOf: ["b"], expectKeyId: "kb", expectRoutedModel: MODEL_B, expectIsFallback: true, expectPrimaryProviderRef: "self", label: "the second provider and model serve the session" },
+      { type: "assertFallbackRow", providerRef: "b", fallbackIndex: 1, expectStatus: "success", waitSeconds: 0, label: "the second member was tried as fallback 1" },
+      { type: "updateKey", ref: "self", key: key({ id: "ka", models: [MODEL_A] }), label: "repair the higher-weight target's key" },
+      { type: "route", endpoint: "openai", model: "catwiring-rotation-{{run_id}}", bareModel: true, useVk: false, session: "rotation", expectStatus: 200, expectProviderOneOf: ["b"], expectKeyId: "kb", expectRoutedModel: MODEL_B, expectIsFallback: false, label: "the OpenAI SDK route keeps the session on the model that served it" },
+      { type: "route", model: "catwiring-rotation-{{run_id}}", bareModel: true, useVk: false, session: "rotation", affinityOff: true, expectStatus: 200, expectProviderOneOf: ["self"], expectKeyId: "ka", expectRoutedModel: MODEL_A, expectIsFallback: false, label: "affinity off lets the repaired higher-weight target serve" },
+      { type: "cleanup" },
+    ],
+  },
+  {
+    id: "weighted-virtual-provider-keys",
+    title: "A weighted virtual provider rotates between keys of one provider and model",
+    description: "A virtual provider contains two separately pinned keys on the same provider/model. Requests can select either member and a rejected key has the other member as its fallback.",
+    steps: [
+      { type: "addProvider", ref: "self", keys: [key({ id: "ka", models: [MODEL_B] }), key({ id: "kb", models: [MODEL_B] })] },
+      { type: "createRule", cel: "provider == '' && model == 'catwiring-key-rotation-{{run_id}}'", rotation: "weighted", targets: [{ providerRef: "self", model: MODEL_B, keyId: "ka", weight: 0.5 }, { providerRef: "self", model: MODEL_B, keyId: "kb", weight: 0.5 }], label: "define a virtual provider with two pinned keys" },
+      { type: "updateKey", ref: "self", key: key({ id: "ka", models: [MODEL_B], badKey: true }), label: "make one member fail" },
+      { type: "route", model: "catwiring-key-rotation-{{run_id}}", bareModel: true, useVk: false, session: "key-rotation", expectStatus: 200, expectProviderOneOf: ["self"], expectKeyId: "kb", label: "the healthy member serves" },
+      { type: "updateKey", ref: "self", key: key({ id: "ka", models: [MODEL_B] }), label: "repair the other member" },
+      { type: "route", model: "catwiring-key-rotation-{{run_id}}", bareModel: true, useVk: false, session: "key-rotation", expectStatus: 200, expectProviderOneOf: ["self"], expectKeyId: "kb", expectIsFallback: false, label: "the session stays on the same pinned key" },
       { type: "cleanup" },
     ],
   },

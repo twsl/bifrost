@@ -22,6 +22,33 @@ Unlike governance routing (which uses static provider weights), routing rules us
 
 <img src="/media/routing-rules-flow.svg" alt="Routing Rules Request Flow" />
 
+### Virtual providers for model aliases
+
+Create a terminal routing rule that matches a bare model alias. Set `target_rotation` to `"weighted"` to choose a weighted-random primary, or `"ordered"` to always try the highest-weight member first. After the primary, the pool tries the remaining targets in descending weight order, with ties sorted by provider, model, and key ID. The rule's explicit fallbacks run after the pool.
+
+Each member names a real provider and model. Set `key_id` to represent an individual key as a member. Omit it to use the provider's eligible key pool, including its existing key-selection and retry behavior. The same provider and model can appear more than once with different key IDs.
+
+In the UI, go to **Routing Rules** and choose a **Target rotation** mode. In `config.json`, add the rule under `governance.routing_rules`. The routing-rule API also accepts `target_rotation`. An empty value restores single-target rule behavior.
+
+```json
+{
+  "name": "team-chat",
+  "scope": "global",
+  "cel_expression": "provider == '' && model == 'team-chat'",
+  "target_rotation": "weighted",
+  "targets": [
+    { "provider": "openai", "model": "gpt-4o-mini", "weight": 0.7 },
+    { "provider": "azure", "model": "chat-deployment", "weight": 0.3 }
+  ]
+}
+```
+
+Send `"model": "team-chat"` and reuse the same `x-bf-session-id` for the conversation. Session affinity prefers the provider, model and eligible key that served the session. If a member fails and another serves, subsequent turns prefer the member that served. Send `x-bf-session-affinity: off` to choose afresh for a request.
+
+Each member remains subject to governance and provider key eligibility. In the TWSL edition, the circuit breaker skips open members and cools down keys that report quota exhaustion or rate limiting. It uses the provider retry hint when available and 30 seconds otherwise. A configured provider usage budget also excludes keys whose reported budget is exhausted. Cooldowns expire automatically.
+
+Rotation applies to replayable inference requests. Use ordinary routing rules for realtime connections, provider-owned resources, passthrough, and opaque large-payload streaming. A matched rotation rule is terminal and takes precedence over model routers. Target-specific TTFT cutoffs are available in single-target mode.
+
 ### Scope Hierarchy & Precedence
 
 Routing rules are organized by scope with **first-match-wins** evaluation:

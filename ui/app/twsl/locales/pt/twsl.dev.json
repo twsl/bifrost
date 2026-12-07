@@ -1,6 +1,13 @@
 {
 	"title": "Orçamento sincronizado com a utilização",
-	"help": "Espelhar um orçamento de gastos a partir da utilização do fornecedor upstream, como uma subscrição OpenCode ou um saldo DeepSeek.",
+	"help": "Acompanha a utilização, as quotas ou os saldos pré-pagos comunicados pelo fornecedor para esta chave.",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "Orçamentos",
+	"prepaid": "Pré-pago",
+	"notEnabled": "Não ativado",
+	"noSource": "Nenhuma fonte de uso configurada",
+	"noProviderKeys": "Nenhuma chave de provedor.",
+	"awaitingUsage": "A aguardar os dados de utilização do fornecedor.",
+	"remainingBalance": "Restante: {{amount}} {{unit}}"
 }

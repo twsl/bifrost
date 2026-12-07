@@ -17,6 +17,8 @@ type testUsageBudgetManager struct {
 	enabled bool
 }
 
+func (*testUsageBudgetManager) List(schemas.ModelProvider) []usagebudget.RegisteredBudget { return nil }
+
 func (m *testUsageBudgetManager) Status(id string) (usagebudget.Status, bool) {
 	return usagebudget.Status{Available: true, Enabled: m.enabled}, id == "key"
 }

@@ -11,6 +11,7 @@ import (
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
+	"github.com/twsl/bifrost/twsl/plugins/rotation"
 	twsltypes "github.com/twsl/bifrost/twsl/types"
 )
 
@@ -68,14 +69,17 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 
 func TestNewRegistersEditionPlugins(t *testing.T) {
 	e := New()
-	if len(e.plugins) != 3 {
-		t.Fatalf("plugins = %+v, want the cliproxyapi adapter, circuit breaker, and usage budget", e.plugins)
+	if len(e.plugins) != 4 {
+		t.Fatalf("plugins = %+v, want rotation groups, the cliproxyapi adapter, circuit breaker, and usage budget", e.plugins)
 	}
-	if e.plugins[0].name != cliproxyapi.PluginName {
-		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, cliproxyapi.PluginName)
+	if e.plugins[0].name != rotation.PluginName {
+		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, rotation.PluginName)
 	}
-	if e.plugins[1].name != circuitbreaker.PluginName {
-		t.Fatalf("second plugin = %s, want %s", e.plugins[1].name, circuitbreaker.PluginName)
+	if e.plugins[1].name != cliproxyapi.PluginName {
+		t.Fatalf("second plugin = %s, want %s", e.plugins[1].name, cliproxyapi.PluginName)
+	}
+	if e.plugins[2].name != circuitbreaker.PluginName {
+		t.Fatalf("third plugin = %s, want %s", e.plugins[2].name, circuitbreaker.PluginName)
 	}
 }
 
@@ -152,6 +156,54 @@ func TestCircuitBreakerFactoryRejectsInvalidPluginConfig(t *testing.T) {
 	cfg := configWithPlugin(t, circuitbreaker.PluginName, true, &invalid)
 	if _, err := newCircuitBreaker(context.Background(), cfg); err == nil {
 		t.Fatal("expected the invalid config.json policy to be rejected")
+	}
+}
+
+func TestRotationFactoryDecodesPluginConfigFromJSONShape(t *testing.T) {
+	cfg := configWithPlugin(t, rotation.PluginName, true, map[string]any{
+		"rules": []any{map[string]any{
+			"model": "team-flash", "strategy": "ordered",
+			"groups": []any{
+				map[string]any{
+					"name": "opencode", "strategy": "ordered", "weight": 0.9,
+					"members": []any{map[string]any{
+						"provider": "opencode-go", "model": "flash", "key_id": "sub-1", "weight": 1,
+					}},
+				},
+				map[string]any{
+					"name": "deepseek", "strategy": "weighted", "weight": 0.1,
+					"members": []any{map[string]any{
+						"provider": "deepseek", "model": "deepseek-chat", "key_id": "prepaid-1", "weight": 1,
+					}},
+				},
+			},
+		}},
+	})
+	plugin, err := newRotationGroups(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin == nil || plugin.GetName() != rotation.PluginName {
+		t.Fatalf("plugin = %v, want %s", plugin, rotation.PluginName)
+	}
+}
+
+func TestRotationFactoryRejectsInvalidPluginConfig(t *testing.T) {
+	cfg := configWithPlugin(t, rotation.PluginName, true, map[string]any{
+		"rules": []any{map[string]any{"model": "bad", "strategy": "random", "groups": []any{}}},
+	})
+	if _, err := newRotationGroups(context.Background(), cfg); err == nil {
+		t.Fatal("expected the invalid strategy to fail startup")
+	}
+}
+
+func TestRotationFactorySkipsDisabledAndMissingEntries(t *testing.T) {
+	disabled := configWithPlugin(t, rotation.PluginName, false, nil)
+	if plugin, err := newRotationGroups(context.Background(), disabled); err != nil || plugin != nil {
+		t.Fatalf("disabled plugin = %v, %v; want nil, nil", plugin, err)
+	}
+	if plugin, err := newRotationGroups(context.Background(), &lib.Config{}); err != nil || plugin != nil {
+		t.Fatalf("missing entry = %v, %v; want nil, nil", plugin, err)
 	}
 }
 

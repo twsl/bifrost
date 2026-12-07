@@ -1,6 +1,13 @@
 {
 	"title": "使用量連動予算",
-	"help": "OpenCode のサブスクリプションや DeepSeek の残高など、上流プロバイダーの使用量から支出予算を反映します。",
+	"help": "このキーについてプロバイダーが報告する使用量、割り当て、プリペイド残高を追跡します。",
 	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
+	"refreshFailed": "Could not refresh provider usage",
+	"budgetsTab": "予算",
+	"prepaid": "プリペイド",
+	"notEnabled": "有効ではありません",
+	"noSource": "使用状況ソースが構成されていません",
+	"noProviderKeys": "プロバイダーキーがありません。",
+	"awaitingUsage": "プロバイダーの使用状況を待機しています。",
+	"remainingBalance": "残り：{{amount}} {{unit}}"
 }

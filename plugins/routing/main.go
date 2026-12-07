@@ -503,6 +503,9 @@ func (p *RoutingPlugin) deleteComplexityGenerationUnchecked(ctx context.Context,
 // streaming requests (routing on LargePayloadMetadata.Model from ctx, since the body is
 // opaque mid-stream).
 func (p *RoutingPlugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) error {
+	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); rotating {
+		ctx.ClearValue(schemas.BifrostContextKeyRoutingTargetRotation)
+	}
 	if req.RequestType == schemas.PassthroughRequest || req.RequestType == schemas.PassthroughStreamRequest {
 		return nil
 	}
@@ -535,7 +538,10 @@ func (p *RoutingPlugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas
 	}
 	// Model routers run after the routing rules and before the virtual key's
 	// allowlist and load balancing, which must see the model they choose.
-	chainFromRouter := p.applyModelRouters(ctx, req, scope)
+	var chainFromRouter string
+	if decision == nil || !decision.TargetRotation {
+		chainFromRouter = p.applyModelRouters(ctx, req, scope)
+	}
 
 	_, routedModel, routedFallbacks := req.GetRequestFields()
 	// Here and not in applyRoutingRules: the large-payload path routes a synthetic request and
@@ -544,7 +550,7 @@ func (p *RoutingPlugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas
 	switch {
 	case chainFromRouter != "":
 		p.warnFallbacksOutsideAccess(ctx, schemas.RoutingEngineModelRouter, "Model router", chainFromRouter, routedFallbacks)
-	case decision != nil && len(decision.Fallbacks) > 0:
+	case decision != nil && (decision.TargetRotation || len(decision.Fallbacks) > 0):
 		p.warnFallbacksOutsideAccess(ctx, schemas.RoutingEngineRoutingRule, "Rule", decision.MatchedRuleName, routedFallbacks)
 	}
 
@@ -594,6 +600,22 @@ func (p *RoutingPlugin) routeLargePayloadModel(ctx *schemas.BifrostContext, scop
 	return model, nil
 }
 
+// supportsTargetRotation covers inference paths whose requests core can replay
+// with another provider and model. Live connections and provider-owned resources
+// stay on their original routing path.
+func supportsTargetRotation(req *schemas.BifrostRequest) bool {
+	switch req.RequestType {
+	case schemas.RealtimeRequest, schemas.WebSocketResponsesRequest:
+		return false
+	}
+	return req.TextCompletionRequest != nil || req.ChatRequest != nil || req.ResponsesRequest != nil ||
+		req.EmbeddingRequest != nil || req.CountTokensRequest != nil || req.CompactionRequest != nil ||
+		req.RerankRequest != nil || req.DecisionRequest != nil || req.OCRRequest != nil ||
+		req.SpeechRequest != nil || req.TranscriptionRequest != nil || req.ImageGenerationRequest != nil ||
+		req.ImageEditRequest != nil || req.ImageVariationRequest != nil || req.VideoGenerationRequest != nil ||
+		req.VideoEditRequest != nil
+}
+
 // applyRoutingRules evaluates routing rules against req and mutates
 // req.Provider/req.Model/req.Fallbacks when a rule matches, returning the matched
 // rules.Decision, or nil when no rule matched. A deployment with no rules configured pays a
@@ -621,6 +643,7 @@ func (p *RoutingPlugin) applyRoutingRules(ctx *schemas.BifrostContext, req *sche
 	}
 
 	routingCtx := &rules.EvaluationContext{
+		DisableTargetRotation:    !supportsTargetRotation(req) || ctx.Value(schemas.BifrostContextKeyLargePayloadMetadata) != nil,
 		Scope:                    scope,
 		Provider:                 provider,
 		Model:                    model,
@@ -657,7 +680,11 @@ func (p *RoutingPlugin) applyRoutingRules(ctx *schemas.BifrostContext, req *sche
 	schemas.AppendToContextList(ctx, schemas.BifrostContextKeyRoutingEnginesUsed, schemas.RoutingEngineRoutingRule)
 
 	// Add fallbacks if present; fill in the incoming model for fallbacks that omit it
-	if len(decision.Fallbacks) > 0 {
+	if decision.TargetRotation {
+		ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+		ctx.ClearValue(schemas.BifrostContextKeyRoutingPinnedAPIKeyID)
+	}
+	if decision.TargetRotation || len(decision.Fallbacks) > 0 {
 		req.SetFallbacks(resolveRuleFallbacks(ctx, schemas.RoutingEngineRoutingRule, "Rule '"+decision.MatchedRuleName+"'", decision.Fallbacks, model))
 	}
 

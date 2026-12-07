@@ -196,3 +196,4 @@ lockedmap	transports/bifrost-http/websocket	Pool.idle	handle: idle upstream conn
 lockedmap	transports/bifrost-http/websocket	Pool.probingPerKey	handle: connection probes in flight
 lockedmap	transports/bifrost-http/websocket	SessionManager.sessions	handle: open websocket sessions
 lockedmap	framework/sidekiq	Runner.retention	registry: job retention periods registered at boot
+atomicmaps	twsl/plugins/rotation	Plugin.compiled	handle: compiled rotation rules, rebuilt from the config-store document and atomically swapped on reload

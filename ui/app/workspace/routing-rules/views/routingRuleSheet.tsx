@@ -153,6 +153,7 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 	const hasRequiredAccess = isEditing ? canUpdate : canCreate;
 	const enabled = watch("enabled");
 	const chainRule = watch("chain_rule");
+	const targetRotation = watch("target_rotation") ?? "";
 	const scope = watch("scope");
 	const scopeId = watch("scope_id");
 
@@ -208,6 +209,7 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 			setValue("priority", editingRule.priority);
 			setValue("enabled", editingRule.enabled);
 			setValue("chain_rule", editingRule.chain_rule ?? false);
+			setValue("target_rotation", editingRule.target_rotation ?? "");
 			if (editingRule.targets && editingRule.targets.length > 0) {
 				setTargets(
 					editingRule.targets.map((t) => ({
@@ -314,6 +316,11 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 			return;
 		}
 
+		if (data.target_rotation && targets.some((target) => !target.provider.trim() || !target.model.trim())) {
+			toast.error(t("routing.rotationRequiresProviderAndModel"));
+			return;
+		}
+
 		// Builder-only validation: these inspect the visual query, which does not exist in
 		// raw-CEL mode. In CEL mode the expression is validated server-side on save instead.
 		if (conditionMode === "builder") {
@@ -346,14 +353,17 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 				weight,
 				// The API stores the deadline per target. Untouched input keeps each target's own value;
 				// an edit applies to all of them. 0 turns it off, and clears a stored one on update.
-				ttft_timeout_ms: resolveTargetTTFTMs(data.ttft_timeout_ms, loadedTTFTInput.current, ttft_timeout_ms, ttftEdited),
+				ttft_timeout_ms: data.target_rotation
+					? 0
+					: resolveTargetTTFTMs(data.ttft_timeout_ms, loadedTTFTInput.current, ttft_timeout_ms, ttftEdited),
 			})),
 			fallbacks: validFallbacks,
 			scope: data.scope,
 			scope_id: data.scope === "global" ? undefined : data.scope_id || undefined,
 			priority: data.priority,
 			enabled: data.enabled,
-			chain_rule: data.chain_rule,
+			chain_rule: data.target_rotation ? false : data.chain_rule,
+			target_rotation: data.target_rotation ?? "",
 			query: query,
 		};
 
@@ -448,7 +458,8 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 							</div>
 							<Switch
 								id="chain_rule"
-								checked={chainRule}
+								checked={chainRule && !targetRotation}
+								disabled={!!targetRotation}
 								onCheckedChange={(checked) => setValue("chain_rule", checked)}
 								data-testid="routing-rule-chain-rule-switch"
 							/>
@@ -562,6 +573,25 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 
 						<Separator />
 
+						<div className="space-y-2">
+							<Label htmlFor="routing-target-rotation">{t("routing.targetRotation")}</Label>
+							<Select
+								value={targetRotation || "single"}
+								onValueChange={(value) => {
+									setValue("target_rotation", value === "weighted" || value === "ordered" ? value : "", { shouldDirty: true });
+								}}
+							>
+								<SelectTrigger id="routing-target-rotation" data-testid="routing-rule-target-rotation">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="single">{t("routing.rotationSingle")}</SelectItem>
+									<SelectItem value="weighted">{t("routing.rotationWeighted")}</SelectItem>
+									<SelectItem value="ordered">{t("routing.rotationOrdered")}</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+
 						{/* Routing Targets */}
 						<div className="space-y-3">
 							<div className="flex items-center justify-between">
@@ -654,6 +684,7 @@ export function RoutingRuleSheet({ open, onOpenChange, editingRule, onSuccess }:
 								placeholder={ttftDisplay.mixed ? t("routing.ttftMixed") : t("routing.off")}
 								aria-invalid={errors.ttft_timeout_ms ? true : undefined}
 								aria-describedby={errors.ttft_timeout_ms ? "ttft_timeout_ms-error" : undefined}
+								disabled={!!targetRotation}
 								data-testid="routing-rule-ttft-timeout-input"
 								{...register("ttft_timeout_ms", {
 									onChange: () => {

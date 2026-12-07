@@ -1729,6 +1729,13 @@
 		"noChangePermission": "No tienes permiso para cambiar las anulaciones de precios"
 	},
 	"routing": {
+		"targetRotation": "Rotación de destinos",
+		"rotationSingle": "Seleccionar un destino",
+		"rotationWeighted": "Rotación ponderada con conmutación por error",
+		"rotationOrdered": "Conmutación ordenada por error (mayor peso primero)",
+		"rotationRequiresProviderAndModel": "La rotación requiere un proveedor y un modelo en cada destino.",
+		"virtualProvidersUnlockTitle": "Proveedores virtuales",
+		"virtualProvidersUnlockDescription": "Defina un alias de modelo que agregue varios proveedores y claves con rotación ponderada u ordenada.",
 		"rulesTitle": "Reglas de rotación",
 		"rulesDescription": "Gestionar reglas de enrutamiento basadas en CEL para una solicitud inteligente enrutamiento entre proveedores",
 		"rulesEmptyTitle": "Reglas de rutina solicitudes directas utilizando las condiciones CEL",

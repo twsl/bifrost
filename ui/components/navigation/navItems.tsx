@@ -327,6 +327,14 @@ export function useNavItems(): NavItem[] {
 						hasAccess: hasCircuitBreakerAccess,
 					},
 					{
+						id: "models.virtual-providers",
+						title: t("nav.virtualProviders"),
+						url: "/workspace/rotation-groups",
+						enterpriseOnly: true,
+						icon: Waypoints,
+						hasAccess: hasRoutingRulesAccess,
+					},
+					{
 						id: "models.pricing-overrides",
 						title: t("nav.pricingOverrides"),
 						url: "/workspace/custom-pricing/overrides",

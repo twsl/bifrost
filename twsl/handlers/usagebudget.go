@@ -17,6 +17,7 @@ import (
 )
 
 type UsageBudgetManager interface {
+	List(schemas.ModelProvider) []usagebudget.RegisteredBudget
 	Status(string) (usagebudget.Status, bool)
 	Preview(string, schemas.ModelProvider) usagebudget.Status
 	SetPreference(string, bool)
@@ -36,9 +37,20 @@ func NewUsageBudgetHandler(manager UsageBudgetManager, db *gorm.DB) (*UsageBudge
 }
 
 func (h *UsageBudgetHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware) {
+	r.GET("/api/provider-usage-budgets", lib.ChainMiddlewares(h.list, middlewares...))
 	const path = "/api/provider-usage-budgets/{keyID}"
 	r.GET(path, lib.ChainMiddlewares(h.get, middlewares...))
 	r.PUT(path, lib.ChainMiddlewares(h.put, middlewares...))
+}
+
+func (h *UsageBudgetHandler) list(ctx *fasthttp.RequestCtx) {
+	noStore(ctx)
+	provider := schemas.ModelProvider(ctx.QueryArgs().Peek("provider"))
+	if provider == "" {
+		handlers.SendError(ctx, fasthttp.StatusBadRequest, "Expected a provider")
+		return
+	}
+	handlers.SendJSON(ctx, h.manager.List(provider))
 }
 
 func (h *UsageBudgetHandler) get(ctx *fasthttp.RequestCtx) {
