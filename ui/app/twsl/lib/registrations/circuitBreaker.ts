@@ -4,6 +4,7 @@ import { registerCircuitBreakerStore } from "@/lib/registries/circuitBreaker";
 import {
 	useCreateCircuitBreakerPolicyMutation,
 	useDeleteCircuitBreakerPolicyMutation,
+	useGetCircuitBreakerRecentHeadersQuery,
 	useGetCircuitBreakerStateQuery,
 	useListCircuitBreakerPoliciesQuery,
 	useUpdateCircuitBreakerPolicyMutation,
@@ -12,6 +13,7 @@ import {
 registerCircuitBreakerStore({
 	useListCircuitBreakerPoliciesQuery,
 	useGetCircuitBreakerStateQuery,
+	useGetCircuitBreakerRecentHeadersQuery,
 	useCreateCircuitBreakerPolicyMutation,
 	useUpdateCircuitBreakerPolicyMutation,
 	useDeleteCircuitBreakerPolicyMutation,

@@ -1224,6 +1224,8 @@ paths:
     $ref: "./paths/management/circuitbreaker.yaml#/circuit-breaker-policy-by-name"
   /api/circuit-breaker/state:
     $ref: "./paths/management/circuitbreaker.yaml#/circuit-breaker-state"
+  /api/circuit-breaker/recent-headers:
+    $ref: "./paths/management/circuitbreaker.yaml#/circuit-breaker-recent-headers"
 
   # Adaptive Routing (Enterprise)
   /api/adaptive-routing/config:

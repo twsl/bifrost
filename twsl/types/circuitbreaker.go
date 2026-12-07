@@ -53,11 +53,23 @@ func (d *CircuitBreakerDuration) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+const (
+	CircuitBreakerSourceHeader = "response_header"
+	CircuitBreakerSourceStatus = "response_status"
+)
+
+// CircuitBreakerSignal inspects one part of a provider response. A header
+// signal matches header presence or value; a status signal matches the HTTP
+// status the provider answered with (only present on failed attempts and
+// passthrough responses, which are the attempts a breaker trips on).
 type CircuitBreakerSignal struct {
 	Source         string `json:"source"`
-	HeaderName     string `json:"header_name"`
+	HeaderName     string `json:"header_name,omitempty"`
 	HeaderValue    string `json:"header_value,omitempty"`
 	HeaderContains string `json:"header_contains,omitempty"`
+	StatusCode     int    `json:"status_code,omitempty"`
+	StatusMin      int    `json:"status_min,omitempty"`
+	StatusMax      int    `json:"status_max,omitempty"`
 }
 
 type CircuitBreakerCondition struct {
@@ -132,17 +144,44 @@ func ValidateCircuitBreakerPolicy(p *CircuitBreakerPolicy) error {
 		s.HeaderName = strings.TrimSpace(s.HeaderName)
 		s.HeaderValue = strings.TrimSpace(s.HeaderValue)
 		s.HeaderContains = strings.TrimSpace(s.HeaderContains)
-		if s.Source != "" && s.Source != "response_header" {
-			return fmt.Errorf("policy %q has unsupported signal source %q", p.Name, s.Source)
-		}
 		if s.Source == "" {
-			s.Source = "response_header"
+			s.Source = CircuitBreakerSourceHeader
 		}
-		if s.HeaderName == "" {
-			return fmt.Errorf("policy %q signal %d has no header name", p.Name, j)
-		}
-		if s.HeaderValue != "" && s.HeaderContains != "" {
-			return fmt.Errorf("policy %q signal %d sets both header_value and header_contains", p.Name, j)
+		switch s.Source {
+		case CircuitBreakerSourceHeader:
+			if s.HeaderName == "" {
+				return fmt.Errorf("policy %q signal %d has no header name", p.Name, j)
+			}
+			if s.HeaderValue != "" && s.HeaderContains != "" {
+				return fmt.Errorf("policy %q signal %d sets both header_value and header_contains", p.Name, j)
+			}
+			if s.StatusCode != 0 || s.StatusMin != 0 || s.StatusMax != 0 {
+				return fmt.Errorf("policy %q signal %d sets status fields on a response_header signal", p.Name, j)
+			}
+		case CircuitBreakerSourceStatus:
+			if s.HeaderName != "" || s.HeaderValue != "" || s.HeaderContains != "" {
+				return fmt.Errorf("policy %q signal %d sets header fields on a response_status signal", p.Name, j)
+			}
+			if s.StatusCode != 0 && (s.StatusMin != 0 || s.StatusMax != 0) {
+				return fmt.Errorf("policy %q signal %d mixes an exact status with a status range", p.Name, j)
+			}
+			if s.StatusCode == 0 && s.StatusMin == 0 && s.StatusMax == 0 {
+				return fmt.Errorf("policy %q signal %d has no status", p.Name, j)
+			}
+			if s.StatusCode != 0 && !validHTTPStatus(s.StatusCode) {
+				return fmt.Errorf("policy %q signal %d has invalid status %d", p.Name, j, s.StatusCode)
+			}
+			if s.StatusMin != 0 && !validHTTPStatus(s.StatusMin) {
+				return fmt.Errorf("policy %q signal %d has invalid minimum status %d", p.Name, j, s.StatusMin)
+			}
+			if s.StatusMax != 0 && !validHTTPStatus(s.StatusMax) {
+				return fmt.Errorf("policy %q signal %d has invalid maximum status %d", p.Name, j, s.StatusMax)
+			}
+			if s.StatusMin != 0 && s.StatusMax != 0 && s.StatusMin > s.StatusMax {
+				return fmt.Errorf("policy %q signal %d has a minimum status above its maximum", p.Name, j)
+			}
+		default:
+			return fmt.Errorf("policy %q has unsupported signal source %q", p.Name, s.Source)
 		}
 	}
 	if p.DefaultCooldown.Duration < 0 {
@@ -152,4 +191,8 @@ func ValidateCircuitBreakerPolicy(p *CircuitBreakerPolicy) error {
 		p.DefaultCooldown.Duration = 30 * time.Second
 	}
 	return nil
+}
+
+func validHTTPStatus(code int) bool {
+	return code >= 100 && code <= 599
 }
