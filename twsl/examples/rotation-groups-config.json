@@ -1,0 +1,253 @@
+{
+  "plugins": [
+    {
+      "name": "rotation-groups",
+      "enabled": true,
+      "config": {
+        "rules": [
+          {
+            "model": "team-flash",
+            "strategy": "ordered",
+            "groups": [
+              {
+                "name": "opencode-subscription",
+                "strategy": "ordered",
+                "weight": 0.9,
+                "members": [
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash",
+                    "key_name": "sub-1",
+                    "weight": 43
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash",
+                    "key_name": "sub-2",
+                    "weight": 42
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash",
+                    "key_name": "sub-3",
+                    "weight": 41
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-lite",
+                    "key_name": "sub-1",
+                    "weight": 33
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-lite",
+                    "key_name": "sub-2",
+                    "weight": 32
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-lite",
+                    "key_name": "sub-3",
+                    "weight": 31
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-pro",
+                    "key_name": "sub-1",
+                    "weight": 23
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-pro",
+                    "key_name": "sub-2",
+                    "weight": 22
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-pro",
+                    "key_name": "sub-3",
+                    "weight": 21
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-vision",
+                    "key_name": "sub-1",
+                    "weight": 13
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-vision",
+                    "key_name": "sub-2",
+                    "weight": 12
+                  },
+                  {
+                    "provider": "opencode-go",
+                    "model": "flash-vision",
+                    "key_name": "sub-3",
+                    "weight": 11
+                  }
+                ]
+              },
+              {
+                "name": "deepseek-prepaid",
+                "strategy": "weighted",
+                "weight": 0.1,
+                "members": [
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-chat",
+                    "key_name": "prepaid-1",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-chat",
+                    "key_name": "prepaid-2",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-reasoner",
+                    "key_name": "prepaid-1",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-reasoner",
+                    "key_name": "prepaid-2",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-coder",
+                    "key_name": "prepaid-1",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-coder",
+                    "key_name": "prepaid-2",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-v3",
+                    "key_name": "prepaid-1",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-v3",
+                    "key_name": "prepaid-2",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-r1",
+                    "key_name": "prepaid-1",
+                    "weight": 1
+                  },
+                  {
+                    "provider": "deepseek",
+                    "model": "deepseek-r1",
+                    "key_name": "prepaid-2",
+                    "weight": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "circuit-breaker",
+      "enabled": true,
+      "config": {
+        "policies": [
+          {
+            "name": "opencode-quota",
+            "enabled": true,
+            "primary_provider": "opencode-go",
+            "primary_model": "flash",
+            "fallback_provider": "deepseek",
+            "fallback_model": "deepseek-chat",
+            "condition": {
+              "operator": "OR",
+              "signals": [
+                {
+                  "source": "response_status",
+                  "status_code": 429
+                },
+                {
+                  "source": "response_header",
+                  "header_name": "x-opencode-quota",
+                  "header_contains": "exhausted"
+                }
+              ]
+            },
+            "default_cooldown": "30s",
+            "cooldown_header": "retry-after-ms"
+          },
+          {
+            "name": "deepseek-balance",
+            "enabled": true,
+            "primary_provider": "deepseek",
+            "primary_model": "deepseek-chat",
+            "fallback_provider": "opencode-go",
+            "fallback_model": "flash",
+            "condition": {
+              "operator": "OR",
+              "signals": [
+                {
+                  "source": "response_status",
+                  "status_code": 429
+                },
+                {
+                  "source": "response_header",
+                  "header_name": "x-deepseek-balance",
+                  "header_contains": "0"
+                }
+              ]
+            },
+            "default_cooldown": "30s",
+            "cooldown_header": "retry-after-ms"
+          }
+        ]
+      }
+    },
+    {
+      "name": "provider-usage-budget",
+      "enabled": true,
+      "config": {
+        "keys": {
+          "sub-1": {
+            "enabled": true,
+            "mode": "mirror",
+            "usage_type": "requests"
+          },
+          "sub-2": {
+            "enabled": true,
+            "mode": "mirror",
+            "usage_type": "requests"
+          },
+          "sub-3": {
+            "enabled": true,
+            "mode": "mirror",
+            "usage_type": "requests"
+          },
+          "prepaid-1": {
+            "enabled": true,
+            "mode": "prepaid",
+            "usage_type": "dollars"
+          },
+          "prepaid-2": {
+            "enabled": true,
+            "mode": "prepaid",
+            "usage_type": "dollars"
+          }
+        }
+      }
+    }
+  ]
+}

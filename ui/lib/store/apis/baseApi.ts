@@ -243,6 +243,7 @@ export const baseApi = createApi({
 		"Devices",
 		"CircuitBreakerPolicies",
 		"CircuitBreakerState",
+		"RotationGroups",
 		"AlertChannels",
 		"AlertRules",
 		"AlertHistory",

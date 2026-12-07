@@ -54,29 +54,155 @@ Enable the edition plugin with a `plugins` entry in `config.json`.
 }
 ```
 
-Provider policies are defaults. A key policy replaces its provider default. When a
-config store is available and the provider appears in the plugin's `config.providers`,
-the provider key form saves an explicit opt-in or
-opt-out in the edition's preference table. That choice takes precedence over the
-policy's `enabled` setting. Key preferences saved on one node apply immediately
-on that node and load on other nodes at boot.
+Provider policies are defaults. A key policy replaces its provider default. With a
+config store and a supported source, enable **Usage-synced budget** in the provider
+key editor and save. Open the provider's configuration and select **Budgets** to
+see its enabled key budgets. Disabling a key budget removes its entry. Key
+preferences saved on one node apply immediately there and load on other nodes at boot.
 
-The edition reports per-window usage, limits, reset times, and provider status
-in the key editor. OpenCode rolling, weekly, and monthly quotas are supported.
-DeepSeek uses its balance endpoint. Perplexity requires a console session cookie
-configured as an environment reference such as `env.PERPLEXITY_SESSION_COOKIE`.
-For a generic source, configure `source: "generic"` and an operator-trusted
-`endpoint` returning a JSON `windows` array. The plugin sends the provider key
-to the configured endpoint.
+The edition reports per-window usage, limits, reset times, and provider status.
+OpenCode rolling, weekly, and monthly quotas are supported. DeepSeek uses its
+balance endpoint. Perplexity requires a console session cookie configured as an
+environment reference such as `env.PERPLEXITY_SESSION_COOKIE`. For a generic source,
+configure `source: "generic"` and an operator-trusted `endpoint` returning a JSON
+`windows` array. The plugin sends the provider key to that endpoint. A generic
+prepaid balance can use a window named `balance` with `used` holding the current
+balance, a currency or quota unit, and a zero or omitted `limit`.
 
-The default mode mirrors provider usage. For `remaining` and `prepaid`, the
-plugin also estimates local usage after the last refresh when the window units
-match `usage_type`. Dollar estimates apply to USD windows. Prepaid limits have
-no time-based reset. Refresh checks run every five seconds and fetch at most once
-per key per check. Until the first successful fetch, a key remains eligible.
-Fetch failures retain the previous reading and are shown in the key editor.
+The default `mirror` mode (also called `usage`) uses the provider's figures.
+It schedules a refresh after a request, coalesced by the five-second polling
+cycle. Set `refresh_after_requests` to refresh after a larger number of requests.
+In `remaining` and `prepaid` modes, completed requests update the local estimate
+as soon as they finish. These modes understand request counts, tokens, and USD
+spend, and use all three when `usage_type` is omitted. Set `usage_type` to
+`requests`, `tokens`, or `dollars` to track and enforce just that unit locally.
+Prepaid limits have no time-based reset. Local estimates are reconciled on the
+configured refresh interval, or at the optional request threshold. Failed
+refreshes retain the last reading. The key stays eligible until its first
+successful reading.
 
-Usage snapshots and local counters are held per node and rebuilt by polling after
-startup. The edition can exclude exhausted keys from inference while preserving
-the key restrictions set by governance. These windows are managed in the key
-editor and through `/api/provider-usage-budgets/{keyID}`.
+The edition can exclude exhausted keys from inference while preserving governance
+key restrictions. Usage snapshots and local counters are held per node and rebuilt
+by polling after startup. The APIs are `GET /api/provider-usage-budgets?provider=...`
+for the list and `GET` or `PUT /api/provider-usage-budgets/{keyID}` for a key.
+
+## Rotation groups
+
+The `rotation-groups` plugin turns a model alias into a virtual provider backed by
+nested groups of provider/model/key targets. It is an additive edition plugin: no
+OSS routing rule is required. The alias is the `model` the caller sends, and the
+plugin marks the request as rotating so session affinity and the TWSL health
+gates treat every group member as a rotation target.
+
+```json
+{
+  "plugins": [
+    {
+      "name": "rotation-groups",
+      "enabled": true,
+      "config": {
+        "rules": [
+          {
+            "model": "team-flash",
+            "strategy": "ordered",
+            "groups": [
+              {
+                "name": "opencode-subscription",
+                "strategy": "ordered",
+                "weight": 0.9,
+                "members": [
+                  { "provider": "opencode-go", "model": "flash", "key_name": "sub-1", "weight": 1 },
+                  { "provider": "opencode-go", "model": "flash", "key_name": "sub-2", "weight": 0.9 },
+                  { "provider": "opencode-go", "model": "flash", "key_name": "sub-3", "weight": 0.8 }
+                ]
+              },
+              {
+                "name": "deepseek-prepaid",
+                "strategy": "weighted",
+                "weight": 0.1,
+                "members": [
+                  { "provider": "deepseek", "model": "deepseek-chat", "key_name": "prepaid-1", "weight": 1 },
+                  { "provider": "deepseek", "model": "deepseek-reasoner", "key_name": "prepaid-2", "weight": 1 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+`strategy` at the rule level orders groups against one another; `strategy` on a
+group orders its own members. Both accept `ordered` (always start from the
+highest-weight member, ties resolved by provider/model/key ID) and `weighted`
+(random primary proportional to weight, then the rest in descending weight
+order). Omitting `strategy` means `ordered`. A rule with model `"*"` applies to
+every rotating request that has no exact rule.
+
+Each member names a real provider and model. Pin one key with `key_id` (its UUID)
+or `key_name` (resolved against the provider's current keys on every request);
+omit both to use that provider's eligible key pool. The chosen primary is the request's first
+attempt; every other member becomes a fallback in the resulting order. Session
+affinity keeps a conversation on the member that served it, and the circuit
+breaker and usage budgets skip members whose key is cooling down or exhausted.
+Circuit-breaker cooldowns are per gateway process; a peer node learns a member is
+unhealthy only from its own failures.
+
+This matches the "subscriptions first, prepaid second" pattern: the opencode
+group is ordered first, and the deepseek group is weighted among its own keys and
+reached only after the subscription members. To mix groups by weight instead of
+in a fixed order, set the rule's `strategy` to `weighted` and tune each group's
+`weight`.
+
+### Validated setup: subscriptions first, prepaid second
+
+[rotation-groups-config.json](examples/rotation-groups-config.json) is a complete,
+tested `plugins` section for the case of three OpenCode subscription keys and two
+prepaid DeepSeek keys across four `flash` and five `deepseek-*` models:
+
+- `team-flash` is the virtual-model alias the client sends.
+- The **rule** is `ordered`: the OpenCode group is always tried before DeepSeek.
+- The **OpenCode group** is `ordered`, so its three keys are used in descending
+  weight order (and the next model after them). Change it to `weighted` with
+  equal member weights to use all three keys equally instead.
+- The **DeepSeek group** is `weighted`, so its two keys share traffic equally;
+  change it to `ordered` to drain one key before the other.
+- Setting the rule to `weighted` mixes the two **groups** by their weights while
+  leaving each group's own member strategy intact.
+- `circuit-breaker` policies cool a provider/model on a 429 or a quota/balance
+  header and take the cooldown from `retry-after-ms` when the upstream supplies
+  it, otherwise `default_cooldown` (30s). The automatic rotation path also cools
+  a single key whenever a failed attempt reports `quota` or `rate_limit`.
+- `provider-usage-budget` entries register all five keys; exhausted prepaid or
+  request budgets short-circuit that member with a fallback-eligible 429.
+
+Copy the `plugins` array into `config.json` as a one-time seed, replace the
+example key names and model IDs with yours, and restart. The stored document then
+owns the rules: use **Models → Virtual Providers** in the dashboard to add, edit
+and delete aliases without editing `config.json` or restarting, or call
+`GET/POST /api/rotation-groups` and `PUT/DELETE /api/rotation-groups/{model}`.
+A client sends `model: "team-flash"` and reuses `x-bf-session-id` for a
+conversation. `/api/plugins` does not reload this compiled-in plugin; the
+rotation-groups endpoints are its only management surface.
+
+Run the checks that pin this setup:
+
+```bash
+GOTOOLCHAIN=go1.27.4 go test ./twsl/plugins/rotation -run TestValidatedSubscriptionFirstScenario -count=1
+GOTOOLCHAIN=go1.27.4 go test ./twsl/plugins/circuitbreaker -run TestRotationGroupChainCoolsAFailedMember -count=1
+```
+
+The first test parses the example, checks the ordered/weighted strategies and
+chain order; the second builds the group chain, cools one key through a reported
+quota failure, and verifies the next member stays usable.
+
+The example was also validated against a live gateway with a 429-scripted
+upstream: the first request tried the OpenCode members before landing on a
+DeepSeek key, a second request with the same session id stayed on that key, and a
+fresh session skipped the cooled OpenCode members entirely. Quota and rejected
+credential failures cool the key for **every model of that provider** (a charge
+or account failure is not model-specific); rate limits cool only the model that
+was refused. A key named in the budget plugin can also be keyed by name instead
+of its generated ID, so the example's budgets are registered as written.
