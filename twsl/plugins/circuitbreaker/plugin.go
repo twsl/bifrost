@@ -4,10 +4,12 @@ package circuitbreaker
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/maximhq/bifrost/framework/livestore"
@@ -90,6 +92,10 @@ func (p *Plugin) Cleanup() error { return nil }
 // PreRequestHook redirects a request whose primary circuit is open. It runs
 // once per top-level request and its mutations are committed to the request.
 func (p *Plugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) error {
+	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); rotating {
+		// Health gates each member in PreLLMHook. Keep the chain intact for session affinity.
+		return nil
+	}
 	snapshot := p.store.Snapshot()
 	if snapshot == nil || len(snapshot.Policies) == 0 {
 		return nil
@@ -151,19 +157,140 @@ func (p *Plugin) follow(route *attemptRoute, snapshot *PolicySnapshot, keyID str
 // primary response from a fallback one. It does not change the request.
 func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) (*schemas.BifrostRequest, *schemas.LLMPluginShortCircuit, error) {
 	provider, model, _ := req.GetRequestFields()
-	ctx.SetValue(attemptRouteKey, attemptRoute{provider: string(provider), model: model})
+	route := attemptRoute{provider: string(provider), model: model}
+	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); rotating {
+		if p.rotationTargetCoolingDown(ctx, route, time.Now()) {
+			ctx.ClearValue(attemptRouteKey)
+			status := 503
+			message := fmt.Sprintf("Rotation target %s/%s is cooling down", provider, model)
+			schemas.AppendToContextList(ctx, schemas.BifrostContextKeyRoutingEnginesUsed, schemas.RoutingEngineCircuitBreaker)
+			ctx.AppendRoutingEngineLog(schemas.RoutingEngineCircuitBreaker, schemas.LogLevelInfo, message)
+			return req, &schemas.LLMPluginShortCircuit{Error: &schemas.BifrostError{
+				IsBifrostError: true, StatusCode: &status, Error: &schemas.ErrorField{Message: message},
+			}}, nil
+		}
+	}
+	ctx.SetValue(attemptRouteKey, route)
 	return req, nil, nil
 }
 
+// rotationCircuitKey identifies an automatic cooldown independently of named policies.
+func rotationCircuitKey(route attemptRoute, keyID string) string {
+	return "rotation\x00" + route.provider + "\x00" + route.model + "\x00" + keyID
+}
+
+// rotationKeyCircuitKey cools one key of a provider for every model it serves.
+// A quota or rejected credential applies to the account behind the key, so a
+// sibling model of the same group must not be tried while it is cooling.
+func rotationKeyCircuitKey(provider, keyID string) string {
+	return "rotation\x00" + provider + "\x00\x00" + keyID
+}
+
+func (p *Plugin) rotationTargetCoolingDown(ctx *schemas.BifrostContext, route attemptRoute, now time.Time) bool {
+	var policy *types.CircuitBreakerPolicy
+	if snapshot := p.store.Snapshot(); snapshot != nil {
+		policy = findPolicy(snapshot, route.provider, route.model)
+		if policy != nil && !policy.Enabled {
+			policy = nil
+		}
+	}
+	if p.store.IsOpen(rotationCircuitKey(route, ""), now) ||
+		(policy != nil && len(policy.PrimaryKeyIDs) == 0 && p.circuitOpen(policy, "", now)) {
+		return true
+	}
+	if _, direct := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); direct {
+		return false
+	}
+	cooling := func(id string) bool {
+		return p.store.IsOpen(rotationCircuitKey(route, id), now) ||
+			p.store.IsOpen(rotationKeyCircuitKey(route.provider, id), now) ||
+			(policy != nil && p.circuitOpen(policy, id, now))
+	}
+	pin, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyID).(string)
+	if pin = strings.TrimSpace(pin); pin != "" {
+		return cooling(pin)
+	}
+	keys, ok := p.store.live.Views.ProviderKeyLists.Get(route.provider)
+	if !ok {
+		return false
+	}
+	name, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyName).(string)
+	name = strings.TrimSpace(name)
+	allowed, restricted := ctx.Value(schemas.BifrostContextKeyGovernanceIncludeOnlyKeys).([]string)
+	eligible := make([]string, 0, len(*keys))
+	removed := false
+	for _, key := range *keys {
+		if (name != "" && key.Name != name) || (restricted && !contains(allowed, key.ID)) {
+			continue
+		}
+		if cooling(key.ID) {
+			removed = true
+			continue
+		}
+		eligible = append(eligible, key.ID)
+	}
+	if !removed {
+		return false
+	}
+	if len(eligible) == 0 {
+		return true
+	}
+	ctx.SetValue(schemas.BifrostContextKeyGovernanceIncludeOnlyKeys, eligible)
+	return false
+}
+
+func (p *Plugin) observeRotationCooldowns(ctx *schemas.BifrostContext, route attemptRoute) {
+	if _, direct := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); direct {
+		return
+	}
+	attempts, _ := ctx.Value(schemas.BifrostContextKeyAttemptTrail).([]schemas.KeyAttemptRecord)
+	now := time.Now()
+	servedKey := ""
+	if len(attempts) > 0 && attempts[len(attempts)-1].FailReason == nil {
+		servedKey = attempts[len(attempts)-1].KeyID
+	}
+	for _, attempt := range attempts {
+		if servedKey != "" && attempt.KeyID == servedKey {
+			continue
+		}
+		switch attempt.FailureClass {
+		case schemas.FailureClassQuota, schemas.FailureClassRateLimit:
+			cooldown := defaultCooldown
+			if attempt.RetryAfter > 0 {
+				cooldown = time.Duration(attempt.RetryAfter) * time.Millisecond
+			}
+			p.store.Open(rotationCircuitKey(route, attempt.KeyID), cooldown, now)
+			if attempt.FailureClass.CoversAllModels() {
+				p.store.Open(rotationKeyCircuitKey(route.provider, attempt.KeyID), cooldown, now)
+			}
+		}
+	}
+}
+
 // PostLLMHook evaluates provider response headers against the matched policy
-// and opens the circuit when the condition fires. It is idempotent: a stream
-// calls it per chunk, and an already-open circuit just gets a fresh cooldown.
+// and opens the circuit when the condition fires. Streams are observed at completion or on failure.
 func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostResponse, bifrostErr *schemas.BifrostError) (*schemas.BifrostResponse, *schemas.BifrostError, error) {
+	rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool)
 	snapshot := p.store.Snapshot()
-	if snapshot == nil || len(snapshot.Policies) == 0 {
+	hasPolicies := snapshot != nil && len(snapshot.Policies) > 0
+	if !rotating && !hasPolicies {
 		return resp, bifrostErr, nil
 	}
 	attempt, _ := ctx.Value(attemptRouteKey).(attemptRoute)
+	if attempt.model == "" {
+		return resp, bifrostErr, nil
+	}
+	if resp != nil && bifrostErr == nil {
+		if fields := resp.GetExtraFields(); fields != nil && bifrost.IsStreamRequestType(fields.RequestType) && !bifrost.IsFinalChunk(ctx) {
+			return resp, bifrostErr, nil
+		}
+	}
+	if rotating {
+		p.observeRotationCooldowns(ctx, attempt)
+	}
+	if !hasPolicies {
+		return resp, bifrostErr, nil
+	}
 
 	headers, _ := ctx.Value(schemas.BifrostContextKeyProviderResponseHeaders).(map[string]string)
 	if len(headers) == 0 && resp != nil {
@@ -171,14 +298,18 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 			headers = fields.ProviderResponseHeaders
 		}
 	}
+	if rotating && bifrostErr != nil && len(headers) == 0 {
+		attempts, _ := ctx.Value(schemas.BifrostContextKeyAttemptTrail).([]schemas.KeyAttemptRecord)
+		if len(attempts) == 0 {
+			// A later plugin can reject the attempt before it reaches the provider.
+			return resp, bifrostErr, nil
+		}
+	}
 	// Observed names are offered to the policy editor for this route. Recording
 	// happens for every route once any policy exists, so a new policy can see
 	// what the model has been answering with.
 	p.store.RecordHeaders(attempt.provider, attempt.model, headers)
 
-	if attempt.model == "" {
-		return resp, bifrostErr, nil
-	}
 	policy := findPolicy(snapshot, attempt.provider, attempt.model)
 	if policy == nil || !policy.Enabled {
 		return resp, bifrostErr, nil
@@ -208,9 +339,7 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 		}
 		return resp, bifrostErr, nil
 	}
-	// A key outside the configured set cannot open a sub-circuit; only the
-	// shared circuit of the policy can be tripped by it.
-	p.store.Open(circuitKey(policy.Name, ""), cooldown, now)
+	// Signals from keys outside a key-scoped policy leave its circuits alone.
 	return resp, bifrostErr, nil
 }
 
@@ -320,7 +449,7 @@ func signalMatches(signal *types.CircuitBreakerSignal, headers map[string]string
 func cooldownFor(policy *types.CircuitBreakerPolicy, headers map[string]string) time.Duration {
 	if policy.CooldownHeader != "" {
 		if value, ok := headerValue(headers, policy.CooldownHeader); ok {
-			if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 {
+			if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 && ms <= int64((1<<63-1)/time.Millisecond) {
 				return time.Duration(ms) * time.Millisecond
 			}
 		}
