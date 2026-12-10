@@ -7,3 +7,15 @@ type UsageBudgetPreference struct {
 }
 
 func (UsageBudgetPreference) TableName() string { return "twsl_usage_budget_preferences" }
+
+// UsageBudgetProviderPreference stores the provider-level switch for
+// usage-synced budgets. Keys of an enabled provider are on unless their own
+// preference turns them off.
+type UsageBudgetProviderPreference struct {
+	Provider string `gorm:"primaryKey;type:varchar(255)"`
+	Enabled  bool   `gorm:"not null"`
+}
+
+func (UsageBudgetProviderPreference) TableName() string {
+	return "twsl_usage_budget_provider_preferences"
+}

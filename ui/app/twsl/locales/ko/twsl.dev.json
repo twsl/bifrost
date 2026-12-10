@@ -1,6 +1,0 @@
-{
-	"title": "사용량 연동 예산",
-	"help": "OpenCode 구독이나 DeepSeek 잔액처럼 상위 공급자의 사용량에서 지출 예산을 가져와 반영해요.",
-	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
-}

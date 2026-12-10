@@ -44,6 +44,7 @@ const (
 	maxOutputTokensTable   = "model_catalog_max_output_tokens"
 	providersForModelTable = "model_catalog_providers_for_model"
 	modelsForProviderTable = "model_catalog_models_for_provider"
+	virtualProvidersTable  = "model_catalog_virtual_providers"
 )
 
 // GetModelCreatedTimes returns the creation time, in Unix seconds, that the
@@ -65,6 +66,9 @@ func (mc *ModelCatalog) GetModelCreatedTimes(provider schemas.ModelProvider, unf
 //
 // Memoized; returns a fresh clone the caller may mutate.
 func (mc *ModelCatalog) GetModelsForProvider(provider schemas.ModelProvider) []string {
+	if models, ok := mc.virtualModels(provider); ok {
+		return models
+	}
 	// Cloned: callers sort the result in place. An empty answer is kept only for catalogNegativeTTL:
 	// every lookup of a name no provider serves asks each known provider, and provider names can come
 	// from requests.
@@ -190,6 +194,9 @@ func (mc *ModelCatalog) appendAllowedDatasheetModels(out []string, models []stri
 // GetUnfilteredModelsForProvider returns the raw catalog view (no gate
 // applied): union of live unfiltered entries and the datasheet view.
 func (mc *ModelCatalog) GetUnfilteredModelsForProvider(provider schemas.ModelProvider) []string {
+	if models, ok := mc.virtualModels(provider); ok {
+		return models
+	}
 	liveModels := mc.live.UnfilteredModelsForProvider(provider)
 	if providersWithListModelsOnly[provider] {
 		return liveModels
@@ -242,7 +249,7 @@ func (mc *ModelCatalog) listedFor(provider schemas.ModelProvider, model string) 
 // catalogGeneration sums the three stores' write counters. Each write bumps one
 // counter by one, so the sum strictly increases: no two catalog states collide.
 func (mc *ModelCatalog) catalogGeneration() uint64 {
-	return mc.datasheet.WriteGen() + mc.keyconf.WriteGen() + mc.live.WriteGen()
+	return mc.datasheet.WriteGen() + mc.keyconf.WriteGen() + mc.live.WriteGen() + mc.virtualWrites.Load()
 }
 
 // initCaches builds the capability cache and the catalog's generation tables in live. Every
@@ -264,8 +271,87 @@ func (mc *ModelCatalog) initCaches(live *livestore.Store) error {
 	if mc.modelsForProvider, err = live.NewTable[string, []string](ctx, modelsForProviderTable, gen); err != nil {
 		return err
 	}
+	if mc.virtualProviders, err = live.NewTable[schemas.ModelProvider, []string](ctx, virtualProvidersTable); err != nil {
+		return err
+	}
 	mc.maxOutputTokens, err = live.NewTable[string, int](ctx, maxOutputTokensTable, gen)
 	return err
+}
+
+// SetVirtualProviderModels replaces the model list of a virtual provider. The
+// list is copied, sorted and deduplicated, and the provider is listed as virtual
+// from then on. Virtual providers are listed beside the real ones and nothing
+// else: a bare model name never resolves to one.
+func (mc *ModelCatalog) SetVirtualProviderModels(provider schemas.ModelProvider, models []string) {
+	if mc == nil || mc.virtualProviders == nil {
+		return
+	}
+	// A virtual provider never replaces a real one's model list. The check
+	// lives here as well as in the edition's API so a config.json seed cannot
+	// shadow a standard provider either.
+	if slices.Contains(schemas.StandardProviders, provider) {
+		return
+	}
+	cp := slices.Clone(models)
+	slices.Sort(cp)
+	cp = slices.Compact(cp)
+	mc.virtualMu.Lock()
+	defer mc.virtualMu.Unlock()
+	if _, existed := mc.virtualProviders.Get(provider); !existed {
+		mc.virtualCount.Add(1)
+	}
+	mc.virtualProviders.Put(provider, cp)
+	mc.virtualWrites.Add(1)
+}
+
+// RemoveVirtualProvider stops listing a virtual provider and its models.
+func (mc *ModelCatalog) RemoveVirtualProvider(provider schemas.ModelProvider) {
+	if mc == nil || mc.virtualProviders == nil {
+		return
+	}
+	mc.virtualMu.Lock()
+	defer mc.virtualMu.Unlock()
+	if _, existed := mc.virtualProviders.GetAndDelete(provider); existed {
+		mc.virtualCount.Add(-1)
+	}
+	mc.virtualWrites.Add(1)
+}
+
+// VirtualProviders returns the names of the virtual providers, sorted.
+func (mc *ModelCatalog) VirtualProviders() []schemas.ModelProvider {
+	if mc == nil || mc.virtualProviders == nil {
+		return nil
+	}
+	var out []schemas.ModelProvider
+	mc.virtualProviders.Range(func(p schemas.ModelProvider, _ []string) bool {
+		out = append(out, p)
+		return true
+	})
+	slices.Sort(out)
+	return out
+}
+
+// IsVirtualProvider reports whether provider is a registered virtual provider.
+func (mc *ModelCatalog) IsVirtualProvider(provider schemas.ModelProvider) bool {
+	if mc == nil || mc.virtualProviders == nil || mc.virtualCount.Load() == 0 {
+		return false
+	}
+	_, ok := mc.virtualProviders.Get(provider)
+	return ok
+}
+
+// virtualModels returns a sorted copy of the provider's virtual model list and
+// true when the provider is virtual. The list is read from the table on every
+// call, so no memo can hold an answer from before a set or remove.
+func (mc *ModelCatalog) virtualModels(provider schemas.ModelProvider) ([]string, bool) {
+	if mc == nil || mc.virtualProviders == nil || mc.virtualCount.Load() == 0 {
+		return nil, false
+	}
+	models, ok := mc.virtualProviders.Get(provider)
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(models), true
 }
 
 // GetProvidersForModel returns every provider that can serve the model.

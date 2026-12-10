@@ -11,6 +11,9 @@ import (
 	"github.com/twsl/bifrost/twsl/tables"
 )
 
+// newUsageBudget always loads the plugin so its provider and key toggles are
+// available, even without a config.json entry. An entry with enabled set to
+// false turns it off; an entry without a config block uses empty settings.
 func newUsageBudget(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
 	var settings usagebudget.Settings
 	for _, entry := range cfg.PluginConfigs {
@@ -27,24 +30,32 @@ func newUsageBudget(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, e
 			}
 			settings = *parsed
 		}
-		if err := usagebudget.ValidateSettings(settings); err != nil {
+		break
+	}
+	if err := usagebudget.ValidateSettings(settings); err != nil {
+		return nil, err
+	}
+	preferences := make(map[string]bool)
+	providerPreferences := make(map[string]bool)
+	if cfg.ConfigStore != nil {
+		db := cfg.ConfigStore.DB()
+		if err := migrations.RegisterUsageBudgetTable(ctx, db); err != nil {
 			return nil, err
 		}
-		preferences := make(map[string]bool)
-		if cfg.ConfigStore != nil {
-			db := cfg.ConfigStore.DB()
-			if err := migrations.RegisterUsageBudgetTable(ctx, db); err != nil {
-				return nil, err
-			}
-			var rows []tables.UsageBudgetPreference
-			if err := db.WithContext(ctx).Find(&rows).Error; err != nil {
-				return nil, err
-			}
-			for _, row := range rows {
-				preferences[row.KeyID] = row.Enabled
-			}
+		var rows []tables.UsageBudgetPreference
+		if err := db.WithContext(ctx).Find(&rows).Error; err != nil {
+			return nil, err
 		}
-		return usagebudget.Init(ctx, cfg.LiveStore, settings, preferences, cfg.ConfigStore != nil, cfg.ModelCatalog)
+		for _, row := range rows {
+			preferences[row.KeyID] = row.Enabled
+		}
+		var providerRows []tables.UsageBudgetProviderPreference
+		if err := db.WithContext(ctx).Find(&providerRows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range providerRows {
+			providerPreferences[row.Provider] = row.Enabled
+		}
 	}
-	return nil, nil
+	return usagebudget.Init(ctx, cfg.LiveStore, settings, preferences, providerPreferences, cfg.ConfigStore != nil, cfg.ModelCatalog)
 }

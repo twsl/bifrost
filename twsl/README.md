@@ -33,7 +33,8 @@ Rules:
 Run `make build-twsl` with the UI dependencies installed to build the edition
 binary with its dashboard. API-only Go builds omit the dashboard assets.
 
-Enable the edition plugin with a `plugins` entry in `config.json`.
+The plugin loads by default; a `plugins` entry with `"enabled": false` turns it
+off. Optional policies go in its `config.json` entry.
 
 ```json
 {
@@ -54,29 +55,249 @@ Enable the edition plugin with a `plugins` entry in `config.json`.
 }
 ```
 
-Provider policies are defaults. A key policy replaces its provider default. When a
-config store is available and the provider appears in the plugin's `config.providers`,
-the provider key form saves an explicit opt-in or
-opt-out in the edition's preference table. That choice takes precedence over the
-policy's `enabled` setting. Key preferences saved on one node apply immediately
-on that node and load on other nodes at boot.
+Provider policies are defaults. A key policy replaces its provider default.
+Providers with a built-in source (OpenCode, DeepSeek, Perplexity) or a
+`config.json` policy show a **Usage-synced budgets & limits** switch at the top
+of the provider's **Governance** tab. It is off unless its `config.json` policy
+enables it. While it is on, every key of the provider is on by default; the
+**Usage-synced budget** switch after **Content logging** in the key editor and
+the add-key dialog turns one key off. While the provider switch is off, the key
+switch is disabled and no key has a budget. Switching needs a config store.
+Open the provider's configuration and select **Budgets** to see its key budgets.
+Preferences saved on one node apply immediately there and load on other nodes at
+boot.
 
-The edition reports per-window usage, limits, reset times, and provider status
-in the key editor. OpenCode rolling, weekly, and monthly quotas are supported.
-DeepSeek uses its balance endpoint. Perplexity requires a console session cookie
-configured as an environment reference such as `env.PERPLEXITY_SESSION_COOKIE`.
-For a generic source, configure `source: "generic"` and an operator-trusted
-`endpoint` returning a JSON `windows` array. The plugin sends the provider key
-to the configured endpoint.
+The edition reports per-window usage, limits, reset times, and provider status.
+OpenCode rolling, weekly, and monthly quotas are supported. DeepSeek uses its
+balance endpoint. Perplexity requires a console session cookie configured as an
+environment reference such as `env.PERPLEXITY_SESSION_COOKIE`. For a generic source,
+configure `source: "generic"` and an operator-trusted `endpoint` returning a JSON
+`windows` array. The plugin sends the provider key to that endpoint. A generic
+prepaid balance can use a window named `balance` with `used` holding the current
+balance, a currency or quota unit, and a zero or omitted `limit`.
 
-The default mode mirrors provider usage. For `remaining` and `prepaid`, the
-plugin also estimates local usage after the last refresh when the window units
-match `usage_type`. Dollar estimates apply to USD windows. Prepaid limits have
-no time-based reset. Refresh checks run every five seconds and fetch at most once
-per key per check. Until the first successful fetch, a key remains eligible.
-Fetch failures retain the previous reading and are shown in the key editor.
+The default `mirror` mode (also called `usage`) uses the provider's figures.
+It schedules a refresh after a request, coalesced by the five-second polling
+cycle. Set `refresh_after_requests` to refresh after a larger number of requests.
+In `remaining` and `prepaid` modes, completed requests update the local estimate
+as soon as they finish. These modes understand request counts, tokens, and USD
+spend, and use all three when `usage_type` is omitted. Set `usage_type` to
+`requests`, `tokens`, or `dollars` to track and enforce just that unit locally.
+Prepaid limits have no time-based reset. Local estimates are reconciled on the
+configured refresh interval, or at the optional request threshold. Failed
+refreshes retain the last reading. The key stays eligible until its first
+successful reading.
 
-Usage snapshots and local counters are held per node and rebuilt by polling after
-startup. The edition can exclude exhausted keys from inference while preserving
-the key restrictions set by governance. These windows are managed in the key
-editor and through `/api/provider-usage-budgets/{keyID}`.
+The edition can exclude exhausted keys from inference while preserving governance
+key restrictions. Usage snapshots and local counters are held per node and rebuilt
+by polling after startup. The APIs are `GET /api/provider-usage-budgets` for the
+list, `GET`, `PUT` or `DELETE /api/provider-usage-budgets/{keyID}` for a key, and
+`GET` or `PUT /api/provider-usage-budgets/providers/{provider}` for the provider switch.
+The list covers every provider's keys, or only one provider's keys with
+`?provider=...`. Add `enabled=true` to keep only the keys whose budget is on.
+`DELETE` on a key turns its switch off, the same as a `PUT` with `enabled` set to
+`false`. Each budget reports its provider, its resolved `source`, its
+`refresh_interval_seconds` and `refresh_after_requests`, and `last_attempt_at` once
+the first reading was fetched. Deleting a provider or a key removes the saved
+switches for that provider or key, so a later key with the same ID starts from the
+defaults.
+
+## Virtual providers
+
+A virtual provider is a named provider with no keys or network settings of its
+own. It routes each request to a list of entries, and every entry points at real
+providers. Register one from **Providers → Add provider → Virtual provider**: the
+dialog asks only for a name, and the new provider starts with no entries. Then
+add entries from its page with **Add model** (one provider and model, optional
+key) or **Add model group** (a named list of members, each with its own provider,
+model, optional key and weight).
+
+Clients call it as `model: "<name>/<requested-model>"`, for example
+`team-flash/gpt-4o`. A bare `model: "<name>"` also works. The
+`rotation-groups` plugin, which lives in `plugins/rotation`, matches the request
+and marks it as rotating, so session affinity and the circuit breaker treat every
+member as a rotation target. Each name is registered as a known provider, so the
+gateway splits `<name>/<model>` the same way it splits any other provider prefix.
+
+```json
+{
+  "plugins": [
+    {
+      "name": "rotation-groups",
+      "enabled": true,
+      "config": {
+        "providers": [
+          {
+            "name": "team-flash",
+            "strategy": "ordered",
+            "entries": [
+              {
+                "id": "e1",
+                "type": "group",
+                "name": "opencode-subscription",
+                "weight": 0.9,
+                "strategy": "ordered",
+                "members": [
+                  { "provider": "opencode-go", "model": "flash", "key_name": "sub-1", "weight": 1 },
+                  { "provider": "opencode-go", "model": "flash", "key_name": "sub-2", "weight": 0.9 },
+                  { "provider": "opencode-go", "model": "flash", "key_name": "sub-3", "weight": 0.8 }
+                ]
+              },
+              {
+                "id": "e2",
+                "type": "group",
+                "name": "deepseek-prepaid",
+                "weight": 0.1,
+                "strategy": "weighted",
+                "members": [
+                  { "provider": "deepseek", "model": "deepseek-chat", "key_name": "prepaid-1", "weight": 1 },
+                  { "provider": "deepseek", "model": "deepseek-reasoner", "key_name": "prepaid-2", "weight": 1 }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+The provider's `strategy` orders its entries; a group's `strategy` orders its
+members. Both accept:
+
+- `ordered`: the list order exactly as stored (the order you drag in the dashboard).
+  Weights are ignored.
+- `weighted`: a random primary drawn proportionally to weight, then the rest in
+  descending weight order, ties in list order.
+
+An empty strategy means `ordered`. Entries and members carry a `weight` that only
+matters when their owner is `weighted`; the dashboard disables the weight column
+when the strategy is `ordered`.
+
+A **model entry** names one provider and model, and may pin one key (`key_id`, the
+key's UUID, or `key_name`, resolved against the provider's current keys on every
+request). A **group entry** holds members, each with its own provider, model, key
+and weight. An omitted key uses that provider's eligible key pool. The chosen
+primary is the request's first attempt, and every other target becomes a fallback
+in the resulting order. Session affinity keeps a conversation on the member that
+served it, and the circuit breaker and usage budgets skip members whose key is
+cooling down or exhausted. Circuit-breaker cooldowns are per gateway process; a
+peer node learns a member is unhealthy only from its own failures.
+
+**Limits.** A target that has reached a limit is left out of the rotation and
+returns by itself once the limit clears. A weighted draw runs over the targets
+that are left, so the share of a missing one is split by weight; a group keeps its
+own weight while at least one member can serve. A limit is any of:
+
+- a circuit-breaker cooldown, from a provider's quota or rate-limit answer or from
+  a circuit-breaker policy;
+- a spent usage budget on the member's key, or on every key of the provider for a
+  member without a key;
+- a spent budget or rate limit on the member's provider or provider and model,
+  including the calling virtual key's provider config.
+
+When every target is limited the full chain is kept, and the request fails with the
+limit's own error. `GET /api/virtual-providers` reports this node's limited entries
+under `limited`, and the dashboard marks them. Virtual-key limits depend on the
+caller, so they do not show there.
+
+**Deployments** are optional on any entry. Each maps a requested model to the
+upstream model it runs, for example `{"fast": "gpt-4o-mini"}`. An entry with
+deployments serves only the requested models it names; a group's mapping replaces
+the model of every member. An entry without deployments serves any requested model
+with its own configured model. A request whose model no entry serves gets no
+rewritten chain.
+
+**Model names.** A virtual provider lists the names it answers to, which are its
+deployment names rather than upstream model names: each deployment key of an entry
+that has deployments, the configured model of a model entry without them, and the
+model of each member of a group. The names appear in the model catalog as models of
+the virtual provider, marked `is_virtual`:
+
+- `GET /api/models` and `GET /api/models/details` list them, and `provider=<name>`
+  lists only that virtual provider's models. A virtual key that is not granted the
+  provider does not see them.
+- `GET /v1/models` lists them as `<name>/<model>` with `owned_by` set to the virtual
+  provider's name. They appear on the first unfiltered page and with `provider=<name>`.
+
+A virtual provider is reached only through its name: `<name>/<model>`, or the bare
+`<name>` on its own. A bare model name such as `gpt-4o` never routes to one; it still
+resolves to the real providers that serve it. Virtual providers hold no keys, so a
+key filter does not narrow their models.
+
+Documents written before this shape, with `rules` and `groups`, are converted when
+they are read: each rule becomes a virtual provider, each group an entry sorted by
+weight (highest first), and the old `*` rule is dropped.
+
+This matches the "subscriptions first, prepaid second" pattern: the opencode
+group is ordered first, and the deepseek group is weighted among its own keys and
+reached only after the subscription members. To mix groups by weight instead of
+in a fixed order, set the provider's `strategy` to `weighted` and tune each
+group's `weight`.
+
+### Validated setup: subscriptions first, prepaid second
+
+[virtual-providers-config.json](examples/virtual-providers-config.json) is a complete,
+tested `plugins` section for the case of three OpenCode subscription keys and two
+prepaid DeepSeek keys across four `flash` and five `deepseek-*` models:
+
+- `team-flash` is the virtual provider the client calls as `team-flash/<model>`.
+- The **provider** is `ordered`: the OpenCode group is always tried before DeepSeek.
+- The **OpenCode group** is `ordered`, so its three keys are used in list order for
+  each model in turn. Change it to `weighted` with equal member weights to use all
+  three keys equally instead.
+- The **DeepSeek group** is `weighted`, so its two keys share traffic equally;
+  change it to `ordered` to drain one key before the other.
+- Setting the provider to `weighted` mixes the two **groups** by their weights while
+  leaving each group's own member strategy intact.
+- `circuit-breaker` policies cool a provider/model on a 429 or a quota/balance
+  header and take the cooldown from `retry-after-ms` when the upstream supplies
+  it, otherwise `default_cooldown` (30s). The automatic rotation path also cools
+  a single key whenever a failed attempt reports `quota` or `rate_limit`.
+- `provider-usage-budget` entries register all five keys; exhausted prepaid or
+  request budgets short-circuit that member with a fallback-eligible 429.
+
+Copy the `plugins` array into `config.json` as a one-time seed, replace the
+example key names and model IDs with yours, and restart. The stored document then
+owns the virtual providers: use **Providers** in the dashboard to add, edit and
+delete them without editing `config.json` or restarting, or call the API below.
+A client sends `model: "team-flash/flash"` and reuses `x-bf-session-id` for a
+conversation. `/api/plugins` does not reload this compiled-in plugin; the
+virtual-providers endpoints are its only management surface.
+
+### API
+
+| Method and path | Body | Result |
+|---|---|---|
+| `GET /api/virtual-providers` | none | `{"providers": [...], "count": n, "limited": {"<name>": [{"entry_id", "limited", "total", "reason"}]}}` |
+| `POST /api/virtual-providers` | one virtual provider; `entries` may be empty | the stored provider. `400` on a validation error, `409` when the name is taken by a virtual provider, a standard provider or a configured provider |
+| `PUT /api/virtual-providers/{name}` | one virtual provider whose `name` equals the URL | the stored provider. `400` when the names differ or the body is invalid, `404` when it is missing |
+| `DELETE /api/virtual-providers/{name}` | none | `{"status": "success"}`. `404` when it is missing |
+
+Names match `^[A-Za-z0-9_-]+$`. Entry IDs are generated when omitted and must be
+unique within their provider.
+
+### Tests
+
+Run the checks that pin this behaviour:
+
+```bash
+GOTOOLCHAIN=go1.27.4 go test ./twsl/plugins/rotation -count=1
+GOTOOLCHAIN=go1.27.4 go test ./twsl/plugins/rotation -run TestValidatedSubscriptionFirstScenario -count=1
+GOTOOLCHAIN=go1.27.4 go test ./twsl/plugins/circuitbreaker -run TestVirtualProviderChainCoolsAFailedMember -count=1
+GOTOOLCHAIN=go1.27.4 go test ./twsl/handlers -run TestVirtualProvidersHandler -count=1
+```
+
+The first test parses the example, checks the ordered/weighted strategies and
+chain order; the second builds the group chain, cools one key through a reported
+quota failure, and verifies the next member stays usable.
+
+The example was also validated against a live gateway with a 429-scripted
+upstream: the first request tried the OpenCode members before landing on a
+DeepSeek key, a second request with the same session id stayed on that key, and a
+fresh session skipped the cooled OpenCode members entirely. Quota and rejected
+credential failures cool the key for **every model of that provider** (a charge
+or account failure is not model-specific); rate limits cool only the model that
+was refused. A key named in the budget plugin can also be keyed by name instead
+of its generated ID, so the example's budgets are registered as written.

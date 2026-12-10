@@ -51,6 +51,19 @@ describe("circuit breaker signal form conversions", () => {
 		]);
 	});
 
+	it("loads a budget or limit signal without inventing response fields", () => {
+		const form = formDefaults(policy([{ source: "usage_budget_reached" }, { source: "governance_limit_reached" }]));
+		expect(form.signals[0].source).toBe("usage_budget_reached");
+		expect(form.signals[1].source).toBe("governance_limit_reached");
+		expect(toRequest(form).condition.signals).toEqual([{ source: "usage_budget_reached" }, { source: "governance_limit_reached" }]);
+	});
+
+	it("drops cleared response fields when a signal becomes a limit source", () => {
+		const form = formDefaults(policy([{ source: "response_header", header_name: "X-Spill", header_value: "true" }]));
+		form.signals[0] = { ...form.signals[0], source: "usage_budget_reached" };
+		expect(toRequest(form).condition.signals).toEqual([{ source: "usage_budget_reached" }]);
+	});
+
 	it("omits empty range bounds instead of sending zero", () => {
 		const form = formDefaults(null);
 		form.signals = [

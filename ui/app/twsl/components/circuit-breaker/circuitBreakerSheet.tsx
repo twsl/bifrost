@@ -59,7 +59,7 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 					.array(
 						z
 							.object({
-								source: z.enum(["response_header", "response_status"]),
+								source: z.enum(["response_header", "response_status", "usage_budget_reached", "governance_limit_reached"]),
 								mode: z.enum(["exists", "equals", "contains"]),
 								header_name: z.string(),
 								match_value: z.string(),
@@ -73,6 +73,9 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 									const code = Number(value);
 									return value.trim() !== "" && Number.isInteger(code) && code >= 100 && code <= 599;
 								};
+								if (signal.source === "usage_budget_reached" || signal.source === "governance_limit_reached") {
+									return;
+								}
 								if (signal.source === "response_status") {
 									if (signal.status_mode === "equals") {
 										if (!validStatus(signal.status_code)) {
@@ -378,10 +381,11 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 																value={sourceField.value}
 																onValueChange={(value) => {
 																	sourceField.onChange(value as CircuitBreakerSignalSource);
-																	if (value === "response_status") {
+																	if (value !== "response_header") {
 																		setValue(`signals.${index}.header_name`, "", { shouldDirty: true });
 																		setValue(`signals.${index}.match_value`, "", { shouldDirty: true });
-																	} else {
+																	}
+																	if (value !== "response_status") {
 																		setValue(`signals.${index}.status_code`, "", { shouldDirty: true });
 																		setValue(`signals.${index}.status_min`, "", { shouldDirty: true });
 																		setValue(`signals.${index}.status_max`, "", { shouldDirty: true });
@@ -397,6 +401,10 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 																<SelectContent>
 																	<SelectItem value="response_header">{t("circuitBreaker.sheet.sourceResponseHeader")}</SelectItem>
 																	<SelectItem value="response_status">{t("circuitBreaker.sheet.sourceResponseStatus")}</SelectItem>
+																	<SelectItem value="usage_budget_reached">{t("circuitBreaker.sheet.sourceUsageBudget")}</SelectItem>
+																	<SelectItem value="governance_limit_reached">
+																		{t("circuitBreaker.sheet.sourceGovernanceLimit")}
+																	</SelectItem>
 																</SelectContent>
 															</Select>
 														)}
@@ -414,7 +422,9 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 												</Button>
 											</div>
 
-											{source === "response_status" ? (
+											{source === "usage_budget_reached" || source === "governance_limit_reached" ? (
+												<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.limitHelp")}</p>
+											) : source === "response_status" ? (
 												<div className="space-y-2">
 													<Label htmlFor={`circuit-breaker-status-mode-${index}`}>{t("circuitBreaker.sheet.statusMode")}</Label>
 													<Controller

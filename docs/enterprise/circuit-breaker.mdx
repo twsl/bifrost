@@ -1,12 +1,12 @@
 ---
 title: "Circuit Breaker"
-description: "Automatic failover to a backup provider when a primary endpoint degrades, based on configurable HTTP response header signals."
+description: "Automatic failover to a backup provider when a primary endpoint degrades or a budget or limit is exhausted, based on configurable signals."
 icon: "shield"
 ---
 
 ## Overview
 
-**Circuit Breaker** in Bifrost Enterprise automatically reroutes LLM requests to a fallback provider when a primary provider endpoint shows signs of degradation. Instead of letting throttled or degraded requests fail, Bifrost detects the signal in the response headers, opens the circuit, and transparently redirects subsequent requests to your configured fallback — until the cooldown window expires and the primary is retried.
+**Circuit Breaker** in Bifrost Enterprise automatically reroutes LLM requests to a fallback provider when a primary provider endpoint shows signs of degradation or a budget or limit is spent. Instead of letting throttled, degraded or over-budget requests fail, Bifrost detects the signal, opens the circuit, and transparently redirects subsequent requests to your configured fallback. Response signals close the circuit after a cooldown; budget and limit signals close it as soon as capacity returns.
 
 ### Key Features
 
@@ -17,6 +17,7 @@ icon: "shield"
 | **Per-key sub-circuits** | Optionally track state per API key so a single degraded key doesn't block healthy ones |
 | **AND / OR operators** | Open the circuit when any signal matches (OR) or only when all match simultaneously (AND) |
 | **Dynamic cooldown** | Read cooldown duration directly from a response header (e.g. `retry-after-ms`) or fall back to a configured static duration |
+| **Budget and limit signals** | Trip on a spent usage budget or governance budget/rate limit, and recover automatically when the limit resets |
 
 ---
 
@@ -25,12 +26,12 @@ icon: "shield"
 Every request that matches a circuit breaker policy passes through two hooks:
 
 1. **Pre-request hook** — checks whether the circuit is open. If open, the request is immediately rerouted to the fallback provider and model. The original target is not contacted. If the fallback target's own circuit is open too, the request follows that target's policy in turn, until it reaches a target whose circuit is closed; a chain that leads back to a target it already passed stops at the last new one. Entries in the request's fallback chain whose circuit is open are redirected the same way.
-2. **Post-response hook** — evaluates the response headers from the primary target against the policy's condition. If the condition matches, the circuit opens for the configured cooldown duration.
+2. **Post-response hook** — evaluates the response signals from the primary target against the policy's condition. If the condition matches, the circuit opens for the configured cooldown duration.
 
-The circuit closes automatically once the cooldown expires. The next request to the primary is a probe — if the signal fires again, the circuit reopens; otherwise it stays closed.
+A circuit opened by response signals closes once the cooldown expires. The next request to the primary is a probe — if the signal fires again, the circuit reopens; otherwise it stays closed. A circuit opened by a budget or limit signal has no cooldown: it stays open for exactly as long as the limit is exhausted and closes on the first request after capacity returns.
 
 <Note>
-Circuit breaker policies act on response headers you choose, per provider and model. Separately, [Adaptive Routing](/enterprise/adaptive-routing/how-it-works#held-keys) holds a key on its own when the provider refuses it (a rejected credential, an exhausted quota, no model access, a retired model, a blocked region, or a rate limit). The two work side by side and need no configuration between them.
+Circuit breaker policies act on response signals you choose, or on a spent budget or limit, per provider and model. Separately, [Adaptive Routing](/enterprise/adaptive-routing/how-it-works#held-keys) holds a key on its own when the provider refuses it (a rejected credential, an exhausted quota, no model access, a retired model, a blocked region, or a rate limit). The two work side by side and need no configuration between them.
 </Note>
 
 ---
@@ -89,7 +90,7 @@ Add a `circuit_breaker_config` block at the root of your `config.json`:
 | `fallback_provider` | string | Yes | — | Provider to route to when the circuit is open |
 | `fallback_model` | string | Yes | — | Model to request from the fallback provider |
 | `condition` | object | Yes | — | Signal condition that opens the circuit. See [Signals](#signals) |
-| `default_cooldown` | string | No | `30s` | How long to keep the circuit open. Accepts a Go duration string: `30s`, `5m`, `1h`. See [Cooldown](#cooldown) |
+| `default_cooldown` | string | No | `30s` | How long to keep a response-signal circuit open. Budget and limit signals ignore it. Accepts a Go duration string: `30s`, `5m`, `1h`. See [Cooldown](#cooldown) |
 | `cooldown_header` | string | No | — | Response header name to read the cooldown duration from (in milliseconds). Falls back to `default_cooldown` when absent or unparsable. See [Cooldown](#cooldown) |
 
 ### Condition Properties
@@ -97,28 +98,57 @@ Add a `circuit_breaker_config` block at the root of your `config.json`:
 | Property | Type | Required | Default | Description |
 |----------|------|----------|---------|-------------|
 | `operator` | `OR` \| `AND` | No | `OR` | How multiple signals are combined. `OR` opens the circuit when any signal matches; `AND` requires all signals to match simultaneously |
-| `signals` | Signal[] | Yes | — | List of response signals to evaluate. At least one required |
+| `signals` | Signal[] | Yes | — | List of response, budget or limit signals to evaluate. At least one required |
 
 ### Signal Properties
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `source` | `response_header` | Yes | What part of the HTTP response to inspect. Currently only `response_header` is supported |
-| `header_name` | string | Yes | HTTP response header name to inspect (case-insensitive) |
+| `source` | `response_header` \| `response_status` \| `usage_budget_reached` \| `governance_limit_reached` | Yes | What to inspect. See [Signals](#signals) |
+| `header_name` | string | Required for `response_header` | HTTP response header name to inspect (case-insensitive) |
 | `header_value` | string | No | Trips when the header value exactly equals this string (case-insensitive). Mutually exclusive with `header_contains` |
 | `header_contains` | string | No | Trips when the header value contains this substring (case-insensitive). Mutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present |
+| `status_code` | integer | For `response_status` | Exact status to match (100–599). Mutually exclusive with `status_min`/`status_max` |
+| `status_min`, `status_max` | integer | For `response_status` | Inclusive status range bounds (100–599); either may be omitted |
+
+A `usage_budget_reached` or `governance_limit_reached` signal carries no other fields.
 
 ---
 
 ## Signals
 
-Signals define what Bifrost watches for in the provider's HTTP response. Each signal inspects a single response header using one of three match modes:
+Signals define what Bifrost watches. Response signals inspect a header or status; limit signals inspect the state of a budget or limit.
+
+### Response header
+
+Each header signal uses one of three match modes:
 
 | Match Mode | Config | Trips when… |
 |-----------|--------|-------------|
 | **Exists** | Only `header_name` set | The header is present in the response, regardless of value |
 | **Equals** | `header_name` + `header_value` | The header value exactly matches (case-insensitive) |
 | **Contains** | `header_name` + `header_contains` | The header value contains the substring (case-insensitive) |
+
+### Response status
+
+A `response_status` signal matches the provider's HTTP status, either exactly with `status_code` or within an inclusive `status_min`/`status_max` range. Only failed attempts and passthrough responses carry a provider status; successful ones report `200`.
+
+### Budget or limit reached
+
+Two sources trip without inspecting the response:
+
+| Source | Trips while… |
+|--------|--------------|
+| `usage_budget_reached` | A provider key serving the primary route has a spent usage budget. With `primary_key_ids`, the shared circuit opens only when every listed key is spent; otherwise the route is followed while all of its keys are spent |
+| `governance_limit_reached` | Governance excludes the primary provider and model because a provider, model or caller budget or rate limit is exhausted. This is a route-wide signal and does not depend on `primary_key_ids` |
+
+These signals have no fields of their own and ignore `default_cooldown` and `cooldown_header`. The circuit follows the limit: it stays open while the budget or limit is exhausted and closes as soon as capacity returns. Combine them with `OR` or `AND` just like response signals.
+
+```json
+{
+  "source": "usage_budget_reached"
+}
+```
 
 ---
 

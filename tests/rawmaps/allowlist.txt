@@ -201,3 +201,4 @@ lockedmap	framework/logstore	HybridLogStore.excludedRequestTypes	config: immutab
 lockedmap	framework/logstore	HybridLogStore.peers	handle: object-store handles keyed by the owning peer
 lockedmap	framework/logstore	HybridLogStore.unconfirmed	inflight: batch-insert log IDs awaiting confirmation after a failed insert
 pkgsyncmap	transports/bifrost-http/integrations	genAIStreams	inflight: Gemini stream conversion state, removed when each stream ends
+atomicmaps	twsl/plugins/rotation	Plugin.compiled	handle: compiled virtual providers (name to provider, plus the names registered as known providers), rebuilt from the config-store document and atomically swapped on reload

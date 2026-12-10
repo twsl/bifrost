@@ -54,14 +54,29 @@ func (d *CircuitBreakerDuration) UnmarshalJSON(data []byte) error {
 }
 
 const (
-	CircuitBreakerSourceHeader = "response_header"
-	CircuitBreakerSourceStatus = "response_status"
+	CircuitBreakerSourceHeader          = "response_header"
+	CircuitBreakerSourceStatus          = "response_status"
+	CircuitBreakerSourceUsageBudget     = "usage_budget_reached"
+	CircuitBreakerSourceGovernanceLimit = "governance_limit_reached"
 )
 
-// CircuitBreakerSignal inspects one part of a provider response. A header
-// signal matches header presence or value; a status signal matches the HTTP
-// status the provider answered with (only present on failed attempts and
-// passthrough responses, which are the attempts a breaker trips on).
+// IsCircuitBreakerLimitSource reports whether a source watches a budget or
+// limit rather than the provider response. Limit sources have no fields of
+// their own: their state is the limit itself, so a circuit they trip stays
+// open only while that limit is exhausted.
+func IsCircuitBreakerLimitSource(source string) bool {
+	switch source {
+	case CircuitBreakerSourceUsageBudget, CircuitBreakerSourceGovernanceLimit:
+		return true
+	default:
+		return false
+	}
+}
+
+// CircuitBreakerSignal inspects one part of a provider response or the state
+// of a budget or limit. A header signal matches header presence or value; a
+// status signal matches the HTTP status the provider answered with; the limit
+// sources match a spent usage budget or governance budget/rate limit.
 type CircuitBreakerSignal struct {
 	Source         string `json:"source"`
 	HeaderName     string `json:"header_name,omitempty"`
@@ -157,6 +172,11 @@ func ValidateCircuitBreakerPolicy(p *CircuitBreakerPolicy) error {
 			}
 			if s.StatusCode != 0 || s.StatusMin != 0 || s.StatusMax != 0 {
 				return fmt.Errorf("policy %q signal %d sets status fields on a response_header signal", p.Name, j)
+			}
+		case CircuitBreakerSourceGovernanceLimit, CircuitBreakerSourceUsageBudget:
+			if s.HeaderName != "" || s.HeaderValue != "" || s.HeaderContains != "" ||
+				s.StatusCode != 0 || s.StatusMin != 0 || s.StatusMax != 0 {
+				return fmt.Errorf("policy %q signal %d sets response fields on a %s signal", p.Name, j, s.Source)
 			}
 		case CircuitBreakerSourceStatus:
 			if s.HeaderName != "" || s.HeaderValue != "" || s.HeaderContains != "" {

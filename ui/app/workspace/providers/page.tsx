@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { TruncatedLabel } from "@/components/ui/truncatedLabel";
 import { useIsMobile } from "@/hooks/use-mobile";
+import "@enterprise/lib/registrations/virtualProviders";
 import { DefaultNetworkConfig, DefaultPerformanceConfig } from "@/lib/constants/config";
 import { ProviderIconType, RenderProviderIcon } from "@/lib/constants/icons";
 import { HiddenProviders, ProviderLabels, ProviderNames, VisibleProviderNames } from "@/lib/constants/logs";
 import { useDismissedProviderCollisions } from "@/lib/hooks/useDismissedProviderCollisions";
+import { getVirtualProvidersStore, useVirtualProviderList } from "@/lib/registries/virtualProviders";
 import {
 	getErrorMessage,
 	setSelectedProvider,
@@ -28,12 +30,13 @@ import { showLoadError } from "@/lib/utils/loadError";
 import { findCustomProviderCollisions, normalizeProviderName } from "@/lib/utils/providerCollision";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertCircle, ArrowLeft, Server } from "lucide-react";
+import { AlertCircle, ArrowLeft, Server, Waypoints } from "lucide-react";
 import { useQueryState } from "nuqs";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import AddCustomProviderSheet from "./dialogs/addNewCustomProviderSheet";
+import AddVirtualProviderSheet from "./dialogs/addVirtualProviderSheet";
 import ConfirmDeleteProviderDialog from "./dialogs/confirmDeleteProviderDialog";
 import ConfirmRedirectionDialog from "./dialogs/confirmRedirection";
 import CloudflareMigrationDialog from "./dialogs/cloudflareMigrationDialog";
@@ -41,6 +44,7 @@ import DatabricksMigrationDialog from "./dialogs/databricksMigrationDialog";
 import FirstPartyProviderAvailableDialog from "./dialogs/firstPartyProviderAvailableDialog";
 import { AddProviderDropdown } from "./views/addProviderDropdown";
 import { ProvidersEmptyState } from "./views/providersEmptyState";
+import VirtualProviderView from "./views/virtualProviderView";
 
 export default function Providers() {
 	const isMobile = useIsMobile();
@@ -67,6 +71,7 @@ export default function Providers() {
 	const [showDeleteProviderDialog, setShowDeleteProviderDialog] = useState(false);
 	const [pendingRedirection, setPendingRedirection] = useState<string | undefined>(undefined);
 	const [showCustomProviderSheet, setShowCustomProviderSheet] = useState(false);
+	const [showVirtualProviderSheet, setShowVirtualProviderSheet] = useState(false);
 	const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 	const [provider, setProvider] = useQueryState("provider");
 	const { dismissed: dismissedCollisions, dismiss: dismissCollision, hydrated: collisionsHydrated } = useDismissedProviderCollisions();
@@ -82,6 +87,14 @@ export default function Providers() {
 	const { data: savedProviders, isLoading: isLoadingProviders, error: providersError, refetch: refetchProviders } = useGetProvidersQuery();
 	const [getProvider, { isLoading: isLoadingProvider }] = useLazyGetProviderQuery();
 	const [createProvider] = useCreateProviderMutation();
+
+	// Virtual providers have no provider record of their own; they come from their own list.
+	// The list is empty (and not fetched) in builds without virtual providers.
+	const virtualProvidersEnabled = !!getVirtualProvidersStore();
+	const { data: virtualProvidersData, isLoading: isLoadingVirtualProviders } = useVirtualProviderList();
+	const virtualProviders = (virtualProvidersData?.providers ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+	const virtualProviderNamesKey = JSON.stringify(virtualProviders.map((v) => v.name));
+	const selectedVirtual = provider ? virtualProviders.find((v) => v.name === provider) : undefined;
 
 	const configuredProviders = (savedProviders ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
 	const configuredProviderNamesArr = configuredProviders.map((p) => p.name);
@@ -125,6 +138,8 @@ export default function Providers() {
 
 	useEffect(() => {
 		if (!provider) return;
+		// A virtual provider has no provider record to load, and the list must answer before we can tell them apart.
+		if (isLoadingVirtualProviders || virtualProviders.some((v) => v.name === provider)) return;
 		const newSelectedProvider = configuredProviders.find((p) => p.name === provider);
 		if (newSelectedProvider) {
 			dispatch(setSelectedProvider(newSelectedProvider));
@@ -155,13 +170,14 @@ export default function Providers() {
 					description: t("providers.getConfigError", { message: getErrorMessage(err) }),
 				});
 			});
-	}, [provider, isLoadingProviders]);
+	}, [provider, isLoadingProviders, isLoadingVirtualProviders, virtualProviderNamesKey]);
 
 	useEffect(() => {
-		if (selectedProvider || configuredProviders.length === 0 || provider) return;
-		setProvider(configuredProviders[0].name);
+		const first = configuredProviders[0]?.name ?? virtualProviders[0]?.name;
+		if (selectedProvider || !first || provider) return;
+		setProvider(first);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [selectedProvider, configuredProviderNamesKey]);
+	}, [selectedProvider, configuredProviderNamesKey, virtualProviderNamesKey]);
 
 	// A provider in the URL is a direct link to its detail view on small screens.
 	useEffect(() => {
@@ -173,13 +189,15 @@ export default function Providers() {
 	// When current provider is no longer configured (e.g. all keys deleted), switch to another configured provider.
 	// Held off while a Databricks migration is in progress: it removes the current provider on purpose.
 	useEffect(() => {
-		if (!provider || configuredProviderNamesArr.length === 0 || migrationSession) return;
-		const isCurrentConfigured = configuredProviderNamesArr.includes(provider as ModelProviderName);
+		if (!provider || isLoadingVirtualProviders || migrationSession) return;
+		if (configuredProviderNamesArr.length === 0 && virtualProviders.length === 0) return;
+		const isCurrentConfigured =
+			configuredProviderNamesArr.includes(provider as ModelProviderName) || virtualProviders.some((v) => v.name === provider);
 		if (!isCurrentConfigured) {
-			setProvider(configuredProviderNamesArr[0]);
+			setProvider(configuredProviderNamesArr[0] ?? virtualProviders[0]?.name);
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [provider, configuredProviderNamesKey, migrationSession]);
+	}, [provider, configuredProviderNamesKey, virtualProviderNamesKey, isLoadingVirtualProviders, migrationSession]);
 
 	if (!hasProvidersAccess && hasSettingsOnly) {
 		return <FullPageLoader />;
@@ -215,6 +233,11 @@ export default function Providers() {
 		}
 	};
 
+	const handleVirtualProviderDeleted = () => {
+		const next = [...configuredProviders, ...virtualProviders].find((p) => p.name !== provider);
+		setProvider(next?.name ?? null);
+	};
+
 	const handleCollisionProceed = () => {
 		if (!activeCollision) return;
 		setHandledCollisions((prev) => new Set(prev).add(normalizeProviderName(activeCollision.customName)));
@@ -227,7 +250,7 @@ export default function Providers() {
 		if (isMobile) setMobileDetailOpen(true);
 	};
 
-	if (configuredProviders.length === 0) {
+	if (configuredProviders.length === 0 && virtualProviders.length === 0 && !isLoadingVirtualProviders) {
 		return (
 			<div className="mx-auto w-full max-w-7xl">
 				<ProvidersEmptyState
@@ -238,6 +261,7 @@ export default function Providers() {
 							knownProviders={knownProviders}
 							onSelectKnownProvider={handleSelectKnownProvider}
 							onAddCustomProvider={() => setShowCustomProviderSheet(true)}
+							onAddVirtualProvider={virtualProvidersEnabled ? () => setShowVirtualProviderSheet(true) : undefined}
 							variant="empty"
 						/>
 					}
@@ -248,6 +272,14 @@ export default function Providers() {
 					onSave={(providerName) => {
 						setTimeout(() => setProvider(providerName), 300);
 						setShowCustomProviderSheet(false);
+					}}
+				/>
+				<AddVirtualProviderSheet
+					open={showVirtualProviderSheet}
+					onClose={() => setShowVirtualProviderSheet(false)}
+					onCreated={(created) => {
+						setShowVirtualProviderSheet(false);
+						setProvider(created.name);
 					}}
 				/>
 			</div>
@@ -308,6 +340,15 @@ export default function Providers() {
 					setShowCustomProviderSheet(false);
 				}}
 			/>
+			<AddVirtualProviderSheet
+				open={showVirtualProviderSheet}
+				onClose={() => setShowVirtualProviderSheet(false)}
+				onCreated={(created) => {
+					setShowVirtualProviderSheet(false);
+					setProvider(created.name);
+					if (isMobile) setMobileDetailOpen(true);
+				}}
+			/>
 			<div
 				className={cn(
 					"w-full flex-col md:flex md:h-[calc(var(--app-content-viewport)_-_55px)] md:w-[300px]",
@@ -321,69 +362,115 @@ export default function Providers() {
 
 						{/* Configured providers (standard with keys + custom): the only scrolling region */}
 						<div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto">
-							{configuredProviders.length > 0 ? (
-								configuredProviders.map((p) => {
-									const isCustom = !!p.custom_provider_config || !ProviderNames.includes(p.name as KnownProvider);
-									const label = isCustom ? p.name : ProviderLabels[p.name as keyof typeof ProviderLabels];
-									const selectProviderItem = () => {
-										if (providerFormIsDirty) {
-											setPendingRedirection(p.name);
-											setShowRedirectionDialog(true);
-											return;
-										}
-										setProvider(p.name);
-										if (isMobile) setMobileDetailOpen(true);
-									};
-									return (
-										<div
-											key={p.name}
-											data-testid={`provider-item-${p.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
-											className={cn(
-												"mb-1 flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm border px-3 text-sm",
-												selectedProvider?.name === p.name
-													? "bg-secondary opacity-100 hover:opacity-100"
-													: "hover:bg-secondary cursor-pointer border-transparent opacity-100 hover:border",
-											)}
-											role="button"
-											tabIndex={0}
-											onClick={(e) => {
-												e.preventDefault();
-												e.stopPropagation();
-												selectProviderItem();
-											}}
-											onKeyDown={(e) => {
-												if (e.target !== e.currentTarget) return;
-												if (e.key === "Enter" || e.key === " ") {
+							{configuredProviders.length > 0
+								? configuredProviders.map((p) => {
+										const isCustom = !!p.custom_provider_config || !ProviderNames.includes(p.name as KnownProvider);
+										const label = isCustom ? p.name : ProviderLabels[p.name as keyof typeof ProviderLabels];
+										const selectProviderItem = () => {
+											if (providerFormIsDirty) {
+												setPendingRedirection(p.name);
+												setShowRedirectionDialog(true);
+												return;
+											}
+											setProvider(p.name);
+											if (isMobile) setMobileDetailOpen(true);
+										};
+										return (
+											<div
+												key={p.name}
+												data-testid={`provider-item-${p.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
+												className={cn(
+													"mb-1 flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm border px-3 text-sm",
+													!selectedVirtual && selectedProvider?.name === p.name
+														? "bg-secondary opacity-100 hover:opacity-100"
+														: "hover:bg-secondary cursor-pointer border-transparent opacity-100 hover:border",
+												)}
+												role="button"
+												tabIndex={0}
+												onClick={(e) => {
 													e.preventDefault();
+													e.stopPropagation();
 													selectProviderItem();
-												}
-											}}
-										>
-											{/* A custom provider has no logo of its own, so it shows its base format's. Decision-model
+												}}
+												onKeyDown={(e) => {
+													if (e.target !== e.currentTarget) return;
+													if (e.key === "Enter" || e.key === " ") {
+														e.preventDefault();
+														selectProviderItem();
+													}
+												}}
+											>
+												{/* A custom provider has no logo of its own, so it shows its base format's. Decision-model
 											    providers (Laya, Nimble, Clef) are the one exception: they get their model family's logo
 											    instead of Typesafe's. See lib/utils/decisionModelProviders.ts; that logic is specific to the
 											    Complexity Router's decision models, not a general custom-provider icon. */}
-											<RenderProviderIcon
-												provider={
-													(isCustom
-														? (decisionProviderIconKey(p) ?? p.custom_provider_config?.base_provider_type)
-														: p.name) as ProviderIconType
-												}
-												size="sm"
-												className="h-4 w-4 shrink-0"
-											/>
-											<TruncatedLabel className="flex-1 text-sm">{label}</TruncatedLabel>
-											<KeyDiscoveryFailedBadge provider={p} />
-											<ProviderStatusBadge status={p.provider_status} />
-											{isCustom && (
-												<Badge variant="secondary" className="text-muted-foreground ml-auto shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
-													{t("providers.customBadge")}
-												</Badge>
-											)}
-										</div>
-									);
-								})
-							) : (
+												<RenderProviderIcon
+													provider={
+														(isCustom
+															? (decisionProviderIconKey(p) ?? p.custom_provider_config?.base_provider_type)
+															: p.name) as ProviderIconType
+													}
+													size="sm"
+													className="h-4 w-4 shrink-0"
+												/>
+												<TruncatedLabel className="flex-1 text-sm">{label}</TruncatedLabel>
+												<KeyDiscoveryFailedBadge provider={p} />
+												<ProviderStatusBadge status={p.provider_status} />
+												{isCustom && (
+													<Badge variant="secondary" className="text-muted-foreground ml-auto shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
+														{t("providers.customBadge")}
+													</Badge>
+												)}
+											</div>
+										);
+									})
+								: null}
+
+							{virtualProviders.map((vp) => {
+								const selectVirtualProvider = () => {
+									if (providerFormIsDirty) {
+										setPendingRedirection(vp.name);
+										setShowRedirectionDialog(true);
+										return;
+									}
+									setProvider(vp.name);
+									if (isMobile) setMobileDetailOpen(true);
+								};
+								return (
+									<div
+										key={`virtual-${vp.name}`}
+										data-testid={`virtual-provider-item-${vp.name}`}
+										className={cn(
+											"mb-1 flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm border px-3 text-sm",
+											selectedVirtual?.name === vp.name
+												? "bg-secondary opacity-100 hover:opacity-100"
+												: "hover:bg-secondary cursor-pointer border-transparent opacity-100 hover:border",
+										)}
+										role="button"
+										tabIndex={0}
+										onClick={(e) => {
+											e.preventDefault();
+											e.stopPropagation();
+											selectVirtualProvider();
+										}}
+										onKeyDown={(e) => {
+											if (e.target !== e.currentTarget) return;
+											if (e.key === "Enter" || e.key === " ") {
+												e.preventDefault();
+												selectVirtualProvider();
+											}
+										}}
+									>
+										<Waypoints className="text-muted-foreground h-4 w-4 shrink-0" />
+										<TruncatedLabel className="flex-1 text-sm">{vp.name}</TruncatedLabel>
+										<Badge variant="secondary" className="text-muted-foreground ml-auto shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
+											{t("providers.virtualBadge")}
+										</Badge>
+									</div>
+								);
+							})}
+
+							{configuredProviders.length === 0 && virtualProviders.length === 0 && (
 								<div data-testid="providers-lane-empty" className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center">
 									<Server className="text-muted-foreground h-8 w-8" strokeWidth={1} />
 									<div className="text-muted-foreground text-xs">{t("providers.laneEmpty")}</div>
@@ -399,6 +486,7 @@ export default function Providers() {
 										knownProviders={knownProviders}
 										onSelectKnownProvider={handleSelectKnownProvider}
 										onAddCustomProvider={() => setShowCustomProviderSheet(true)}
+										onAddVirtualProvider={virtualProvidersEnabled ? () => setShowVirtualProviderSheet(true) : undefined}
 									/>
 								</div>
 							) : null}
@@ -411,18 +499,24 @@ export default function Providers() {
 					<ArrowLeft className="size-4" />
 					{t("providers.title")}
 				</Button>
-				{isLoadingProvider && (
-					<div className="bg-muted/10 flex w-full items-center justify-center rounded-md md:max-h-[calc(var(--app-content-viewport)_-_300px)]">
-						<FullPageLoader />
-					</div>
-				)}
-				{!selectedProvider && (
-					<div className="bg-muted/10 flex w-full items-center justify-center rounded-md md:max-h-[calc(var(--app-content-viewport)_-_300px)]">
-						<div className="text-muted-foreground text-sm">{t("providers.selectProvider")}</div>
-					</div>
-				)}
-				{!isLoadingProvider && selectedProvider && (
-					<ModelProviderConfig provider={selectedProvider} onRequestDelete={() => setShowDeleteProviderDialog(true)} />
+				{selectedVirtual ? (
+					<VirtualProviderView provider={selectedVirtual} onDeleted={handleVirtualProviderDeleted} />
+				) : (
+					<>
+						{isLoadingProvider && (
+							<div className="bg-muted/10 flex w-full items-center justify-center rounded-md md:max-h-[calc(var(--app-content-viewport)_-_300px)]">
+								<FullPageLoader />
+							</div>
+						)}
+						{!selectedProvider && (
+							<div className="bg-muted/10 flex w-full items-center justify-center rounded-md md:max-h-[calc(var(--app-content-viewport)_-_300px)]">
+								<div className="text-muted-foreground text-sm">{t("providers.selectProvider")}</div>
+							</div>
+						)}
+						{!isLoadingProvider && selectedProvider && (
+							<ModelProviderConfig provider={selectedProvider} onRequestDelete={() => setShowDeleteProviderDialog(true)} />
+						)}
+					</>
 				)}
 			</div>
 		</div>

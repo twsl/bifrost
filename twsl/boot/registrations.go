@@ -16,6 +16,7 @@ import (
 	"github.com/twsl/bifrost/twsl/migrations"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
+	"github.com/twsl/bifrost/twsl/plugins/rotation"
 	"github.com/twsl/bifrost/twsl/plugins/usagebudget"
 	editionstore "github.com/twsl/bifrost/twsl/store"
 	twsltypes "github.com/twsl/bifrost/twsl/types"
@@ -60,7 +61,11 @@ func newCircuitBreaker(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin
 			}
 		}
 	}
-	return circuitbreaker.Init(ctx, seed, nil, cfg.ConfigStore, cfg.LiveStore)
+	return circuitbreaker.Init(ctx, seed, nil, cfg.ConfigStore, cfg.LiveStore,
+		circuitbreaker.LimitObservers{
+			UsageBudget: usageBudgetLimit{cfg: cfg},
+			Governance:  governanceLimit{cfg: cfg},
+		})
 }
 
 var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
@@ -84,12 +89,17 @@ type Edition struct {
 	plugins     []pluginRegistration
 	cliproxy    *cliproxyapi.Plugin
 	usageBudget *usagebudget.Plugin
+	rotation    *rotation.Plugin
 	server      *bifrostServer.BifrostHTTPServer
 }
 
 // New builds the edition.
 func New() *Edition {
 	e := &Edition{}
+	// Rotation groups rewrite a rotating rule's chain. It must run after the
+	// OSS routing plugin (builtin) and before the TWSL health gates, which
+	// filter individual members in their PreLLMHooks.
+	e.register(rotation.PluginName, newRotationGroups, schemas.PluginPlacementPostBuiltin, 10)
 	// CLIProxyAPI adapter: compiled in, post-builtin like telemetry. Its factory
 	// skips it when there is no config store or config.json disables it.
 	e.register(cliproxyapi.PluginName, cliproxyapi.New, schemas.PluginPlacementPostBuiltin, 10)
@@ -133,12 +143,18 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 		if budget, ok := plugin.(*usagebudget.Plugin); ok {
 			e.usageBudget = budget
 		}
+		if groups, ok := plugin.(*rotation.Plugin); ok {
+			e.rotation = groups
+		}
 		if err := s.Config.ReloadPlugin(plugin); err != nil {
 			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
 		}
 		s.Config.SetPluginOrderInfo(plugin.GetName(), schemas.Ptr(reg.placement), schemas.Ptr(reg.order))
 		s.Config.UpdatePluginOverallStatus(plugin.GetName(), reg.name, schemas.PluginStatusActive, nil,
 			bifrostServer.InferPluginTypes(plugin))
+	}
+	if e.rotation != nil {
+		e.rotation.SetGates(rotationGates(s.Config)...)
 	}
 	// LoadPlugins already sorted the OSS set; re-sort so edition plugins land in
 	// their placement group before bifrost.Init reads the slices.
@@ -170,6 +186,14 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 		h, err := twslhandlers.NewUsageBudgetHandler(e.usageBudget, db)
 		if err != nil {
 			logger.Error("usage budget handler not created: %v", err)
+		} else {
+			h.RegisterRoutes(r, middlewares...)
+		}
+	}
+	if e.rotation != nil && e.server.Config.ConfigStore != nil {
+		h, err := twslhandlers.NewVirtualProvidersHandler(e.rotation, e.server.Config.ConfigStore)
+		if err != nil {
+			logger.Error("virtual providers handler not created: %v", err)
 		} else {
 			h.RegisterRoutes(r, middlewares...)
 		}

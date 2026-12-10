@@ -23,7 +23,7 @@ import { TagInput } from "@/components/ui/tagInput";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { isRedacted } from "@/lib/utils/validation";
 import { Info } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Control, UseFormReturn } from "react-hook-form";
 import { Trans, useTranslation } from "react-i18next";
 import { DeploymentsTable } from "./deploymentsTable";
@@ -46,6 +46,8 @@ interface Props {
 	// Drives which credential UI renders; falls back to providerName for native providers.
 	baseProviderType?: string;
 	form: UseFormReturn<any>;
+	// Rendered right after the content logging setting.
+	usageBudgetField?: ReactNode;
 }
 
 // Batch API form field for all providers
@@ -205,7 +207,7 @@ function VPCEndpointsFormField({
 	);
 }
 
-export function ApiKeyFormFragment({ control, providerName, baseProviderType, form }: Props) {
+export function ApiKeyFormFragment({ control, providerName, baseProviderType, form, usageBudgetField }: Props) {
 	const { t } = useTranslation("models");
 	// Credential UI keys off the base provider type for custom providers; the
 	// model list, deployments table, and API calls still use the real providerName.
@@ -605,6 +607,7 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 						</FormItem>
 					)}
 				/>
+				{usageBudgetField}
 				<FormField
 					control={control}
 					name={`key.aliases`}

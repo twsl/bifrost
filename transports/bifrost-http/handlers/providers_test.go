@@ -4639,3 +4639,148 @@ func TestListModelsClassifierScore(t *testing.T) {
 		}
 	}
 }
+
+// virtualProviderHandlerForTest builds a provider handler with one real provider (openai) and one
+// virtual provider (team) listed by the catalog. The manager answers the listing from the same
+// data the server's catalog would.
+func virtualProviderHandlerForTest(t *testing.T) *ProviderHandler {
+	t.Helper()
+	SetLogger(&mockLogger{})
+	catalog := catalogForTest(t, nil)
+	catalog.SetVirtualProviderModels("team", []string{"gpt-4o", "fast"})
+	cfg := libtest.WithProviders(t, libtest.WithSettings(t, &lib.Config{}, libtest.Settings{Client: &configstore.ClientConfig{}}), map[schemas.ModelProvider]configstore.ProviderConfig{
+		schemas.OpenAI: {},
+	}, map[schemas.ModelProvider][]schemas.Key{
+		schemas.OpenAI: {{ID: "key-a"}},
+	})
+	cfg.ModelCatalog = catalog
+	return &ProviderHandler{
+		config: cfg,
+		manager: &mockProviderManager{
+			filtered: map[schemas.ModelProvider][]string{
+				schemas.OpenAI: {"gpt-4o"},
+				"team":         {"fast", "gpt-4o"},
+			},
+		},
+	}
+}
+
+// TestListModels_ListsVirtualProviderModelsMarkedVirtual pins that an unfiltered listing includes
+// the virtual providers' deployment names, flagged is_virtual, beside the real providers' models.
+func TestListModels_ListsVirtualProviderModelsMarkedVirtual(t *testing.T) {
+	h := virtualProviderHandlerForTest(t)
+	models, total, err := h.listManagementModels(context.Background(), modelListQuery{Limit: 100})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if total != 3 {
+		t.Fatalf("expected 3 models, got %d: %+v", total, models)
+	}
+	virtual := map[string]bool{}
+	for _, m := range models {
+		if m.Provider == "team" {
+			if !m.IsVirtual {
+				t.Fatalf("team/%s not flagged virtual", m.Name)
+			}
+			virtual[m.Name] = true
+		} else if m.IsVirtual {
+			t.Fatalf("%s/%s flagged virtual, want real", m.Provider, m.Name)
+		}
+	}
+	if !virtual["fast"] || !virtual["gpt-4o"] {
+		t.Fatalf("expected team/fast and team/gpt-4o, got %+v", models)
+	}
+}
+
+// TestListModels_VirtualProviderFilterAndKeysDoNotError pins that a provider filter naming a virtual
+// provider lists its models, and that a key filter does not read keys for it or fail: a virtual
+// provider holds none.
+func TestListModels_VirtualProviderFilterAndKeysDoNotError(t *testing.T) {
+	h := virtualProviderHandlerForTest(t)
+	models, total, err := h.listManagementModels(context.Background(), modelListQuery{
+		Limit:    100,
+		Provider: "team",
+		KeyIDs:   []string{"key-a"},
+	})
+	if err != nil {
+		t.Fatalf("virtual provider with a key filter failed: %v", err)
+	}
+	if total != 2 || len(models) != 2 {
+		t.Fatalf("expected 2 team models, got %+v", models)
+	}
+	for _, m := range models {
+		if m.Provider != "team" || !m.IsVirtual {
+			t.Fatalf("expected virtual team rows, got %+v", m)
+		}
+	}
+}
+
+// TestListModels_VirtualProviderIsHiddenByTheVirtualKeyFilter pins that the virtual key provider
+// filter applies to virtual providers too: one the key is not granted is not listed.
+func TestListModels_VirtualProviderIsHiddenByTheVirtualKeyFilter(t *testing.T) {
+	h := virtualProviderHandlerForTest(t)
+	models, _, err := h.listManagementModels(context.Background(), modelListQuery{
+		Limit:       100,
+		HasVKFilter: true,
+		Access:      accessForProviderPermits(schemas.ProviderPermit{Provider: "openai", AllowedModels: []string{"*"}}),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, m := range models {
+		if m.Provider == "team" {
+			t.Fatalf("virtual provider team listed to a key not granted it: %+v", m)
+		}
+	}
+}
+
+// TestListModelsRoute_VirtualProviderJSON pins the response fields: is_virtual on each row of
+// /api/models and /api/models/details, and nothing on the real providers' rows.
+func TestListModelsRoute_VirtualProviderJSON(t *testing.T) {
+	h := virtualProviderHandlerForTest(t)
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Request.Header.SetMethod("GET")
+	ctx.Request.SetRequestURI("/api/models?provider=team")
+	h.listModels(ctx)
+	if ctx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("GET /api/models?provider=team: status %d: %s", ctx.Response.StatusCode(), ctx.Response.Body())
+	}
+	var list ListModelsResponse
+	if err := json.Unmarshal(ctx.Response.Body(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Total != 2 {
+		t.Fatalf("expected 2 team models, got %+v", list)
+	}
+	for _, m := range list.Models {
+		if m.Provider != "team" || !m.IsVirtual {
+			t.Fatalf("expected is_virtual team row, got %+v", m)
+		}
+	}
+	if !strings.Contains(string(ctx.Response.Body()), `"is_virtual":true`) {
+		t.Fatalf("is_virtual missing from body: %s", ctx.Response.Body())
+	}
+
+	details := &fasthttp.RequestCtx{}
+	details.Request.Header.SetMethod("GET")
+	details.Request.SetRequestURI("/api/models/details?provider=team")
+	h.listModelDetails(details)
+	if details.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("GET /api/models/details?provider=team: status %d: %s", details.Response.StatusCode(), details.Response.Body())
+	}
+	var detailed struct {
+		Models []ModelDetailsResponse `json:"models"`
+	}
+	if err := json.Unmarshal(details.Response.Body(), &detailed); err != nil {
+		t.Fatal(err)
+	}
+	if len(detailed.Models) != 2 {
+		t.Fatalf("expected 2 detail rows, got %s", details.Response.Body())
+	}
+	for _, m := range detailed.Models {
+		if !m.IsVirtual {
+			t.Fatalf("detail row not flagged virtual: %+v", m)
+		}
+	}
+}

@@ -1068,6 +1068,8 @@ type ModelResponse struct {
 	Provider         string   `json:"provider"`
 	IsDeprecated     bool     `json:"is_deprecated,omitempty"`
 	AccessibleByKeys []string `json:"accessible_by_keys,omitempty"`
+	// IsVirtual marks a model listed under a virtual provider, named by its deployment name.
+	IsVirtual bool `json:"is_virtual,omitempty"`
 }
 
 // ListModelsResponse represents the response for listing models
@@ -1092,6 +1094,7 @@ type ModelDetailsResponse struct {
 	IsDeprecated         bool                  `json:"is_deprecated,omitempty"`
 	AdditionalAttributes map[string]string     `json:"additional_attributes,omitempty"`
 	AccessibleByKeys     []string              `json:"accessible_by_keys,omitempty"`
+	IsVirtual            bool                  `json:"is_virtual,omitempty"`
 
 	// OverriddenPricing carries the post-override value of each cost field the
 	// UI displays, and only for fields the applied override actually changes —
@@ -1174,6 +1177,7 @@ type listedModel struct {
 	Provider         schemas.ModelProvider
 	IsDeprecated     bool
 	AccessibleByKeys []string
+	IsVirtual        bool
 }
 
 // listModels handles GET /api/models - List models with filtering
@@ -1220,6 +1224,7 @@ func (h *ProviderHandler) listModels(ctx *fasthttp.RequestCtx) {
 			Name:         model.Name,
 			Provider:     string(model.Provider),
 			IsDeprecated: model.IsDeprecated,
+			IsVirtual:    model.IsVirtual,
 		}
 		if len(model.AccessibleByKeys) > 0 {
 			entry.AccessibleByKeys = model.AccessibleByKeys
@@ -1284,8 +1289,9 @@ func (h *ProviderHandler) listModelDetails(ctx *fasthttp.RequestCtx) {
 	overrideIndex := map[string]ModelPricingOverrideSummary{}
 	for _, model := range allModels {
 		details := ModelDetailsResponse{
-			Name:     model.Name,
-			Provider: string(model.Provider),
+			Name:      model.Name,
+			Provider:  string(model.Provider),
+			IsVirtual: model.IsVirtual,
 		}
 		if len(model.AccessibleByKeys) > 0 {
 			details.AccessibleByKeys = model.AccessibleByKeys
@@ -1489,6 +1495,13 @@ func (h *ProviderHandler) listManagementModels(ctx context.Context, query modelL
 			providers = append(providers, p.Name)
 			return true
 		})
+		// Virtual providers are listed after the live-store providers. A virtual provider's
+		// name is never a configured provider's, but the list is deduplicated all the same.
+		for _, vp := range h.config.ModelCatalog.VirtualProviders() {
+			if !slices.Contains(providers, vp) {
+				providers = append(providers, vp)
+			}
+		}
 	}
 
 	// When a virtual key is present, restrict the provider list to those explicitly
@@ -1568,6 +1581,9 @@ func (h *ProviderHandler) listManagementModelsForProvider(
 	provider schemas.ModelProvider,
 	query modelListQuery,
 ) ([]listedModel, error) {
+	// A virtual provider holds no keys: it has no key reads and no key filter, and its models are
+	// the deployment names the catalog lists for it.
+	virtual := h.config.ModelCatalog.IsVirtualProvider(provider)
 	models := h.manager.GetModelsForProvider(provider)
 	if query.Unfiltered {
 		models = h.manager.GetUnfilteredModelsForProvider(provider)
@@ -1587,8 +1603,8 @@ func (h *ProviderHandler) listManagementModelsForProvider(
 		})
 	}
 
-	if len(query.KeyIDs) == 0 || query.Unfiltered {
-		return buildListedModels(provider, models, nil, query.Query), nil
+	if len(query.KeyIDs) == 0 || query.Unfiltered || virtual {
+		return markVirtual(buildListedModels(provider, models, nil, query.Query), virtual), nil
 	}
 
 	keys, err := h.providerKeys(ctx, provider) // read only: may be the live store's
@@ -1614,6 +1630,16 @@ func (h *ProviderHandler) listManagementModelsForProvider(
 	)
 
 	return buildListedModels(provider, filteredModels, accessByModel, query.Query), nil
+}
+
+// markVirtual sets the virtual flag on every row of a listing of one provider.
+func markVirtual(models []listedModel, virtual bool) []listedModel {
+	if virtual {
+		for i := range models {
+			models[i].IsVirtual = true
+		}
+	}
+	return models
 }
 
 // buildListedModels filters model names by query and projects them into internal rows.

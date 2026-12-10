@@ -1,0 +1,872 @@
+package rotation
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/framework/livestore"
+	"github.com/maximhq/bifrost/framework/livestore/registry"
+	twsltypes "github.com/twsl/bifrost/twsl/types"
+)
+
+// testSettings holds one virtual provider, team-chat, with an ordered provider
+// strategy over two ordered groups.
+func testSettings() Settings {
+	return Settings{Providers: []VirtualProvider{{
+		Name:     "team-chat",
+		Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{
+				ID: "opencode", Type: EntryTypeGroup, Name: "opencode", Weight: 0.9, Strategy: StrategyOrdered,
+				Members: []Member{
+					{Provider: "opencode-go", Model: "flash", KeyID: "sub-a", Weight: 0.5},
+					{Provider: "opencode-go", Model: "flash", KeyID: "sub-b", Weight: 0.4},
+					{Provider: "opencode-go", Model: "flash", KeyID: "sub-c", Weight: 0.3},
+				},
+			},
+			{
+				ID: "deepseek", Type: EntryTypeGroup, Name: "deepseek", Weight: 0.1, Strategy: StrategyOrdered,
+				Members: []Member{
+					{Provider: "deepseek", Model: "deepseek-chat", KeyID: "prepaid-a", Weight: 0.5},
+					{Provider: "deepseek", Model: "deepseek-chat", KeyID: "prepaid-b", Weight: 0.4},
+				},
+			},
+		},
+	}}}
+}
+
+// virtualRequest builds a request the way the core sees it: the caller's
+// provider and model are in the context before routing rewrites the request.
+func virtualRequest(t *testing.T, provider schemas.ModelProvider, model string) (*schemas.BifrostContext, *schemas.BifrostRequest) {
+	t.Helper()
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRequestedProvider, provider)
+	ctx.SetValue(schemas.BifrostContextKeyRequestedModel, model)
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: provider, Model: model}}
+	return ctx, req
+}
+
+func fixedRandom(value float64) func() float64 {
+	return func() float64 { return value }
+}
+
+func chainOf(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) []target {
+	provider, model, fallbacks := req.GetRequestFields()
+	// Core commits the primary's pin from the routing pin context key; the
+	// request itself only carries the fallback pins.
+	pin, _ := ctx.Value(schemas.BifrostContextKeyRoutingPinnedAPIKeyID).(string)
+	chain := []target{{provider: provider, model: model, keyID: pin}}
+	for _, f := range fallbacks {
+		chain = append(chain, target{provider: f.Provider, model: f.Model, keyID: f.KeyID})
+	}
+	return chain
+}
+
+func assertChain(t *testing.T, got, want []target) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("chain length %d, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("chain[%d] = %+v, want %+v (full chain %+v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func teamChatChain() []target {
+	return []target{
+		{provider: "opencode-go", model: "flash", keyID: "sub-a"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-b"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-c"},
+		{provider: "deepseek", model: "deepseek-chat", keyID: "prepaid-a"},
+		{provider: "deepseek", model: "deepseek-chat", keyID: "prepaid-b"},
+	}
+}
+
+func TestProviderPrefixKeepsGroupAndMemberOrder(t *testing.T) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "team-chat", "gpt-4o")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), teamChatChain())
+	if pin, _ := ctx.Value(schemas.BifrostContextKeyRoutingPinnedAPIKeyID).(string); pin != "sub-a" {
+		t.Fatalf("primary key pin = %q, want sub-a", pin)
+	}
+}
+
+func TestBareNameMatchesWithEmptyModel(t *testing.T) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "", "team-chat")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), teamChatChain())
+	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); !rotating {
+		t.Fatal("a virtual provider must mark the request as rotating")
+	}
+}
+
+func TestBareModelWithoutMatchingNameIsUntouched(t *testing.T) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "", "team-chat-other")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), []target{{provider: "", model: "team-chat-other"}})
+}
+
+func TestUnmatchedProviderIsUntouched(t *testing.T) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "openai", "team-chat")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), []target{{provider: "openai", model: "team-chat"}})
+}
+
+func TestOrderedIgnoresWeights(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "ordered-team", Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{ID: "a", Type: EntryTypeModel, Weight: 0.1, Provider: "openai", Model: "gpt-4o"},
+			{ID: "b", Type: EntryTypeModel, Weight: 0.9, Provider: "anthropic", Model: "claude"},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin.rnd = fixedRandom(0.99)
+	got := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "any")
+	assertChain(t, got, []target{
+		{provider: "openai", model: "gpt-4o"},
+		{provider: "anthropic", model: "claude"},
+	})
+}
+
+func TestWeightedPicksPrimaryProportionally(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "weighted-team", Strategy: StrategyWeighted,
+		Entries: []Entry{
+			{ID: "small", Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "gpt-4o"},
+			{ID: "big", Type: EntryTypeModel, Weight: 3, Provider: "anthropic", Model: "claude"},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Weights 3 and 1 total 4: a draw of 0.5 lands in the heavy entry, 0.9 in the light one.
+	plugin.rnd = fixedRandom(0.5)
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "any"), []target{
+		{provider: "anthropic", model: "claude"},
+		{provider: "openai", model: "gpt-4o"},
+	})
+	plugin.rnd = fixedRandom(0.9)
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "any"), []target{
+		{provider: "openai", model: "gpt-4o"},
+		{provider: "anthropic", model: "claude"},
+	})
+}
+
+func TestWeightedRestFollowsDescendingWeight(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "weighted-team", Strategy: StrategyWeighted,
+		Entries: []Entry{
+			{ID: "one", Type: EntryTypeModel, Weight: 1, Provider: "p1", Model: "m"},
+			{ID: "five", Type: EntryTypeModel, Weight: 5, Provider: "p5", Model: "m"},
+			{ID: "three", Type: EntryTypeModel, Weight: 3, Provider: "p3", Model: "m"},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin.rnd = fixedRandom(0)
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "any"), []target{
+		{provider: "p5", model: "m"},
+		{provider: "p3", model: "m"},
+		{provider: "p1", model: "m"},
+	})
+}
+
+func TestWeightedGroupDrawsItsOwnPrimary(t *testing.T) {
+	settings := testSettings()
+	settings.Providers[0].Strategy = StrategyWeighted
+	settings.Providers[0].Entries[1].Strategy = StrategyWeighted
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 0.95 draws the deepseek group (weights 0.9 and 0.1); within it the same
+	// late draw picks the second key.
+	plugin.rnd = fixedRandom(0.95)
+	ctx, req := virtualRequest(t, "team-chat", "gpt-4o")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), []target{
+		{provider: "deepseek", model: "deepseek-chat", keyID: "prepaid-b"},
+		{provider: "deepseek", model: "deepseek-chat", keyID: "prepaid-a"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-a"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-b"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-c"},
+	})
+	if pin, _ := ctx.Value(schemas.BifrostContextKeyRoutingPinnedAPIKeyID).(string); pin != "prepaid-b" {
+		t.Fatalf("primary key pin = %q, want prepaid-b", pin)
+	}
+}
+
+func TestWeightedGroupInsideOrderedProvider(t *testing.T) {
+	settings := testSettings()
+	settings.Providers[0].Entries[0].Strategy = StrategyWeighted
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A late draw picks the last member of the first (opencode) group.
+	plugin.rnd = fixedRandom(0.99)
+	got := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "any")
+	assertChain(t, got, []target{
+		{provider: "opencode-go", model: "flash", keyID: "sub-c"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-a"},
+		{provider: "opencode-go", model: "flash", keyID: "sub-b"},
+		{provider: "deepseek", model: "deepseek-chat", keyID: "prepaid-a"},
+		{provider: "deepseek", model: "deepseek-chat", keyID: "prepaid-b"},
+	})
+}
+
+func TestDeploymentsRestrictAndRemapModels(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "deploy-team", Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{
+				ID: "fast-group", Type: EntryTypeGroup, Name: "fast", Strategy: StrategyOrdered,
+				Deployments: map[string]string{"fast": "gpt-4o-mini"},
+				Members: []Member{
+					{Provider: "openai", Model: "gpt-4o", Weight: 1},
+					{Provider: "azure", Model: "gpt-4o", Weight: 1},
+				},
+			},
+			{ID: "catch-all", Type: EntryTypeModel, Provider: "anthropic", Model: "claude"},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The group serves only "fast", and there its members run the mapped model.
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "fast"), []target{
+		{provider: "openai", model: "gpt-4o-mini"},
+		{provider: "azure", model: "gpt-4o-mini"},
+		{provider: "anthropic", model: "claude"},
+	})
+	// Any other model skips the group and falls to the entry without deployments.
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "slow"), []target{
+		{provider: "anthropic", model: "claude"},
+	})
+}
+
+func TestModelEntryDeploymentMapsRequestedModel(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "map-team", Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{ID: "mapped", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o",
+				Deployments: map[string]string{"fast": "gpt-4o-mini"}},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "map-team", "fast")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), []target{{provider: "openai", model: "gpt-4o-mini"}})
+
+	if got := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "smart"); len(got) != 0 {
+		t.Fatalf("a deployment-restricted entry must not serve other models: %+v", got)
+	}
+}
+
+func TestUnpinnedPrimaryClearsRoutingPin(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "pool-alias", Strategy: StrategyOrdered,
+		Entries: []Entry{{ID: "pool", Type: EntryTypeModel, Provider: "deepseek", Model: "chat"}},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "pool-alias", "any")
+	ctx.SetValue(schemas.BifrostContextKeyRoutingPinnedAPIKeyID, "stale")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if pin, _ := ctx.Value(schemas.BifrostContextKeyRoutingPinnedAPIKeyID).(string); pin != "" {
+		t.Fatalf("stale pin survived: %q", pin)
+	}
+}
+
+func TestExtraRoutingFallbacksAreKept(t *testing.T) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "team-chat", "gpt-4o")
+	req.SetFallbacks([]schemas.Fallback{{Provider: "groq", Model: "llama", KeyID: "extra"}})
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	chain := chainOf(ctx, req)
+	if chain[len(chain)-1] != (target{provider: "groq", model: "llama", keyID: "extra"}) {
+		t.Fatalf("extra routing fallback was dropped: %+v", chain)
+	}
+}
+
+// liveWithKeys loads providers with their named keys into a live store. The
+// outer map is keyed by provider name, the inner one by key name.
+func liveWithKeys(t *testing.T, providers map[string]map[string]string) *livestore.Store {
+	t.Helper()
+	live, err := livestore.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(live.Close)
+	var records []livestore.Record
+	for provider, keys := range providers {
+		records = append(records, livestore.Rec(live.Collections.Providers, &registry.Provider{Name: schemas.ModelProvider(provider)}))
+		order := int64(0)
+		for name, id := range keys {
+			order++
+			records = append(records, livestore.Rec(live.Collections.ProviderKeys, &registry.ProviderKey{
+				Provider: schemas.ModelProvider(provider), Order: order, Key: schemas.Key{ID: id, Name: name},
+			}))
+		}
+	}
+	if err := live.LoadRecords(t.Context(), records); err != nil {
+		t.Fatal(err)
+	}
+	return live
+}
+
+func TestKeyNameResolvesToCurrentProviderKeyID(t *testing.T) {
+	live := liveWithKeys(t, map[string]map[string]string{"opencode-go": {"sub-1": "uuid-sub-1"}})
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "named-team",
+		Entries: []Entry{{
+			ID: "named", Type: EntryTypeModel, Provider: "opencode-go", Model: "flash", KeyName: "sub-1",
+		}},
+	}}}
+	plugin, err := New(settings, live, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, req := virtualRequest(t, "named-team", "any")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if pin, _ := ctx.Value(schemas.BifrostContextKeyRoutingPinnedAPIKeyID).(string); pin != "uuid-sub-1" {
+		t.Fatalf("resolved pin = %q, want uuid-sub-1", pin)
+	}
+}
+
+func TestUnknownKeyNameDropsItsMember(t *testing.T) {
+	live := liveWithKeys(t, map[string]map[string]string{"opencode-go": {"sub-1": "uuid-sub-1"}})
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "stale-team",
+		Entries: []Entry{{
+			ID: "group", Type: EntryTypeGroup, Name: "opencode", Strategy: StrategyOrdered,
+			Members: []Member{
+				{Provider: "opencode-go", Model: "flash", KeyName: "missing", Weight: 1},
+				{Provider: "opencode-go", Model: "flash", KeyName: "sub-1", Weight: 0.5},
+			},
+		}},
+	}}}
+	plugin, err := New(settings, live, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "any")
+	if len(chain) != 1 || chain[0].keyID != "uuid-sub-1" {
+		t.Fatalf("stale member should be dropped: %+v", chain)
+	}
+}
+
+func TestKnownProvidersFollowReloads(t *testing.T) {
+	const name = "rotation-known-team"
+	settings := Settings{Providers: []VirtualProvider{{Name: name}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !schemas.IsKnownProvider(name) {
+		t.Fatal("a virtual provider must be a known provider after New")
+	}
+	if provider, model := schemas.ParseModelString(name+"/gpt-4o", ""); string(provider) != name || model != "gpt-4o" {
+		t.Fatalf("ParseModelString = %q, %q; want the virtual provider and gpt-4o", provider, model)
+	}
+	if err := plugin.Reload(Settings{}); err != nil {
+		t.Fatal(err)
+	}
+	if schemas.IsKnownProvider(name) {
+		t.Fatal("a dropped virtual provider must be unregistered on reload")
+	}
+	// A virtual provider cannot take a real provider's name.
+	if err := plugin.Reload(Settings{Providers: []VirtualProvider{{Name: "openai"}}}); err == nil {
+		t.Fatal("a standard provider name must be rejected")
+	}
+	if !schemas.IsKnownProvider("openai") {
+		t.Fatal("a standard provider must stay known")
+	}
+}
+
+func TestCleanupUnregistersKnownProviders(t *testing.T) {
+	const name = "rotation-cleanup-team"
+	plugin, err := New(Settings{Providers: []VirtualProvider{{Name: name}}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plugin.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if schemas.IsKnownProvider(name) {
+		t.Fatal("cleanup must unregister names published by reload")
+	}
+}
+
+func TestLegacyAliasesWithSpecialCharactersLoad(t *testing.T) {
+	const legacy = `{"rules":[{"model":"team/flash","groups":[{"name":"g","members":[{"provider":"openai","model":"gpt-4o","weight":1}]}]},` +
+		`{"model":"openai","groups":[{"name":"skip","members":[{"provider":"openai","model":"gpt-4o","weight":1}]}]}]}`
+	var settings Settings
+	if err := json.Unmarshal([]byte(legacy), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateSettings(settings); err != nil {
+		t.Fatalf("a legacy alias must keep loading: %v", err)
+	}
+	if len(settings.Providers) != 1 || settings.Providers[0].Name != "team/flash" {
+		t.Fatalf("legacy conversion = %+v, want the team/flash alias only", settings.Providers)
+	}
+	if _, err := New(settings, nil, nil); err != nil {
+		t.Fatalf("a legacy alias must build a plugin: %v", err)
+	}
+}
+
+func TestReloadRejectsInvalidSettingsWithoutChangingSnapshot(t *testing.T) {
+	const name = "rotation-reject-team"
+	plugin, err := New(Settings{Providers: []VirtualProvider{{Name: name}}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plugin.Reload(Settings{Providers: []VirtualProvider{{Name: "bad name"}}}); err == nil {
+		t.Fatal("expected an invalid name to be rejected")
+	}
+	if !schemas.IsKnownProvider(name) {
+		t.Fatal("a rejected reload must leave the previous registrations in place")
+	}
+}
+
+func TestLegacyRulesConvertToVirtualProviders(t *testing.T) {
+	legacy := `{"rules":[
+		{"model":"team-flash","strategy":"weighted","groups":[
+			{"name":"small","strategy":"ordered","weight":0.1,"members":[
+				{"provider":"deepseek","model":"chat","key_id":"p1","weight":1}]},
+			{"name":"big","strategy":"ordered","weight":0.9,"members":[
+				{"provider":"opencode-go","model":"flash","key_id":"a","weight":1},
+				{"provider":"opencode-go","model":"flash","key_id":"b","weight":3}]}]},
+		{"model":"*","strategy":"ordered","groups":[
+			{"name":"any","strategy":"ordered","weight":1,"members":[
+				{"provider":"openai","model":"gpt-4o","weight":1}]}]}
+	]}`
+	var settings Settings
+	if err := json.Unmarshal([]byte(legacy), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Providers) != 1 {
+		t.Fatalf("wildcard rule must be dropped: %+v", settings.Providers)
+	}
+	provider := settings.Providers[0]
+	if provider.Name != "team-flash" || provider.Strategy != StrategyWeighted {
+		t.Fatalf("converted provider = %+v", provider)
+	}
+	if len(provider.Entries) != 2 || provider.Entries[0].Name != "big" || provider.Entries[1].Name != "small" {
+		t.Fatalf("groups must be sorted by weight, highest first: %+v", provider.Entries)
+	}
+	big := provider.Entries[0]
+	if big.Type != EntryTypeGroup || big.Members[0].KeyID != "b" || big.Members[1].KeyID != "a" {
+		t.Fatalf("members must be sorted by weight, highest first: %+v", big)
+	}
+	if err := ValidateSettings(settings); err != nil {
+		t.Fatalf("converted document rejected: %v", err)
+	}
+	if provider.Entries[0].ID == "" {
+		t.Fatal("validation must fill entry IDs")
+	}
+}
+
+func TestDocumentWithProvidersIgnoresLegacyRules(t *testing.T) {
+	var settings Settings
+	doc := `{"providers":[{"name":"team","entries":[]}],"rules":[{"model":"old","groups":[]}]}`
+	if err := json.Unmarshal([]byte(doc), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Providers) != 1 || settings.Providers[0].Name != "team" {
+		t.Fatalf("providers document decoded as %+v", settings)
+	}
+}
+
+func TestValidateSettings(t *testing.T) {
+	group := func(members ...Member) Entry {
+		return Entry{ID: "g", Type: EntryTypeGroup, Name: "g", Members: members}
+	}
+	model := Entry{ID: "m", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o"}
+	member := Member{Provider: "p", Model: "m", Weight: 1}
+	cases := map[string]Settings{
+		"empty name":             {Providers: []VirtualProvider{{Name: ""}}},
+		"name with a slash":      {Providers: []VirtualProvider{{Name: "a/b"}}},
+		"unknown strategy":       {Providers: []VirtualProvider{{Name: "x", Strategy: "round-robin"}}},
+		"duplicate names":        {Providers: []VirtualProvider{{Name: "x"}, {Name: "x"}}},
+		"duplicate entry ids":    {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{model, model}}}},
+		"model without target":   {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: EntryTypeModel, Model: "gpt-4o"}}}}},
+		"model with members":     {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o", Members: []Member{member}}}}}},
+		"group without name":     {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "g", Type: EntryTypeGroup, Members: []Member{member}}}}}},
+		"group without members":  {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{group()}}}},
+		"member without model":   {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{group(Member{Provider: "p"})}}}},
+		"negative entry weight":  {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: EntryTypeModel, Provider: "p", Model: "m", Weight: -1}}}}},
+		"negative member weight": {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{group(Member{Provider: "p", Model: "m", Weight: -1})}}}},
+		"unknown entry type":     {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: "pool", Provider: "p", Model: "m"}}}}},
+		"empty deployment key":   {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: EntryTypeModel, Provider: "p", Model: "m", Deployments: map[string]string{"": "gpt"}}}}}},
+		"empty deployment value": {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: EntryTypeModel, Provider: "p", Model: "m", Deployments: map[string]string{"fast": ""}}}}}},
+	}
+	for name, settings := range cases {
+		if err := ValidateSettings(settings); err == nil {
+			t.Errorf("%s: expected a validation error", name)
+		}
+	}
+
+	good := testSettings()
+	if err := ValidateSettings(good); err != nil {
+		t.Fatalf("valid settings rejected: %v", err)
+	}
+	if good.Providers[0].Strategy != StrategyOrdered {
+		t.Fatal("validation should default an empty strategy to ordered")
+	}
+	empty := Settings{Providers: []VirtualProvider{{Name: "fresh"}}}
+	if err := ValidateSettings(empty); err != nil {
+		t.Fatalf("a provider without entries must be accepted: %v", err)
+	}
+	withoutIDs := Settings{Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{Type: EntryTypeModel, Provider: "p", Model: "m"}}}}}
+	if err := ValidateSettings(withoutIDs); err != nil {
+		t.Fatal(err)
+	}
+	if id := withoutIDs.Providers[0].Entries[0].ID; len(id) != 36 {
+		t.Fatalf("empty entry ID should be filled with a UUID, got %q", id)
+	}
+}
+
+// TestValidatedSubscriptionFirstScenario pins the committed example config:
+// one virtual provider, team-flash, whose ordered subscription group runs three
+// keys across four flash models ahead of a weighted prepaid group on five
+// DeepSeek models, with circuit breakers that can cool a member of the chain.
+func TestValidatedSubscriptionFirstScenario(t *testing.T) {
+	data, err := os.ReadFile("../../examples/virtual-providers-config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example struct {
+		Plugins []struct {
+			Name   string          `json:"name"`
+			Config json.RawMessage `json:"config"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(data, &example); err != nil {
+		t.Fatal(err)
+	}
+	var settings Settings
+	var breakers twsltypes.CircuitBreakerConfig
+	foundRotation, foundBreakers := false, false
+	for _, entry := range example.Plugins {
+		switch entry.Name {
+		case PluginName:
+			if err := json.Unmarshal(entry.Config, &settings); err != nil {
+				t.Fatal(err)
+			}
+			foundRotation = true
+		case "circuit-breaker":
+			if err := json.Unmarshal(entry.Config, &breakers); err != nil {
+				t.Fatal(err)
+			}
+			foundBreakers = true
+		}
+	}
+	if !foundRotation || !foundBreakers {
+		t.Fatalf("example must define rotation and circuit breaker plugins: %+v", example.Plugins)
+	}
+	if err := twsltypes.ValidateCircuitBreakerConfig(&breakers); err != nil {
+		t.Fatalf("invalid circuit breaker policies: %v", err)
+	}
+	if len(breakers.Policies) != 2 {
+		t.Fatalf("expected a policy for each provider: %+v", breakers.Policies)
+	}
+	for _, policy := range breakers.Policies {
+		if policy.DefaultCooldown.Duration <= 0 || policy.CooldownHeader != "retry-after-ms" {
+			t.Fatalf("policy %q needs a cooldown and a retry hint: %+v", policy.Name, policy)
+		}
+		hasStatus := false
+		for _, signal := range policy.Condition.Signals {
+			if signal.Source == twsltypes.CircuitBreakerSourceStatus && signal.StatusCode == 429 {
+				hasStatus = true
+			}
+		}
+		if !hasStatus {
+			t.Fatalf("policy %q must cool on 429: %+v", policy.Name, policy.Condition)
+		}
+	}
+
+	live := liveWithKeys(t, map[string]map[string]string{
+		"opencode-go": {"sub-1": "uuid-sub-1", "sub-2": "uuid-sub-2", "sub-3": "uuid-sub-3"},
+		"deepseek":    {"prepaid-1": "uuid-prepaid-1", "prepaid-2": "uuid-prepaid-2"},
+	})
+	plugin, err := New(settings, live, nil)
+	if err != nil {
+		t.Fatalf("example config rejected: %v", err)
+	}
+	provider := settings.Providers[0]
+	if provider.Name != "team-flash" || provider.Strategy != StrategyOrdered || len(provider.Entries) != 2 ||
+		provider.Entries[0].Strategy != StrategyOrdered || provider.Entries[1].Strategy != StrategyWeighted {
+		t.Fatalf("unexpected strategies in example: %+v", provider)
+	}
+	chain := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &provider, "flash")
+	if len(chain) != 22 {
+		t.Fatalf("expected 12 + 10 members, got %d", len(chain))
+	}
+	for i, want := range []string{"sub-1", "sub-2", "sub-3", "sub-1", "sub-2", "sub-3"} {
+		if chain[i].keyID != "uuid-"+want || chain[i].provider != "opencode-go" {
+			t.Fatalf("chain[%d] = %+v, want opencode-go/uuid-%s", i, chain[i], want)
+		}
+	}
+	for i := 12; i < len(chain); i++ {
+		if chain[i].provider != "deepseek" {
+			t.Fatalf("chain[%d] = %+v, want a deepseek member", i, chain[i])
+		}
+	}
+
+	// A weighted provider may draw the prepaid group first; the subscription
+	// group then follows, and its own order is unchanged.
+	provider.Strategy = StrategyWeighted
+	plugin.rnd = fixedRandom(0.95)
+	mixed := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &provider, "flash")
+	if mixed[0].provider != "deepseek" {
+		t.Fatalf("weighted provider should be able to pick the prepaid group first: %+v", mixed[0])
+	}
+	if mixed[10].provider != "opencode-go" {
+		t.Fatalf("the subscription group should follow in a weighted provider: %+v", mixed[10])
+	}
+}
+
+func BenchmarkVirtualProviderUnmatched(b *testing.B) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRequestedProvider, schemas.ModelProvider("openai"))
+	ctx.SetValue(schemas.BifrostContextKeyRequestedModel, "gpt-4o")
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "openai", Model: "gpt-4o"}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if err := plugin.PreRequestHook(ctx, req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkVirtualProviderOrderedPlan(b *testing.B) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRequestedProvider, schemas.ModelProvider("team-chat"))
+	ctx.SetValue(schemas.BifrostContextKeyRequestedModel, "gpt-4o")
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "team-chat", Model: "gpt-4o"}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if err := plugin.PreRequestHook(ctx, req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// TestRequestAddressedToVirtualProviderMatchesItsCurrentFields pins that a
+// request whose current provider field names a virtual provider is matched with
+// its current model, even when the context still holds a different requested
+// provider and model.
+func TestRequestAddressedToVirtualProviderMatchesItsCurrentFields(t *testing.T) {
+	plugin, err := New(testSettings(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRequestedProvider, schemas.ModelProvider("openai"))
+	ctx.SetValue(schemas.BifrostContextKeyRequestedModel, "gpt-4o")
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "team-chat", Model: "flash"}}
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), teamChatChain())
+}
+
+// fakeCatalogSink records the catalog calls a reload makes.
+type fakeCatalogSink struct {
+	models  map[schemas.ModelProvider][]string
+	removed []schemas.ModelProvider
+}
+
+func (f *fakeCatalogSink) SetVirtualProviderModels(provider schemas.ModelProvider, models []string) {
+	if f.models == nil {
+		f.models = map[schemas.ModelProvider][]string{}
+	}
+	f.models[provider] = models
+}
+
+func (f *fakeCatalogSink) RemoveVirtualProvider(provider schemas.ModelProvider) {
+	f.removed = append(f.removed, provider)
+}
+
+// TestReloadPublishesVirtualProviderModels pins that every reload publishes each
+// virtual provider's exposed models to the catalog sink, and removes the ones
+// the new settings drop.
+func TestReloadPublishesVirtualProviderModels(t *testing.T) {
+	sink := &fakeCatalogSink{}
+	plugin, err := New(testSettings(), nil, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sink.models["team-chat"], []string{"deepseek-chat", "flash"}; !equalStrings(got, want) {
+		t.Fatalf("published models = %v, want %v", got, want)
+	}
+
+	second := Settings{Providers: []VirtualProvider{{
+		Name: "other",
+		Entries: []Entry{{ID: "e1", Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "gpt-4o",
+			Deployments: map[string]string{"fast": "gpt-4o-mini"}}},
+	}}}
+	if err := plugin.Reload(second); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sink.models["other"], []string{"fast"}; !equalStrings(got, want) {
+		t.Fatalf("published models for other = %v, want %v", got, want)
+	}
+	if len(sink.removed) != 1 || sink.removed[0] != "team-chat" {
+		t.Fatalf("removed = %v, want [team-chat]", sink.removed)
+	}
+}
+
+// TestExposedModels pins the model names a virtual provider answers to.
+func TestExposedModels(t *testing.T) {
+	cases := []struct {
+		name string
+		vp   VirtualProvider
+		want []string
+	}{
+		{
+			name: "model entry exposes its configured model",
+			vp: VirtualProvider{Name: "team", Entries: []Entry{
+				{Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o"},
+			}},
+			want: []string{"gpt-4o"},
+		},
+		{
+			name: "deployments replace the configured model",
+			vp: VirtualProvider{Name: "team", Entries: []Entry{
+				{Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o",
+					Deployments: map[string]string{"fast": "gpt-4o-mini", "smart": "gpt-4o"}},
+			}},
+			want: []string{"fast", "smart"},
+		},
+		{
+			name: "group exposes each member model, deduplicated and sorted",
+			vp: VirtualProvider{Name: "team", Entries: []Entry{
+				{Type: EntryTypeGroup, Name: "g", Members: []Member{
+					{Provider: "a", Model: "zeta"},
+					{Provider: "b", Model: "alpha"},
+					{Provider: "c", Model: "alpha"},
+				}},
+			}},
+			want: []string{"alpha", "zeta"},
+		},
+		{
+			name: "group deployments expose their keys instead of member models",
+			vp: VirtualProvider{Name: "team", Entries: []Entry{
+				{Type: EntryTypeGroup, Name: "g", Deployments: map[string]string{"fast": "x"},
+					Members: []Member{{Provider: "a", Model: "zeta"}}},
+			}},
+			want: []string{"fast"},
+		},
+		{
+			name: "no entries expose nothing",
+			vp:   VirtualProvider{Name: "team"},
+			want: []string{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExposedModels(tc.vp); !equalStrings(got, tc.want) {
+				t.Fatalf("ExposedModels() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func BenchmarkVirtualProviderPlan(b *testing.B) {
+	p, err := New(testSettings(), nil, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { schemas.UnregisterKnownProvider("team-chat") })
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{}}
+	b.ReportAllocs()
+	for b.Loop() {
+		req.ChatRequest.Provider, req.ChatRequest.Model, req.ChatRequest.Fallbacks = "team-chat", "flash", nil
+		if err := p.PreRequestHook(ctx, req); err != nil {
+			b.Fatal(err)
+		}
+		ctx.ClearValue(schemas.BifrostContextKeyRoutingEngineLogs)
+	}
+}

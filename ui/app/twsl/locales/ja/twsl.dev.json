@@ -1,6 +1,0 @@
-{
-	"title": "使用量連動予算",
-	"help": "OpenCode のサブスクリプションや DeepSeek の残高など、上流プロバイダーの使用量から支出予算を反映します。",
-	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
-}

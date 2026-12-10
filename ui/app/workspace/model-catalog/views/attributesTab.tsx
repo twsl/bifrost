@@ -198,7 +198,18 @@ export default function AttributesTab({ hasAccess }: AttributesTabProps) {
 												</div>
 											</TableCell>
 											<TableCell className="truncate py-3 font-mono text-sm" title={m.name}>
-												{m.name}
+												<div className="flex min-w-0 items-center gap-2">
+													<span className="truncate">{m.name}</span>
+													{m.is_virtual && (
+														<Badge
+															variant="secondary"
+															data-testid="model-option-virtual-badge"
+															className="text-muted-foreground shrink-0 px-1.5 py-0.5 text-[10px] font-bold"
+														>
+															{t("providers.virtualBadge")}
+														</Badge>
+													)}
+												</div>
 											</TableCell>
 											<TableCell className="px-2 py-3 text-right font-mono text-sm">
 												<OverriddenPrice

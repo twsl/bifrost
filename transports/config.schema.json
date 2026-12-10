@@ -17273,7 +17273,7 @@
               },
               "condition": {
                 "type": "object",
-                "description": "Response signals that trigger the circuit to open",
+                "description": "Signals that trigger the circuit to open",
                 "properties": {
                   "operator": {
                     "type": "string",
@@ -17283,43 +17283,137 @@
                   },
                   "signals": {
                     "type": "array",
-                    "description": "List of response signals to evaluate",
+                    "description": "List of signals to evaluate. At least one required.",
                     "items": {
-                      "type": "object",
-                      "properties": {
-                        "source": {
-                          "type": "string",
-                          "enum": [
-                            "response_header"
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "response_header"
+                              ],
+                              "description": "Inspect an HTTP response header."
+                            },
+                            "header_name": {
+                              "type": "string",
+                              "pattern": "\\S",
+                              "description": "HTTP response header name to inspect (case-insensitive)."
+                            },
+                            "header_value": {
+                              "type": "string",
+                              "description": "Trips when the header equals this value (case-insensitive). Mutually exclusive with header_contains."
+                            },
+                            "header_contains": {
+                              "type": "string",
+                              "description": "Trips when the header value contains this substring (case-insensitive). Mutually exclusive with header_value. If neither is set, trips when the header is present."
+                            }
+                          },
+                          "required": [
+                            "source",
+                            "header_name"
                           ],
-                          "description": "What part of the HTTP response to inspect"
+                          "additionalProperties": false,
+                          "not": {
+                            "required": [
+                              "header_value",
+                              "header_contains"
+                            ],
+                            "properties": {
+                              "header_value": {
+                                "pattern": "\\S"
+                              },
+                              "header_contains": {
+                                "pattern": "\\S"
+                              }
+                            }
+                          }
                         },
-                        "header_name": {
-                          "type": "string",
-                          "pattern": "\\S",
-                          "description": "HTTP response header name to inspect"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "response_status"
+                              ],
+                              "description": "Inspect the provider's HTTP status code."
+                            },
+                            "status_code": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599,
+                              "description": "Trips when the status equals this code."
+                            },
+                            "status_min": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599,
+                              "description": "Inclusive lower bound of the status range."
+                            },
+                            "status_max": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599,
+                              "description": "Inclusive upper bound of the status range."
+                            }
+                          },
+                          "required": [
+                            "source"
+                          ],
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "status_code"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "status_min"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "status_max"
+                              ]
+                            }
+                          ]
                         },
-                        "header_value": {
-                          "type": "string",
-                          "description": "Trips when the header equals this value (case-insensitive). Mutually exclusive with header_contains."
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "usage_budget_reached"
+                              ],
+                              "description": "Trips while a provider key's usage budget is exhausted. The circuit follows the budget and closes when it resets."
+                            }
+                          },
+                          "required": [
+                            "source"
+                          ],
+                          "additionalProperties": false
                         },
-                        "header_contains": {
-                          "type": "string",
-                          "description": "Trips when the header value contains this substring (case-insensitive). Mutually exclusive with header_value. If neither is set, trips when the header is present."
+                        {
+                          "type": "object",
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "governance_limit_reached"
+                              ],
+                              "description": "Trips while a governance budget or rate limit is exhausted for the route. The circuit follows the limit and closes when it resets."
+                            }
+                          },
+                          "required": [
+                            "source"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "source",
-                        "header_name"
-                      ],
-                      "not": {
-                        "required": ["header_value", "header_contains"],
-                        "properties": {
-                          "header_value": { "pattern": "\\S" },
-                          "header_contains": { "pattern": "\\S" }
-                        }
-                      },
-                      "additionalProperties": false
+                      ]
                     },
                     "minItems": 1
                   }
@@ -17334,7 +17428,7 @@
                   { "type": "string", "pattern": "^(|0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|\u00b5s|\u03bcs|ms|s|m|h))+)$" },
                   { "type": "integer", "minimum": 0 }
                 ],
-                "description": "How long to keep the circuit open when no header-based cooldown is available. A Go duration string such as '30s', '5m' or '1m30s', or integer nanoseconds. Empty or omitted means 30s."
+                "description": "How long to keep a response-signal circuit open when no header-based cooldown is available. Budget and limit signals ignore this and follow the exhausted limit instead. A Go duration string such as '30s', '5m' or '1m30s', or integer nanoseconds. Empty or omitted means 30s."
               },
               "cooldown_header": {
                 "type": "string",
