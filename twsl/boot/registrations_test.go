@@ -3,14 +3,21 @@ package boot
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	bifrost "github.com/maximhq/bifrost/core"
+	"github.com/maximhq/bifrost/core/providers/opencode"
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/framework/configstore"
+	configstoreTables "github.com/maximhq/bifrost/framework/configstore/tables"
 	"github.com/maximhq/bifrost/framework/livestore/livestoretest"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
+	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
@@ -72,8 +79,8 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 
 func TestNewRegistersEditionPlugins(t *testing.T) {
 	e := New()
-	if len(e.plugins) != 4 {
-		t.Fatalf("plugins = %+v, want rotation groups, the cliproxyapi adapter, circuit breaker, and usage budget", e.plugins)
+	if len(e.plugins) != 5 {
+		t.Fatalf("plugins = %+v, want rotation groups, the cliproxyapi adapter, circuit breaker, usage budget, and opencode session", e.plugins)
 	}
 	if e.plugins[0].name != rotation.PluginName {
 		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, rotation.PluginName)
@@ -86,6 +93,9 @@ func TestNewRegistersEditionPlugins(t *testing.T) {
 	}
 	if e.plugins[3].name != usagebudget.PluginName {
 		t.Fatalf("fourth plugin = %s, want %s", e.plugins[3].name, usagebudget.PluginName)
+	}
+	if e.plugins[4].name != opencodesession.PluginName {
+		t.Fatalf("fifth plugin = %s, want %s", e.plugins[4].name, opencodesession.PluginName)
 	}
 }
 
@@ -253,6 +263,186 @@ func TestCircuitBreakerFactoryWithoutConfigEntry(t *testing.T) {
 	}
 	if plugin == nil || plugin.GetName() != circuitbreaker.PluginName {
 		t.Fatalf("plugin = %v, want the circuit breaker with default policies", plugin)
+	}
+}
+
+func TestOpencodeSessionFactoryDecodesPluginConfig(t *testing.T) {
+	cfg := configWithPlugin(t, opencodesession.PluginName, true, map[string]any{
+		"prefix":         "chat-",
+		"max_anchor_len": 64,
+	})
+	plugin, err := newOpencodeSession(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin == nil || plugin.GetName() != opencodesession.PluginName {
+		t.Fatalf("plugin = %v, want %s", plugin, opencodesession.PluginName)
+	}
+}
+
+func TestOpencodeSessionFactorySkipsDisabledPlugin(t *testing.T) {
+	cfg := configWithPlugin(t, opencodesession.PluginName, false, nil)
+	plugin, err := newOpencodeSession(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin != nil {
+		t.Fatalf("plugin = %v, want nil for a disabled config entry", plugin)
+	}
+}
+
+func TestOpencodeSessionFactoryWithoutConfigEntry(t *testing.T) {
+	cfg := &lib.Config{LiveStore: livestoretest.New(t)}
+	plugin, err := newOpencodeSession(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin == nil || plugin.GetName() != opencodesession.PluginName {
+		t.Fatalf("plugin = %v, want %s with defaults", plugin, opencodesession.PluginName)
+	}
+}
+
+func TestOpencodeSessionPluginIsEnabledByDefaultInPluginList(t *testing.T) {
+	ctx := context.Background()
+	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(t.TempDir(), "config.db")},
+	}, bifrost.NewDefaultLogger(schemas.LogLevelError))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
+
+	cfg := &lib.Config{
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    opencodesession.PluginName,
+			Enabled: true,
+			Config:  map[string]any{},
+		}},
+	}
+	s := &bifrostServer.BifrostHTTPServer{Config: cfg}
+	e := &Edition{}
+	if err := e.BeforePlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.GetPlugins(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *configstoreTables.TablePlugin
+	for _, candidate := range rows {
+		if candidate.Name == opencodesession.PluginName {
+			row = candidate
+			break
+		}
+	}
+	if row == nil {
+		t.Fatalf("plugins = %+v, want %s to be seeded", rows, opencodesession.PluginName)
+	}
+	if !row.Enabled {
+		t.Fatal("seeded plugin row must be enabled")
+	}
+	if row.IsCustom || row.Path != nil {
+		t.Fatal("compiled-in plugin must not look like a custom .so plugin")
+	}
+	if cfg.PluginConfigs[0].Enabled {
+		t.Fatal("in-memory entry must be hidden from the OSS loader during boot")
+	}
+	e.register(opencodesession.PluginName, newOpencodeSession, schemas.PluginPlacementPostBuiltin, opencodeSessionOrder)
+	if err := e.AfterPlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PluginConfigs[0].Enabled {
+		t.Fatal("in-memory entry must be restored after the OSS loader ran")
+	}
+	if !s.Config.IsPluginLoaded(opencodesession.PluginName) {
+		t.Fatal("opencode-session plugin was not registered")
+	}
+}
+
+func TestOpencodeSessionPluginRespectsExplicitDisable(t *testing.T) {
+	ctx := context.Background()
+	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(t.TempDir(), "config.db")},
+	}, bifrost.NewDefaultLogger(schemas.LogLevelError))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
+	if err := store.UpsertPlugin(ctx, &configstoreTables.TablePlugin{Name: opencodesession.PluginName}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &lib.Config{
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    opencodesession.PluginName,
+			Enabled: false,
+		}},
+	}
+	s := &bifrostServer.BifrostHTTPServer{Config: cfg}
+	e := &Edition{}
+	if err := e.BeforePlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	e.register(opencodesession.PluginName, newOpencodeSession, schemas.PluginPlacementPostBuiltin, opencodeSessionOrder)
+	if err := e.AfterPlugins(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PluginConfigs[0].Enabled {
+		t.Fatal("explicitly disabled plugin was re-enabled")
+	}
+	if s.Config.IsPluginLoaded(opencodesession.PluginName) {
+		t.Fatal("explicitly disabled plugin was registered")
+	}
+}
+
+func TestOpencodeSessionPluginFeedsProviderHeaderResolution(t *testing.T) {
+	plugin, err := newOpencodeSession(context.Background(), &lib.Config{LiveStore: livestoretest.New(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, ok := plugin.(schemas.LLMPlugin)
+	if !ok {
+		t.Fatalf("plugin = %T, want an LLMPlugin", plugin)
+	}
+	message := "first turn"
+	request := func(followUp string) *schemas.BifrostRequest {
+		input := []schemas.ChatMessage{{
+			Role:    schemas.ChatMessageRoleUser,
+			Content: &schemas.ChatMessageContent{ContentStr: &message},
+		}}
+		if followUp != "" {
+			input = append(input, schemas.ChatMessage{
+				Role:    schemas.ChatMessageRoleUser,
+				Content: &schemas.ChatMessageContent{ContentStr: &followUp},
+			})
+		}
+		return &schemas.BifrostRequest{
+			RequestType: schemas.ChatCompletionRequest,
+			ChatRequest: &schemas.BifrostChatRequest{
+				Provider: schemas.OpencodeGo,
+				Model:    "glm-5.3",
+				Input:    input,
+			},
+		}
+	}
+	resolve := func(req *schemas.BifrostRequest) string {
+		ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+		if err := hook.PreRequestHook(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		return opencode.ResolveOpencodeSession(ctx)
+	}
+	first := resolve(request(""))
+	if !strings.HasPrefix(first, "ses_") {
+		t.Fatalf("resolved session = %q, want a derived ses_ identity", first)
+	}
+	if again := resolve(request("a later turn")); again != first {
+		t.Fatalf("session changed across turns: %q vs %q", first, again)
 	}
 }
 

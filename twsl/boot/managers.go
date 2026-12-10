@@ -8,13 +8,15 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
+	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
 	"github.com/twsl/bifrost/twsl/plugins/usagebudget"
 	editionstore "github.com/twsl/bifrost/twsl/store"
 )
 
 // Managers is the edition's manager set. It embeds the OSS server, so every
-// manager keeps the server implementation; the overrides drop the usage budget
-// switches of a deleted provider or key.
+// manager other than plugin reload keeps the server implementation; the
+// overrides rebuild a compiled-in edition plugin when the dashboard saves it,
+// and drop the usage budget switches of a deleted provider or key.
 type Managers struct {
 	*bifrostServer.BifrostHTTPServer
 	// edition is read at call time: the usage budget plugin is built after the
@@ -28,6 +30,27 @@ var _ bifrostServer.Managers = (*Managers)(nil)
 // compiled-in plugins the overrides reach; it may be built before s boots.
 func NewManagers(s *bifrostServer.BifrostHTTPServer, edition *Edition) *Managers {
 	return &Managers{BifrostHTTPServer: s, edition: edition}
+}
+
+// ReloadPlugin rebuilds the compiled-in OpenCode session plugin through its
+// edition factory instead of trying to dlopen a shared object for its name.
+func (m *Managers) ReloadPlugin(ctx context.Context, name string, path *string, pluginConfig any, placement *schemas.PluginPlacement, order *int) error {
+	if name != opencodesession.PluginName {
+		return m.BifrostHTTPServer.ReloadPlugin(ctx, name, path, pluginConfig, placement, order)
+	}
+	cfg := &lib.Config{PluginConfigs: []*schemas.PluginConfig{{
+		Name:    name,
+		Enabled: true,
+		Config:  pluginConfig,
+	}}}
+	plugin, err := newOpencodeSession(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if plugin == nil {
+		return fmt.Errorf("%s plugin was disabled by its configuration", name)
+	}
+	return m.SyncLoadedPlugin(ctx, name, plugin, placement, order)
 }
 
 // RemoveProvider captures the provider's key IDs before the server removes the
