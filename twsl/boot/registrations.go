@@ -13,8 +13,53 @@ import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
+	"github.com/twsl/bifrost/twsl/migrations"
+	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
+	editionstore "github.com/twsl/bifrost/twsl/store"
+	twsltypes "github.com/twsl/bifrost/twsl/types"
 )
+
+// newCircuitBreaker adapts the OSS handles to the plugin's explicit
+// constructor. Its seed policies come from the circuit-breaker entry in
+// config.json; a configured store owns the document after boot and seeds it
+// only when the row is first created.
+func newCircuitBreaker(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("circuit breaker factory requires the transport config")
+	}
+	var seed *twsltypes.CircuitBreakerConfig
+	for _, entry := range cfg.PluginConfigs {
+		if entry == nil || entry.Name != circuitbreaker.PluginName {
+			continue
+		}
+		if !entry.Enabled {
+			return nil, nil
+		}
+		parsed, err := bifrostServer.MarshalPluginConfig[twsltypes.CircuitBreakerConfig](entry.Config)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s plugin config: %w", circuitbreaker.PluginName, err)
+		}
+		seed = parsed
+		break
+	}
+	if seed != nil {
+		if err := twsltypes.ValidateCircuitBreakerConfig(seed); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.ConfigStore != nil {
+		if err := migrations.RegisterCircuitBreakerTable(ctx, cfg.ConfigStore.DB(), migrations.NoopLogger()); err != nil {
+			return nil, fmt.Errorf("failed to migrate circuit breaker table: %w", err)
+		}
+		if seed != nil {
+			if err := editionstore.Set(ctx, cfg.ConfigStore, seed); err != nil {
+				return nil, fmt.Errorf("failed to sync circuit breaker policies: %w", err)
+			}
+		}
+	}
+	return circuitbreaker.Init(ctx, seed, nil, cfg.ConfigStore, cfg.LiveStore)
+}
 
 var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
 
@@ -45,6 +90,9 @@ func New() *Edition {
 	// CLIProxyAPI adapter: compiled in, post-builtin like telemetry. Its factory
 	// skips it when there is no config store or config.json disables it.
 	e.register(cliproxyapi.PluginName, cliproxyapi.New, schemas.PluginPlacementPostBuiltin, 10)
+	// Circuit breaker: compiled in, post-builtin like the other edition plugin.
+	// Its seed policies come from its config.json plugin entry.
+	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
 	return e
 }
 
@@ -104,4 +152,13 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 			h.RegisterRoutes(r, middlewares...)
 		}
 	}
+	if e.server == nil || e.server.Config == nil {
+		return
+	}
+	cb, err := twslhandlers.NewCircuitBreakerHandler(twslhandlers.NewManager(e.server), e.server.Config.ConfigStore)
+	if err != nil {
+		logger.Error("circuit breaker handler not created: %v", err)
+		return
+	}
+	cb.RegisterRoutes(r, middlewares...)
 }

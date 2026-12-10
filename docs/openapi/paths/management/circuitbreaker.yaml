@@ -218,3 +218,54 @@ circuit-breaker-state:
               $ref: '../../schemas/management/circuitbreaker.yaml#/CircuitBreakerStateResponse'
       '500':
         $ref: '../../openapi.yaml#/components/responses/InternalError'
+
+circuit-breaker-recent-headers:
+  get:
+    operationId: getCircuitBreakerRecentHeaders
+    x-mint:
+      metadata:
+        tag: Enterprise
+      content: |
+        <Note>
+          This endpoint is available in [Bifrost Enterprise](https://www.getmaxim.ai/bifrost/enterprise) only.
+        </Note>
+
+        **Required Permissions**
+
+        | Permission | Granted via |
+        | --- | --- |
+        | `CircuitBreaker:View` | RBAC role or API key scope |
+
+        [How permissions work](/api/procuring-api-keys#required-permissions)
+    summary: List recently seen response headers
+    description: |
+      Returns the distinct response header names observed on recent answers for the given
+      provider and model. The policy editor uses these as suggestions when adding a header signal.
+      Names are kept for a day; values are never stored.
+    tags:
+      - Circuit Breaker
+    parameters:
+      - name: provider
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Provider whose responses should be inspected.
+      - name: model
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Model whose responses should be inspected.
+    security:
+      - ManagementBearerAuth: []
+      - BasicAuth: []
+    responses:
+      '200':
+        description: Successful response
+        content:
+          application/json:
+            schema:
+              $ref: '../../schemas/management/circuitbreaker.yaml#/RecentHeadersResponse'
+      '400':
+        $ref: '../../openapi.yaml#/components/responses/BadRequest'
