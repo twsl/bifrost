@@ -1,6 +1,7 @@
 // Injected edition API barrel. Imported for its side effects by the OSS store,
 // so every edition endpoint is injected into baseApi before first use.
 import "./circuitBreakerApi";
+import "./pluginLogsApi";
 import "./ssoApi";
 import "./virtualProvidersApi";
 
@@ -19,6 +20,8 @@ export {
 	useUpdateCircuitBreakerPolicyMutation,
 	useDeleteCircuitBreakerPolicyMutation,
 } from "./circuitBreakerApi";
+
+export { useGetPluginLogsQuery } from "./pluginLogsApi";
 
 export {
 	useGetSSOStatusQuery,

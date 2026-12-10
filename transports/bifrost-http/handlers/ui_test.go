@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -38,6 +40,14 @@ func newUIHandler(tb testing.TB, shellRewriter ShellRewriter, basePath string) *
 		tb.Fatal(err)
 	}
 	return h
+}
+
+// newUIDevClient mirrors the dev proxy client NewUIHandler builds in dev mode.
+func newUIDevClient() *fasthttp.HostClient {
+	return &fasthttp.HostClient{
+		Addr: uiDevServerAddr,
+		Dial: fasthttp.DialDualStack,
+	}
 }
 
 // serveUITest sends a GET for path through the handler's dashboard route and
@@ -124,6 +134,30 @@ func TestUIHandler_BasePathShellRewriterCannotMutateCache(t *testing.T) {
 	serveUITest(h, "/workspace/logs")
 	if assert.Len(t, seen, 2) {
 		assert.True(t, strings.HasPrefix(seen[1], "<!doctype html>"), "second request saw a mutated shell: %.20q", seen[1])
+	}
+}
+
+// TestUIHandler_DevProxyDialsBothLoopbackFamilies checks the dev proxy reaches
+// a local Vite server bound to either IPv4 or IPv6 loopback.
+func TestUIHandler_DevProxyDialsBothLoopbackFamilies(t *testing.T) {
+	client := newUIDevClient()
+	for _, tc := range []struct{ name, network, address string }{
+		{name: "ipv4", network: "tcp4", address: "127.0.0.1:0"},
+		{name: "ipv6", network: "tcp6", address: "[::1]:0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen(tc.network, tc.address)
+			if err != nil {
+				t.Skipf("loopback %s unavailable: %v", tc.network, err)
+			}
+			defer ln.Close()
+			addr := fmt.Sprintf("localhost:%d", ln.Addr().(*net.TCPAddr).Port)
+			conn, err := client.Dial(addr)
+			if err != nil {
+				t.Fatalf("dial %s: %v", addr, err)
+			}
+			_ = conn.Close()
+		})
 	}
 }
 

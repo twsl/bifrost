@@ -62,6 +62,7 @@ func NewUIHandler(uiContent fs.FS, shellRewriter ShellRewriter, basePath string)
 	if IsDevMode() {
 		h.uiDevClient = &fasthttp.HostClient{
 			Addr:         uiDevServerAddr,
+			Dial:         fasthttp.DialDualStack,
 			ReadTimeout:  5 * time.Second,
 			WriteTimeout: 5 * time.Second,
 		}

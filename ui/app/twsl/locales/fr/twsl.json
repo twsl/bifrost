@@ -48,6 +48,18 @@
 	      "saving": "Enregistrement..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "Journaux des plugins",
+		"description": "Lignes de journal écrites par les plugins de la passerelle, avec les journaux par requête ci-dessous.",
+		"refresh": "Actualiser",
+		"searchPlaceholder": "Rechercher des messages",
+		"customOnly": "Plugins personnalisés uniquement",
+		"custom": "Personnalisé",
+		"captured": "Sortie capturée des plugins",
+		"requests": "Journaux des plugins par requête (dernières 24 heures)",
+		"loading": "Chargement des journaux des plugins…",
+		"empty": "Aucune entrée de journal de plugin pour l'instant."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "Réacheminer les requêtes vers un repli lorsqu'un fournisseur montre des signes de dégradation.",
