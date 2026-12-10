@@ -1734,6 +1734,24 @@
 		"noChangePermission": "您无权更改定价覆盖"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "目标轮换",
+		"rotationSingle": "选择单个目标",
+		"rotationWeighted": "支持故障转移的加权轮换",
+		"rotationOrdered": "按顺序故障转移（权重最高优先）",
+		"rotationRequiresProviderAndModel": "轮换要求每个目标指定提供商和模型。",
+		"rulesTitle": "路由规则",
+		"rulesDescription": "管理基于 CEL 的路由规则，实现跨供应商的智能请求路由",
+		"rulesEmptyTitle": "路由规则使用 CEL 条件引导请求",
+		"rulesEmptyDescription": "创建基于 CEL 的规则，按模型、供应商、预算或自定义属性路由请求，控制每个请求由哪个供应商或模型处理。",
+		"readMore": "了解更多",
+		"readMoreAria": "了解更多路由规则信息（在新标签页打开）",
+		"addRule": "添加规则",
+		"newRule": "新建规则",
+		"newRuleAria": "添加路由规则",
+		"createFirstAria": "创建第一条路由规则",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "查看树",
 		"viewTreeAria": "查看路由树",
 		"circuitBreakerTitle": "熔断器",

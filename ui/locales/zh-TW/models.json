@@ -1734,6 +1734,24 @@
 		"noChangePermission": "您無權變更定價覆寫"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "目標輪替",
+		"rotationSingle": "選取單一目標",
+		"rotationWeighted": "支援容錯移轉的加權輪替",
+		"rotationOrdered": "依序容錯移轉（權重最高優先）",
+		"rotationRequiresProviderAndModel": "輪替要求每個目標指定供應商和模型。",
+		"rulesTitle": "路由規則",
+		"rulesDescription": "管理基於 CEL 的路由規則，實現跨供應商的智慧請求路由",
+		"rulesEmptyTitle": "路由規則使用 CEL 條件引導請求",
+		"rulesEmptyDescription": "建立基於 CEL 的規則，按模型、供應商、預算或自定義屬性路由請求，控制每個請求由哪個供應商或模型處理。",
+		"readMore": "瞭解更多",
+		"readMoreAria": "瞭解更多路由規則資訊（在新標籤頁開啟）",
+		"addRule": "新增規則",
+		"newRule": "新建規則",
+		"newRuleAria": "新增路由規則",
+		"createFirstAria": "建立第一條路由規則",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "檢視樹",
 		"viewTreeAria": "檢視路由樹",
 		"circuitBreakerTitle": "熔斷器",

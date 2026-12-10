@@ -1734,6 +1734,24 @@
 		"noChangePermission": "Sie haben keine Berechtigung, Preisüberschreibungen zu ändern"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "Zielrotation",
+		"rotationSingle": "Ein Ziel auswählen",
+		"rotationWeighted": "Gewichtete Rotation mit Ausweichzielen",
+		"rotationOrdered": "Geordnete Ausweichziele (höchstes Gewicht zuerst)",
+		"rotationRequiresProviderAndModel": "Für die Rotation muss jedes Ziel einen Anbieter und ein Modell angeben.",
+		"rulesTitle": "Routing-Regeln",
+		"rulesDescription": "CEL-basierte Routing-Regeln für intelligentes Request-Routing über Anbieter hinweg verwalten",
+		"rulesEmptyTitle": "Routing-Regeln leiten Anfragen mithilfe von CEL-Bedingungen weiter",
+		"rulesEmptyDescription": "Erstelle CEL-basierte Regeln, um Anfragen nach Modell, Anbieter, Budget oder benutzerdefinierten Attributen weiterzuleiten. Steuere, welcher Anbieter oder welches Modell die jeweilige Anfrage verarbeitet.",
+		"readMore": "Weitere Informationen lesen",
+		"readMoreAria": "Mehr über Routing-Regeln erfahren (öffnet in neuem Tab)",
+		"addRule": "Regel hinzufügen",
+		"newRule": "Neue Regel",
+		"newRuleAria": "Routing-Regel hinzufügen",
+		"createFirstAria": "Erstelle deine erste Routing-Regel",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Baumstruktur anzeigen",
 		"viewTreeAria": "Routing-Baum anzeigen",
 		"circuitBreakerTitle": "Schutzschalter",

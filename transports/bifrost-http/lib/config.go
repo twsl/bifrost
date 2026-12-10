@@ -4423,6 +4423,11 @@ func resolveGovernanceKeyReferences(ctx context.Context, config *Config, governa
 		return nil
 	}
 
+	for _, rule := range governanceConfig.RoutingRules {
+		if err := rule.ValidateTargetRotation(); err != nil {
+			return fmt.Errorf("routing rule %s: %w", routingRuleLabel(rule), err)
+		}
+	}
 	usesNameRefs := false
 	for i := range governanceConfig.PricingOverrides {
 		override := &governanceConfig.PricingOverrides[i]

@@ -1734,6 +1734,24 @@
 		"noChangePermission": "Non hai l'autorizzazione per modificare le sostituzioni di prezzo"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "Rotazione delle destinazioni",
+		"rotationSingle": "Seleziona una destinazione",
+		"rotationWeighted": "Rotazione ponderata con failover",
+		"rotationOrdered": "Failover ordinato (peso maggiore per primo)",
+		"rotationRequiresProviderAndModel": "La rotazione richiede un provider e un modello per ogni destinazione.",
+		"rulesTitle": "Regole di routing",
+		"rulesDescription": "Gestisci le regole di routing basate su CEL per l'instradamento intelligente delle richieste tra i provider",
+		"rulesEmptyTitle": "Le regole di routing indirizzano le richieste tramite condizioni CEL",
+		"rulesEmptyDescription": "Crea regole basate su CEL per instradare le richieste in base a modello, provider, budget o attributi personalizzati. Controlla quale provider o modello gestisce ciascuna richiesta.",
+		"readMore": "Leggi di più",
+		"readMoreAria": "Scopri di più sulle regole di routing (si apre in una nuova scheda)",
+		"addRule": "Aggiungi regola",
+		"newRule": "Nuova regola",
+		"newRuleAria": "Aggiungi regola di routing",
+		"createFirstAria": "Crea la tua prima regola di routing",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Visualizza albero",
 		"viewTreeAria": "Visualizza albero di instradamento",
 		"circuitBreakerTitle": "Circuit Breaker",

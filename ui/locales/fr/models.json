@@ -1734,6 +1734,24 @@
 		"noChangePermission": "Vous n'avez pas l'autorisation de modifier les remplacements de tarifs"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "Rotation des cibles",
+		"rotationSingle": "Sélectionner une cible",
+		"rotationWeighted": "Rotation pondérée avec basculement",
+		"rotationOrdered": "Basculement ordonné (poids le plus élevé en premier)",
+		"rotationRequiresProviderAndModel": "Chaque cible doit indiquer un fournisseur et un modèle pour la rotation.",
+		"rulesTitle": "Règles de routage",
+		"rulesDescription": "Gérez les règles de routage basées sur CEL pour un routage intelligent des requêtes entre fournisseurs",
+		"rulesEmptyTitle": "Les règles de routage dirigent les requêtes à l'aide de conditions CEL",
+		"rulesEmptyDescription": "Créez des règles basées sur CEL pour router les requêtes par modèle, fournisseur, budget ou attributs personnalisés. Contrôlez quel fournisseur ou modèle traite chaque requête.",
+		"readMore": "En savoir plus",
+		"readMoreAria": "En savoir plus sur les règles de routage (s'ouvre dans un nouvel onglet)",
+		"addRule": "Ajouter une règle",
+		"newRule": "Nouvelle règle",
+		"newRuleAria": "Ajouter une règle de routage",
+		"createFirstAria": "Créez votre première règle de routage",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Afficher l'arborescence",
 		"viewTreeAria": "Voir l'arbre de routage",
 		"circuitBreakerTitle": "Disjoncteur",

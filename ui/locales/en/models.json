@@ -1734,6 +1734,24 @@
 		"noChangePermission": "You do not have permission to change pricing overrides"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "Target rotation",
+		"rotationSingle": "Select one target",
+		"rotationWeighted": "Weighted rotation with failover",
+		"rotationOrdered": "Ordered failover (highest weight first)",
+		"rotationRequiresProviderAndModel": "Rotation requires a provider and model on every target.",
+		"rulesTitle": "Routing Rules",
+		"rulesDescription": "Manage CEL-based routing rules for intelligent request routing across providers",
+		"rulesEmptyTitle": "Routing rules direct requests using CEL conditions",
+		"rulesEmptyDescription": "Create CEL-based rules to route requests by model, provider, budget, or custom attributes. Control which provider or model handles each request.",
+		"readMore": "Read more",
+		"readMoreAria": "Read more about routing rules (opens in new tab)",
+		"addRule": "Add Rule",
+		"newRule": "New Rule",
+		"newRuleAria": "Add routing rule",
+		"createFirstAria": "Create your first routing rule",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "View Tree",
 		"viewTreeAria": "View routing tree",
 		"circuitBreakerTitle": "Circuit Breaker",

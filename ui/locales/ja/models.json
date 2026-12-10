@@ -1734,6 +1734,24 @@
 		"noChangePermission": "価格オーバーライドを変更する権限がありません"
 	},
 	"routing": {
+<<<<<<< HEAD
+=======
+		"targetRotation": "ターゲットのローテーション",
+		"rotationSingle": "ターゲットを1つ選択",
+		"rotationWeighted": "フェイルオーバー付きの重み付きローテーション",
+		"rotationOrdered": "順序付きフェイルオーバー（重みの大きい順）",
+		"rotationRequiresProviderAndModel": "ローテーションには各ターゲットにプロバイダーとモデルが必要です。",
+		"rulesTitle": "ルーティングルール",
+		"rulesDescription": "プロバイダー間でのインテリジェントなリクエストルーティングのために、CELベースのルーティングルールを管理する",
+		"rulesEmptyTitle": "ルーティングルールはCEL条件を使用してリクエストを誘導します",
+		"rulesEmptyDescription": "モデル、プロバイダー、予算、またはカスタム属性によってリクエストをルーティングするCELベースのルールを作成します。各リクエストをどのプロバイダーやモデルが処理するかを制御します。",
+		"readMore": "詳細を読む",
+		"readMoreAria": "ルーティングルールの詳細を読む（新しいタブで開きます）",
+		"addRule": "ルールを追加",
+		"newRule": "新しいルール",
+		"newRuleAria": "ルーティングルールを追加",
+		"createFirstAria": "最初のルーティングルールを作成する",
+>>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "木を見る",
 		"viewTreeAria": "ルーティングツリーを表示",
 		"circuitBreakerTitle": "サーキットブレーカー",
