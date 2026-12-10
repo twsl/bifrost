@@ -22,6 +22,20 @@ func TestIncludeInCatalogAllowsOnlyDeclaredSDKBridgeMounts(t *testing.T) {
 	}
 }
 
+func TestUnmarshalIgnoresPathItemMetadata(t *testing.T) {
+	source := []byte(`{"paths":{"/api/items/{item_id}":{"parameters":[{"name":"item_id","in":"path","required":true}],"summary":"Items","get":{"operationId":"getItem"}}}}`)
+	var document openAPIDocument
+	if err := json.Unmarshal(source, &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Paths) != 1 || len(document.Paths["/api/items/{item_id}"]) != 1 {
+		t.Fatalf("path item metadata was decoded as operations: %#v", document.Paths)
+	}
+	if id := document.Paths["/api/items/{item_id}"]["get"].OperationID; id != "getItem" {
+		t.Fatalf("operation ID = %q", id)
+	}
+}
+
 func TestCollectOperationsClassifiesDestructiveOperations(t *testing.T) {
 	document := openAPIDocument{Paths: map[string]map[string]openAPIOperation{
 		"/items/{id}":          {"delete": {OperationID: "deleteItem"}},

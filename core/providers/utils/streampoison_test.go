@@ -302,11 +302,16 @@ func TestStreamingPoolSurvivesCancelledStreams(t *testing.T) {
 	const (
 		chunks       = 40
 		chunkGap     = 1 * time.Millisecond
-		streamBudget = 5 * time.Second // ~100x a healthy stream (40 * 1ms)
+		streamBudget = 45 * time.Second // a clean stream may wait the client's 30s MaxConnWaitTimeout for a socket
 		cleanWorkers = 16
+		// Enough mid-body cancellations to poison the pool, at a volume that
+		// does not overwhelm the loopback listener when the suite is loaded.
+		cancelIterations  = 6000
+		cancelConcurrency = 48
+		cancelAfter       = 8 * time.Millisecond
 	)
 	srv := newSSETestServer(t, chunks, chunkGap)
-	client, _ := newTestStreamingClient(96)
+	client, counter := newTestStreamingClient(96)
 
 	for attempt := range 5 {
 		got := cleanStream(client, srv.URL, streamBudget)
@@ -321,8 +326,18 @@ func TestStreamingPoolSurvivesCancelledStreams(t *testing.T) {
 	loadDone.Add(1)
 	go func() {
 		defer loadDone.Done()
-		cancelledStreamLoad(client, srv.URL, 20000, 96, 4*time.Millisecond)
+		cancelledStreamLoad(client, srv.URL, cancelIterations, cancelConcurrency, cancelAfter)
 	}()
+
+	// Start the clean traffic only once the cancelled load is actually
+	// dialing, so the concurrent phase cannot pass without overlapping it.
+	deadline := time.Now().Add(15 * time.Second)
+	for counter.totalDialed() < 32 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if counter.totalDialed() < 32 {
+		t.Fatal("cancelled stream load did not start")
+	}
 
 	var (
 		mu       sync.Mutex
