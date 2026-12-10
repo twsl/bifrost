@@ -8,10 +8,15 @@ import (
 	"fmt"
 
 	"github.com/fasthttp/router"
+	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
+	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
+	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 )
+
+var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
 
 // PluginFactory builds one edition plugin. It runs after the OSS plugins are
 // loaded and before the bifrost client is built, so the plugin joins the same
@@ -29,15 +34,17 @@ type pluginRegistration struct {
 // Edition carries the edition's compiled-in plugins into the server's
 // registration seams.
 type Edition struct {
-	plugins []pluginRegistration
+	plugins  []pluginRegistration
+	cliproxy *cliproxyapi.Plugin
+	server   *bifrostServer.BifrostHTTPServer
 }
 
 // New builds the edition.
 func New() *Edition {
 	e := &Edition{}
-	// Register compiled-in edition plugins here, for example:
-	//
-	//	e.register("twsl-guardrails", guardrailsFactory, schemas.PluginPlacementPostBuiltin, 100)
+	// CLIProxyAPI adapter: compiled in, post-builtin like telemetry. Its factory
+	// skips it when there is no config store or config.json disables it.
+	e.register(cliproxyapi.PluginName, cliproxyapi.New, schemas.PluginPlacementPostBuiltin, 10)
 	return e
 }
 
@@ -51,9 +58,10 @@ func (e *Edition) register(name string, factory PluginFactory, placement schemas
 // plugins are loaded. It is passed to BootstrapWith(WithAfterPlugins(...)),
 // which runs before the bifrost client is built, so the plugin slices Init
 // receives already include them. The OSS plugin loader is untouched: it never
-// sees these names, and a plugin reads its settings from its own config.json
-// plugin entry.
+// sees these names. A factory may opt out at runtime; see the individual
+// plugin for where it reads its settings.
 func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
+	e.server = s
 	if len(e.plugins) == 0 {
 		return nil
 	}
@@ -63,7 +71,12 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
 		}
 		if plugin == nil {
-			return fmt.Errorf("edition plugin %s: factory returned nil", reg.name)
+			// An edition plugin may opt out for this runtime, for example when
+			// the handle it needs is not configured.
+			continue
+		}
+		if adapter, ok := plugin.(*cliproxyapi.Plugin); ok {
+			e.cliproxy = adapter
 		}
 		if err := s.Config.ReloadPlugin(plugin); err != nil {
 			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
@@ -83,11 +96,12 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 // after every OSS route, so a conflict here is an edition bug rather than a
 // shadowed built-in.
 func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware) {
-	// A handler registers here, for example:
-	//
-	//	h, err := handlers.NewMyHandler(...)
-	//	if err != nil {
-	//		return
-	//	}
-	//	h.RegisterRoutes(r, middlewares...)
+	if e.cliproxy != nil {
+		h, err := twslhandlers.NewCliproxyAPIHandler(e.cliproxy)
+		if err != nil {
+			logger.Error("cliproxyapi handler not created: %v", err)
+		} else {
+			h.RegisterRoutes(r, middlewares...)
+		}
+	}
 }
