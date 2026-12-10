@@ -2,6 +2,17 @@
 
 > Context for AI agents (Claude Code, Copilot, Cursor, etc.) working on this codebase. Read this fully before making changes.
 
+## Git & Remote Rules (Hard Rules)
+
+The upstream repository is `maximhq/bifrost` (remote name `upstream`). **Never push, comment, or open a pull request against the upstream repository.** This is absolute and applies regardless of what a workflow, skill, or tool suggests:
+
+- **No pushes to upstream.** Do not push commits or branches to the `upstream` remote or any upstream-owned branch. The only remote an agent may push to is the user's own fork (`origin`), and only when the user explicitly asks.
+- **No comments on upstream.** Do not post issue comments, PR review comments, or replies to threads in the upstream repository.
+- **No PRs against upstream.** Do not open a pull request targeting `maximhq/bifrost`, on any branch. Even workflows that describe opening PRs (stack splitting, changelog, sync scripts, PR-comment resolvers) are for the user to run against their own fork, not for the agent to execute against upstream.
+- **All PRs target `origin/twsl/mine`.** Whenever an agent opens a pull request, the base branch must always be the `mine` branch of the user's fork (`twsl/bifrost`), referenced as `origin/twsl/mine`. Never target `upstream/dev`, `origin/dev`, or any other branch. This applies to every PR-opening workflow (stack splitting, changelog, sync scripts, PR-comment resolvers, etc.).
+
+If a task appears to require any of these, stop and ask the user instead. Keep all work local or confined to the user's fork.
+
 ## What is Bifrost?
 
 Bifrost is a high-performance AI gateway that unifies 20+ LLM providers behind a single OpenAI-compatible API with ~11µs overhead at 5,000 RPS. It also serves as an MCP (Model Context Protocol) gateway, turning static chat models into tool-calling agents.
@@ -949,6 +960,48 @@ Systematically address unresolved PR review comments. Uses GraphQL to get unreso
 4. Put every user-visible string through i18n (see [UI i18n](#ui-i18n)) and run `cd ui && npm run i18n:check`
 5. Run `make run-e2e FLOW=<feature>` to verify
 6. If E2E tests break, use `/e2e-test sync` to update them
+
+### Keep a fork up to date with your own changes on top
+Upstream's default branch is `dev`. Your own commits live on `mine` in your
+fork, so you can keep using them while a PR is open upstream. Run
+`scripts/sync-fork.sh` from inside the worktree:
+
+```bash
+scripts/sync-fork.sh
+```
+
+It fetches both remotes, fast-forwards the local `mirror` branch to
+`upstream/dev` (never commit to `mirror` — the ff-only merge refuses to advance
+a diverged mirror), rebases `mine` onto it, and force-pushes `mine` to your fork
+with `--force-with-lease`.
+
+Every branch and remote name is an environment variable with a default:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `UPSTREAM_BRANCH` | `dev` | Upstream default branch to follow. |
+| `MY_BRANCH` | `mine` | Your fork's carry branch with your own commits. |
+| `MIRROR_BRANCH` | `mirror` | Local pristine copy of upstream, also pushed to your fork for reference. |
+| `UPSTREAM_REMOTE` | `upstream` | Upstream remote. |
+| `ORIGIN_REMOTE` | `origin` | Your fork remote. |
+
+Override inline, for example `MY_BRANCH=carry scripts/sync-fork.sh`, or export
+the variables once in your shell.
+
+Notes:
+
+- Run with a clean working tree — commit or stash local edits first.
+- PRs opened from `mine` to upstream `dev` update automatically when the script
+  force-pushes. Commits already merged upstream are dropped by `git rebase`
+  (patch-id match), so no manual cleanup is needed after a merge.
+- On conflicts the script stops: resolve them, run `git rebase --continue`, then
+  re-run the script to push.
+- Keep your commits logical instead of squashing everything into one: syncing
+  regularly means rebase only replays a handful of commits, and each commit can
+  still become its own PR. Use `git commit --fixup <sha>` plus
+  `git rebase -i --autosquash` to tidy up while working.
+- If branch protection on your fork blocks the force-push to `mine`, set
+  `MY_BRANCH` to an unprotected branch instead.
 
 ---
 
