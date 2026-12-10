@@ -12,12 +12,6 @@ The thin edition layer over the OSS Bifrost server.
 
 Pure plugins live in the sibling [`twsl-plugins`](../twsl-plugins) module. A
 feature that needs the edition server, a private route, a table, a migration
-or auth wiring lives here.
-
-Rules:
-
-- No OSS module imports this module.
-- OSS edits are seams only: a hook with a no-op default and a test proving OSS
-  behaviour is unchanged.
-- Do not set `BifrostContextKeyIsEnterprise` unless the edition replaces the
-  OSS governance, prompts and auth stack; it disables those OSS plugins.
+or auth wiring lives here. `plugins/cliproxyapi` is one such feature: it serves
+CLIProxyAPI management routes from governance state: `boot.New` registers its
+plugin factory and `boot.Edition.RegisterRoutes` installs its endpoints.

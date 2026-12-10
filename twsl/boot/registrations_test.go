@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/framework/livestore/livestoretest"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
+	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 )
 
 type testPlugin struct{ name string }
@@ -16,8 +18,8 @@ func (p *testPlugin) GetName() string { return p.name }
 func (p *testPlugin) Cleanup() error  { return nil }
 
 func TestAfterPluginsInstallsAndOrders(t *testing.T) {
-	s := &bifrostServer.BifrostHTTPServer{Config: &lib.Config{}}
-	e := New()
+	s := &bifrostServer.BifrostHTTPServer{Config: &lib.Config{LiveStore: livestoretest.New(t)}}
+	e := &Edition{}
 	e.register("edition-late", func(context.Context, *lib.Config) (schemas.BasePlugin, error) {
 		return &testPlugin{name: "edition-late"}, nil
 	}, schemas.PluginPlacementPostBuiltin, 20)
@@ -42,7 +44,7 @@ func TestAfterPluginsInstallsAndOrders(t *testing.T) {
 
 func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 	s := &bifrostServer.BifrostHTTPServer{Config: &lib.Config{}}
-	if err := New().AfterPlugins(context.Background(), s); err != nil {
+	if err := (&Edition{}).AfterPlugins(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}
 	if plugins := s.Config.BasePlugins.Load(); plugins != nil {
@@ -50,9 +52,19 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 	}
 }
 
+func TestNewRegistersEditionPlugins(t *testing.T) {
+	e := New()
+	if len(e.plugins) != 1 {
+		t.Fatalf("plugins = %+v, want the cliproxyapi adapter", e.plugins)
+	}
+	if e.plugins[0].name != cliproxyapi.PluginName {
+		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, cliproxyapi.PluginName)
+	}
+}
+
 func TestAfterPluginsPropagatesFactoryError(t *testing.T) {
 	s := &bifrostServer.BifrostHTTPServer{Config: &lib.Config{}}
-	e := New()
+	e := &Edition{}
 	e.register("broken", func(context.Context, *lib.Config) (schemas.BasePlugin, error) {
 		return nil, errors.New("boom")
 	}, schemas.PluginPlacementPostBuiltin, 1)
