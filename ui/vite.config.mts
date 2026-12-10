@@ -10,6 +10,7 @@ import { devServerProxy } from "./viteDevProxy";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isEnterpriseBuild = fs.existsSync(path.join(__dirname, "app", "enterprise"));
+const hasTwslEdition = !isEnterpriseBuild && fs.existsSync(path.join(__dirname, "app", "twsl"));
 
 export default defineConfig({
 	plugins: [
@@ -39,7 +40,9 @@ export default defineConfig({
 			"@": path.resolve(__dirname),
 			"@enterprise": isEnterpriseBuild
 				? path.resolve(__dirname, "app", "enterprise")
-				: path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
+				: hasTwslEdition
+					? path.resolve(__dirname, "app", "twsl")
+					: path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
 			"@schemas": isEnterpriseBuild
 				? path.resolve(__dirname, "app", "enterprise", "lib", "schemas")
 				: path.resolve(__dirname, "app", "_fallbacks", "enterprise", "lib", "schemas"),
