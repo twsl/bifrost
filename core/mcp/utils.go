@@ -708,10 +708,17 @@ func isTransientToolCallError(err error) bool {
 	return false
 }
 
-// isAuthRequiredError reports whether err is mcp-go's 401: since v1.3.0 its text says only
-// "authorization required", with no status code.
+// isAuthRequiredError reports whether err is an upstream auth rejection at connect
+// time: mcp-go's typed 401 (since v1.3.0 its text says only "authorization
+// required", with no status code), or a 401/403 an aws_sigv4 server answered a
+// signed request with. Both are matched by type so they survive transport
+// wrapping.
 func isAuthRequiredError(err error) bool {
-	return errors.Is(err, transport.ErrAuthorizationRequired) || errors.Is(err, transport.ErrOAuthAuthorizationRequired)
+	if errors.Is(err, transport.ErrAuthorizationRequired) || errors.Is(err, transport.ErrOAuthAuthorizationRequired) {
+		return true
+	}
+	_, rejected := errors.AsType[*utils.AWSSigV4RejectedError](err)
+	return rejected
 }
 
 // isAuthFailure reports whether a tool-call error is an upstream auth rejection:

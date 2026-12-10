@@ -1675,10 +1675,12 @@ func (m *MCPManager) verifyHeadersConnection(ctx context.Context, config *schema
 //   - Per-user (per_user_oauth, per_user_headers, token_exchange): always
 //     per-call, resolves the retained admin bootstrap credential — a
 //     separate credential from any individual end user's own session.
-//   - Shared (oauth, headers, none) running per-call via
-//     needs_session_stickiness nil/false: resolves the same credential a
-//     real tool call would (see each resolver's AdminConnectionHeaders —
-//     there is no separate "admin" concept for these types).
+//   - Shared (oauth, client_credentials, headers, none, aws_sigv4) running
+//     per-call via needs_session_stickiness nil/false: resolves the same
+//     credential a real tool call would (see each resolver's
+//     AdminConnectionHeaders — there is no separate "admin" concept for
+//     these types). aws_sigv4 resolves no headers; signing is on the
+//     transport built for the discovery dial.
 func (m *MCPManager) performAdminToolDiscovery(ctx context.Context, config *schemas.MCPClientConfig, eachList time.Duration) (*schemas.MCPDiscovery, error) {
 	headers, err := m.credStore.AdminConnectionHeaders(ctx, config)
 	if err != nil {
@@ -2853,6 +2855,15 @@ func (m *MCPManager) UpdateClientCredentials(id string) (retErr error) {
 				m.mu.Unlock()
 			}
 			m.SetClientDiscovery(id, discovery)
+			// Per-call transports take the credential from the account on each
+			// call, but the entry's record of what it last dialed with follows
+			// only a discovery that succeeded with the new credential: a failed
+			// one keeps the block the live signer was built from.
+			m.mu.Lock()
+			if cs, exists := m.clientMap[id]; exists {
+				cs.dialed = newConfig
+			}
+			m.mu.Unlock()
 			return nil
 		default:
 			return fmt.Errorf("client uses per-call connections; there is no persistent connection to update: %w", schemas.ErrMCPReconnectNotApplicable)

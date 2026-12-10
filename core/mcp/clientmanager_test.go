@@ -630,7 +630,6 @@ func TestUpdateClientCredentials_PerCallAWSSigV4_InstallsBlock(t *testing.T) {
 	block := func(region string) *schemas.MCPAWSSigV4Config {
 		return &schemas.MCPAWSSigV4Config{Region: schemas.NewSecretVar(region)}
 	}
-	m := NewMCPManager(context.Background(), schemas.MCPConfig{}, newTestAccount(), nil, nil, nil)
 	config := &schemas.MCPClientConfig{
 		ID:               "client-percall-sigv4",
 		Name:             "percall-sigv4",
@@ -639,6 +638,7 @@ func TestUpdateClientCredentials_PerCallAWSSigV4_InstallsBlock(t *testing.T) {
 		ConnectionString: schemas.NewSecretVar(ts.URL),
 		AWSSigV4:         block("us-mcp-test-4"),
 	}
+	m := NewMCPManager(context.Background(), schemas.MCPConfig{}, newTestAccount(config), nil, nil, nil)
 	putClient(m, &schemas.MCPClientState{Name: config.Name, ExecutionConfig: config, State: schemas.MCPConnectionStateHealthy})
 	region := func() string {
 		m.mu.RLock()
@@ -3404,12 +3404,12 @@ func TestPerCallConnFor_Lifecycle(t *testing.T) {
 // TestPerCallConnFor_AWSSigV4ChangeRebuilds: the signer lives in the per-call HTTP client, so an
 // edited aws_sigv4 block, or a switch to or from aws_sigv4, builds a new one; an equal block reuses it.
 func TestPerCallConnFor_AWSSigV4ChangeRebuilds(t *testing.T) {
-	m := NewMCPManager(context.Background(), schemas.MCPConfig{}, newTestAccount(), nil, &MockLogger{}, nil)
 	sigv4 := func(region string) *schemas.MCPClientConfig {
 		return &schemas.MCPClientConfig{ID: "percall-sigv4", Name: "gateway", ConnectionType: schemas.MCPConnectionTypeHTTP,
 			ConnectionString: schemas.NewSecretVar("https://gw.example.com/mcp"),
 			AuthType:         schemas.MCPAuthTypeAWSSigV4, AWSSigV4: &schemas.MCPAWSSigV4Config{Region: schemas.NewSecretVar(region)}}
 	}
+	m := NewMCPManager(context.Background(), schemas.MCPConfig{}, newTestAccount(sigv4("us-east-1")), nil, &MockLogger{}, nil)
 	putClient(m, &schemas.MCPClientState{Name: "gateway", ExecutionConfig: sigv4("us-east-1")})
 
 	first, err := m.perCallConnFor(sigv4("us-east-1"))

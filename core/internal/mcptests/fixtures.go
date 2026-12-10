@@ -41,10 +41,29 @@ var (
 // InitMCPServerPaths initializes the global MCP server paths
 // Call this in tests that need STDIO MCP servers
 func InitMCPServerPaths(t *testing.T) {
-	if mcpServerPaths.BifrostRoot != "" {
-		return // Already initialized
+	t.Helper()
+	if mcpServerPaths.BifrostRoot == "" {
+		initMCPServerPaths(t)
 	}
 
+	// A missing fixture is not a product failure: TestMain builds these before
+	// the tests run, and reports why when it cannot. Without the binary there
+	// is no server to connect to, so the test skips with that reason rather
+	// than failing on an unstable MCP client.
+	for name, path := range map[string]string{
+		"temperature":          mcpServerPaths.TemperatureServer,
+		"go-test-server":       mcpServerPaths.GoTestServer,
+		"edge-case-server":     mcpServerPaths.EdgeCaseServer,
+		"error-test-server":    mcpServerPaths.ErrorTestServer,
+		"parallel-test-server": mcpServerPaths.ParallelTestServer,
+	} {
+		if _, err := os.Stat(path); err != nil {
+			t.Skipf("MCP test server %s is not available at %s: %v (build with `make setup-mcp-tests`)", name, path, err)
+		}
+	}
+}
+
+func initMCPServerPaths(t *testing.T) {
 	bifrostRoot := GetBifrostRoot(t)
 	examplesRoot := filepath.Join(bifrostRoot, "..", "examples")
 
