@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,6 +28,14 @@ import (
 // MCPClientConfig.StdioConfig, so building the binary is enough. HTTP and SSE
 // need something already listening, which is what this provides.
 func TestMain(m *testing.M) {
+	// `make test-mcp` builds these fixtures first; a bare `go test` does not.
+	// Build them here so both entry points run the same tests. A failure is
+	// logged rather than fatal: the tests that need a missing binary skip with
+	// its path and the reason, and everything that needs no fixture still runs.
+	if err := buildMCPTestServerBinaries(); err != nil {
+		log.Printf("mcptests: some MCP test servers could not be built, their tests will skip: %v", err)
+	}
+
 	stop, err := startRemoteTestServer()
 	if err != nil {
 		// Not fatal: without the server the remote-transport tests skip exactly
@@ -41,6 +50,67 @@ func TestMain(m *testing.M) {
 		stop()
 	}
 	os.Exit(code)
+}
+
+// buildMCPTestServerBinaries builds the example servers the suite launches as
+// STDIO subprocesses when their executable is not present. It mirrors
+// `make setup-mcp-tests` for the servers this package uses, so a direct
+// `go test` needs no prior setup step. Existing binaries are left alone.
+func buildMCPTestServerBinaries() error {
+	root, err := bifrostRootDir()
+	if err != nil {
+		return err
+	}
+	examples := filepath.Join(root, "..", "examples", "mcps")
+
+	var failures []string
+	goServers := []string{
+		"go-test-server", "edge-case-server", "error-test-server", "parallel-test-server",
+		"remote-test-server", "input-required-server", "instructions-test-server", "http-no-ping-server",
+	}
+	for _, name := range goServers {
+		dir := filepath.Join(examples, name)
+		bin := filepath.Join(dir, "bin", name)
+		if _, err := os.Stat(bin); err == nil {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: source not found: %v", name, err))
+			continue
+		}
+		cmd := exec.Command("go", "build", "-o", filepath.Join("bin", name), ".")
+		cmd.Dir = dir
+		// Each example is its own module; the workspace's replace directives
+		// must not pull test-local versions into these fixtures.
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v: %s", name, err, out))
+		}
+	}
+
+	nodeServers := []string{"temperature", "test-tools-server"}
+	for _, name := range nodeServers {
+		dir := filepath.Join(examples, name)
+		if _, err := os.Stat(filepath.Join(dir, "dist", "index.js")); err == nil {
+			continue
+		}
+		if _, err := exec.LookPath("npm"); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: npm not available: %v", name, err))
+			continue
+		}
+		for _, args := range [][]string{{"install", "--silent"}, {"run", "build"}} {
+			cmd := exec.Command("npm", args...)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: npm %s: %v: %s", name, strings.Join(args, " "), err, out))
+				break
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "; "))
+	}
+	return nil
 }
 
 // startRemoteTestServer launches the local HTTP+SSE MCP server and exports its
