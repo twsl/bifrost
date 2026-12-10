@@ -3832,6 +3832,10 @@ func applyBifrostUserAgent(version string, disabled bool) {
 //   - POST /v1/chat/completions: For chat completion requests
 //   - GET /metrics: For Prometheus metrics
 func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
+	return s.bootstrap(ctx, bootstrapOptions{})
+}
+
+func (s *BifrostHTTPServer) bootstrap(ctx context.Context, opts bootstrapOptions) error {
 	var err error
 	ctx = context.WithValue(ctx, schemas.BifrostContextKeyRuntimeVersion, s.Version)
 	s.Ctx, s.cancel = schemas.NewBifrostContextWithCancel(ctx)
@@ -3924,8 +3928,18 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 		s.AsyncJobCleaner.StartCleanupRoutine()
 	}
 	// Load all plugins
+	if opts.beforePlugins != nil {
+		if err := opts.beforePlugins(ctx, s); err != nil {
+			return err
+		}
+	}
 	if err := s.LoadPlugins(ctx); err != nil {
 		return fmt.Errorf("failed to instantiate plugins: %v", err)
+	}
+	if opts.afterPlugins != nil {
+		if err := opts.afterPlugins(ctx, s); err != nil {
+			return err
+		}
 	}
 
 	// Initialize the webhook delivery dispatcher (requires both stores; the
@@ -4140,7 +4154,11 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 	// to the inference chain below can overwrite an /api entry that fit in its
 	// spare capacity (AuthBypassedMiddleware, without a config store).
 	apiChain := slices.Clone(apiMiddlewares)
-	err = s.RegisterAPIRoutes(s.Ctx, s, apiMiddlewares...)
+	managers := Managers(s)
+	if opts.managers != nil {
+		managers = opts.managers
+	}
+	err = s.RegisterAPIRoutes(s.Ctx, managers, apiMiddlewares...)
 	if err != nil {
 		tracer.Stop()
 		if s.WSTicketStore != nil {
@@ -4196,6 +4214,9 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 		s.stopOAuth2Background()
 		return fmt.Errorf("failed to initialize inference routes: %v", err)
 	}
+	// Edition route registrars add their endpoints after every OSS route, so an
+	// edition cannot shadow a built-in route.
+	s.registerEditionRoutes(opts.routeRegistrars, apiChain...)
 	// Registered before ConnectConfiguredMCPClients so even the very first
 	// boot dial's discovered tools reach the hosted /mcp, not just later
 	// reconnects. Writing them to the client's row is the shared discovery

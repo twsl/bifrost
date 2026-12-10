@@ -1,0 +1,93 @@
+// Package boot holds the edition's load-time registrations. It is the Go
+// equivalent of ui/app/twsl/lib/registrations/*: everything wires itself once,
+// before the server boots, through OSS seams with no-op defaults.
+package boot
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/fasthttp/router"
+	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
+	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
+)
+
+// PluginFactory builds one edition plugin. It runs after the OSS plugins are
+// loaded and before the bifrost client is built, so the plugin joins the same
+// pipeline without the OSS loader knowing its name.
+type PluginFactory func(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error)
+
+// pluginRegistration is one compiled-in edition plugin and where it runs.
+type pluginRegistration struct {
+	name      string
+	factory   PluginFactory
+	placement schemas.PluginPlacement
+	order     int
+}
+
+// Edition carries the edition's compiled-in plugins into the server's
+// registration seams.
+type Edition struct {
+	plugins []pluginRegistration
+}
+
+// New builds the edition.
+func New() *Edition {
+	e := &Edition{}
+	// Register compiled-in edition plugins here, for example:
+	//
+	//	e.register("twsl-guardrails", guardrailsFactory, schemas.PluginPlacementPostBuiltin, 100)
+	return e
+}
+
+// register adds a compiled-in plugin. Placement decides the pipeline group:
+// pre_builtin only when the plugin must run before governance/routing.
+func (e *Edition) register(name string, factory PluginFactory, placement schemas.PluginPlacement, order int) {
+	e.plugins = append(e.plugins, pluginRegistration{name: name, factory: factory, placement: placement, order: order})
+}
+
+// AfterPlugins installs the edition's plugins into the OSS config after the OSS
+// plugins are loaded. It is passed to BootstrapWith(WithAfterPlugins(...)),
+// which runs before the bifrost client is built, so the plugin slices Init
+// receives already include them. The OSS plugin loader is untouched: it never
+// sees these names, and a plugin reads its settings from its own config.json
+// plugin entry.
+func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTPServer) error {
+	if len(e.plugins) == 0 {
+		return nil
+	}
+	for _, reg := range e.plugins {
+		plugin, err := reg.factory(ctx, s.Config)
+		if err != nil {
+			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
+		}
+		if plugin == nil {
+			return fmt.Errorf("edition plugin %s: factory returned nil", reg.name)
+		}
+		if err := s.Config.ReloadPlugin(plugin); err != nil {
+			return fmt.Errorf("edition plugin %s: %w", reg.name, err)
+		}
+		s.Config.SetPluginOrderInfo(plugin.GetName(), schemas.Ptr(reg.placement), schemas.Ptr(reg.order))
+		s.Config.UpdatePluginOverallStatus(plugin.GetName(), reg.name, schemas.PluginStatusActive, nil,
+			bifrostServer.InferPluginTypes(plugin))
+	}
+	// LoadPlugins already sorted the OSS set; re-sort so edition plugins land in
+	// their placement group before bifrost.Init reads the slices.
+	s.Config.SortAndRebuildPlugins()
+	return nil
+}
+
+// RegisterRoutes adds the edition's own routes after the OSS route table is in
+// place. It is passed to BootstrapWith(WithRouteRegistrar(...)), which runs it
+// after every OSS route, so a conflict here is an edition bug rather than a
+// shadowed built-in.
+func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware) {
+	// A handler registers here, for example:
+	//
+	//	h, err := handlers.NewMyHandler(...)
+	//	if err != nil {
+	//		return
+	//	}
+	//	h.RegisterRoutes(r, middlewares...)
+}
