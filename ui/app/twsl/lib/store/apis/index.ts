@@ -1,6 +1,7 @@
 // Injected edition API barrel. Imported for its side effects by the OSS store,
 // so every edition endpoint is injected into baseApi before first use.
 import "./circuitBreakerApi";
+import "./ssoApi";
 import "./virtualProvidersApi";
 
 export const scimApi = null;
@@ -19,6 +20,17 @@ export {
 	useDeleteCircuitBreakerPolicyMutation,
 } from "./circuitBreakerApi";
 
+export {
+	useGetSSOStatusQuery,
+	useGetSSOConfigQuery,
+	useUpdateSSOConfigMutation,
+	useDiscoverSSOMutation,
+	useRefreshSSOSessionMutation,
+	useListSSOUsersQuery,
+	useGetSSOUserQuery,
+	useUpdateSSOUserMutation,
+	useDeleteSSOUserMutation,
+} from "./ssoApi";
 export {
 	useListVirtualProvidersQuery,
 	useCreateVirtualProviderMutation,
