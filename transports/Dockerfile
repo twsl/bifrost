@@ -1,19 +1,19 @@
 # --- UI Build Stage: Build the React + Vite frontend ---
-  FROM node:26-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc AS ui-builder
+  FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS ui-builder
   WORKDIR /app
 
   # Apply latest alpine security patches before installing packages
   RUN apk upgrade --no-cache
 
   # Copy UI package files and install dependencies
-  COPY ui/package*.json ./
-  RUN npm ci
+  COPY ui/package.json ui/bun.lock ./
+  RUN bun install --frozen-lockfile
 
   # Copy UI source code
   COPY ui/ ./
 
   # Build UI (skip the copy-build step)
-  RUN npm run build-enterprise
+  RUN bun run build-enterprise
   # Skip the copy-build step since we'll copy the files in the Go build stage
 
   # --- Go Build Stage: Compile the Go binary ---

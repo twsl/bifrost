@@ -60,6 +60,9 @@ export default defineConfig({
 		"process.env.BIFROST_PORT": JSON.stringify(process.env.BIFROST_PORT ?? ""),
 	},
 	server: {
+		// The gateway's fasthttp dev proxy connects over IPv4. Bind explicitly so
+		// localhost resolving to IPv6 does not make it serve the embedded UI instead.
+		host: "127.0.0.1",
 		port: uiDevPort(process.env.BIFROST_UI_PORT),
 		// Fail on a busy port instead of drifting to another one the Go proxy does not know about.
 		strictPort: true,
