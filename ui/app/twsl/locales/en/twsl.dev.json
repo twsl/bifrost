@@ -1,0 +1,6 @@
+{
+	"title": "Usage-synced budget",
+	"help": "Mirror a spend budget from the upstream provider's usage, such as an OpenCode subscription or a DeepSeek balance.",
+	"saveFailed": "Could not save the usage budget preference",
+	"refreshFailed": "Could not refresh provider usage"
+}
