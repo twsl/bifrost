@@ -166,6 +166,9 @@ func TestProjectLaunchIsolation(t *testing.T) {
 // TestProjectLaunchNativeFiles validates the actual child config for each supported adapter.
 func TestProjectLaunchNativeFiles(t *testing.T) {
 	home := t.TempDir()
+	// Project-scoped OpenCode launches reject inline config content, so the
+	// parent environment must not decide whether this test can prepare one.
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi"))

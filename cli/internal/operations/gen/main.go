@@ -39,6 +39,43 @@ type openAPIDocument struct {
 	Paths map[string]map[string]openAPIOperation `json:"paths"`
 }
 
+// httpMethods are the path-item keys that hold operations. Anything else on a
+// path item (parameters, summary, servers, ...) is OpenAPI metadata, not an
+// operation, and must not be decoded as one.
+var httpMethods = map[string]bool{"get": true, "post": true, "put": true, "patch": true, "delete": true, "head": true, "options": true}
+
+// UnmarshalJSON reads path items key by key: OpenAPI allows path-level fields
+// such as a parameters array alongside the HTTP methods, so a path item cannot
+// be decoded as a map whose every value is an operation.
+func (document *openAPIDocument) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Paths map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	document.Paths = make(map[string]map[string]openAPIOperation, len(raw.Paths))
+	for path, rawItem := range raw.Paths {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(rawItem, &item); err != nil {
+			return fmt.Errorf("parse path %s: %w", path, err)
+		}
+		operations := make(map[string]openAPIOperation, len(item))
+		for method, rawOperation := range item {
+			if !httpMethods[strings.ToLower(method)] {
+				continue
+			}
+			var operation openAPIOperation
+			if err := json.Unmarshal(rawOperation, &operation); err != nil {
+				return fmt.Errorf("parse operation %s %s: %w", method, path, err)
+			}
+			operations[method] = operation
+		}
+		document.Paths[path] = operations
+	}
+	return nil
+}
+
 // exposedSDKBridgeMounts is an explicit product allowlist. Nested SDK bridge
 // mounts are omitted from the CLI operation catalog unless the CLI deliberately
 // exposes them; raw `bifrost request` remains available for every gateway path.
@@ -133,7 +170,6 @@ func mergeDocuments(document *openAPIDocument, supplement openAPIDocument) error
 
 // collectOperations validates operation IDs and returns a stable sorted list.
 func collectOperations(document openAPIDocument) ([]operation, error) {
-	allowedMethods := map[string]bool{"get": true, "post": true, "put": true, "patch": true, "delete": true, "head": true, "options": true}
 	seen := map[string]struct{}{}
 	seenRoutes := map[string]struct{}{}
 	parameters := regexp.MustCompile(`\{[^}]+\}`)
@@ -141,7 +177,7 @@ func collectOperations(document openAPIDocument) ([]operation, error) {
 	for path, pathItem := range document.Paths {
 		for method, source := range pathItem {
 			method = strings.ToLower(method)
-			if !allowedMethods[method] {
+			if !httpMethods[method] {
 				continue
 			}
 			if !includeInCatalog(path, source) {

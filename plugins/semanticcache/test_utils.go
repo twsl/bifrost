@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -61,6 +62,17 @@ func isTransientUpstreamError(err *schemas.BifrostError) bool {
 	}
 	code := *err.StatusCode
 	return code == 408 || code == 425 || code == 429 || code >= 500
+}
+
+// skipWithoutOpenAIKey skips a test whose request path the mocker cannot serve.
+// The mocker only short-circuits chat and responses requests; embeddings,
+// speech and image generation go to the real provider and need a key. Tests
+// that can run against the mocker and a vector store must not call this.
+func skipWithoutOpenAIKey(t *testing.T, needs string) {
+	t.Helper()
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		t.Skipf("OPENAI_API_KEY not set; %s", needs)
+	}
 }
 
 // withTestRequestID stamps a fresh BifrostContextKeyRequestID on the context.
@@ -453,7 +465,11 @@ func getMockRules() []mocker.MockRule {
 // multi-chunk stream (see chunkStreamPlugin) where the mocker's single-shot
 // Response short-circuit can't exercise the case being tested. Any request
 // an extra plugin doesn't handle falls through to mocker as usual.
-func getMockedBifrostClient(t *testing.T, ctx *schemas.BifrostContext, logger schemas.Logger, semanticCachePlugin schemas.LLMPlugin, extraPlugins ...schemas.LLMPlugin) *bifrost.Bifrost {
+//
+// The mocker plugin is returned so tests can assert how many requests actually
+// reached it: a cache hit short-circuits in the semantic cache plugin before
+// the mocker's PreLLMHook runs, so the count cannot change on a replay.
+func getMockedBifrostClient(t *testing.T, ctx *schemas.BifrostContext, logger schemas.Logger, semanticCachePlugin schemas.LLMPlugin, extraPlugins ...schemas.LLMPlugin) (*bifrost.Bifrost, *mocker.MockerPlugin) {
 	mockerCfg := mocker.MockerConfig{
 		Enabled: true,
 		Rules:   getMockRules(),
@@ -477,7 +493,7 @@ func getMockedBifrostClient(t *testing.T, ctx *schemas.BifrostContext, logger sc
 		t.Fatalf("Error initializing Bifrost with mocker: %v", err)
 	}
 
-	return client
+	return client, mockerPlugin
 }
 
 // TestSetup contains common test setup components
@@ -487,6 +503,15 @@ type TestSetup struct {
 	Plugin schemas.LLMPlugin
 	Client *bifrost.Bifrost
 	Config *Config
+	Mocker *mocker.MockerPlugin
+}
+
+// MockProviderCalls reports how many chat/responses requests reached the mock
+// provider for this setup. A cache hit is short-circuited by the semantic cache
+// plugin, so this count is deterministic evidence that a replay never went to
+// the provider.
+func (ts *TestSetup) MockProviderCalls() int64 {
+	return ts.Mocker.GetStats().MockedRequests
 }
 
 // NewTestSetup creates a new test setup with default configuration
@@ -515,13 +540,34 @@ var (
 	sharedTestNamespaceErr  error
 )
 
-// ensureSharedTestNamespace creates the shared test class exactly once per
-// test process — sync.Once gates the TOCTOU race between concurrent
-// Plugin.Init calls (each of which would otherwise check-then-create against
-// the shared store and one would lose the race).
-//
-// Subsequent Plugin.Init calls in tests still invoke CreateNamespace, but the
-// vectorstore implementations short-circuit when the class already exists.
+// idempotentNamespaceStore makes namespace creation safe under t.Parallel().
+// Vector store drivers check for an index and then create it, so two tests can
+// both observe it missing and race on creation. Retrying on "already exists"
+// also lets the losing store instance record the existing index's field types.
+type idempotentNamespaceStore struct {
+	vectorstore.VectorStore
+}
+
+const namespaceCreateAttempts = 3
+
+func (s *idempotentNamespaceStore) CreateNamespace(ctx context.Context, namespace string, dimension int, properties map[string]vectorstore.VectorStoreProperties) error {
+	var err error
+	for attempt := 0; attempt < namespaceCreateAttempts; attempt++ {
+		err = s.VectorStore.CreateNamespace(ctx, namespace, dimension, properties)
+		if err == nil || !isNamespaceAlreadyExists(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func isNamespaceAlreadyExists(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "already exists")
+}
+
+// ensureSharedTestNamespace creates the shared test class once per test
+// process. Every CreateNamespace call (here and in Plugin.Init) goes through
+// idempotentNamespaceStore, so a concurrent winner is harmless.
 func ensureSharedTestNamespace(ctx context.Context, store vectorstore.VectorStore, dim int) error {
 	sharedTestNamespaceOnce.Do(func() {
 		sharedTestNamespaceErr = store.CreateNamespace(ctx, SharedTestNamespace, dim, VectorStoreProperties)
@@ -555,16 +601,18 @@ func NewTestSetupWithVectorStore(t *testing.T, config *Config, storeType vectors
 		t.Skipf("Vector store %s not available or failed to connect: %v", storeType, err)
 	}
 
-	// Pre-create the shared namespace exactly once across the test process so
-	// concurrent Plugin.Init calls don't lose the TOCTOU race inside the
-	// vector store driver (check-then-create).
+	// Namespace creation is check-then-create in the drivers; wrap the store so
+	// parallel tests tolerate a concurrent winner instead of failing with
+	// "index already exists".
+	nsStore := &idempotentNamespaceStore{VectorStore: store}
+
 	preCreateCtx, preCreateCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer preCreateCancel()
-	if err := ensureSharedTestNamespace(preCreateCtx, store, config.Dimension); err != nil {
+	if err := ensureSharedTestNamespace(preCreateCtx, nsStore, config.Dimension); err != nil {
 		t.Fatalf("Failed to create shared test namespace: %v", err)
 	}
 
-	plugin, err := Init(schemas.NewBifrostContext(context.Background(), schemas.NoDeadline), config, logger, store)
+	plugin, err := Init(schemas.NewBifrostContext(context.Background(), schemas.NoDeadline), config, logger, nsStore)
 	if err != nil {
 		t.Fatalf("Failed to initialize plugin: %v", err)
 	}
@@ -574,17 +622,18 @@ func NewTestSetupWithVectorStore(t *testing.T, config *Config, storeType vectors
 	clearTestKeysWithStore(t, pluginImpl.store)
 
 	// Get a mocked Bifrost client
-	client := getMockedBifrostClient(t, ctx, logger, plugin, extraPlugins...)
+	client, mockerPlugin := getMockedBifrostClient(t, ctx, logger, plugin, extraPlugins...)
 
 	// Wire the global client as the embedding executor so semantic search works.
 	pluginImpl.SetEmbeddingRequestExecutor(throttledEmbeddingExecutor(client.EmbeddingRequest))
 
 	return &TestSetup{
 		Logger: logger,
-		Store:  store,
+		Store:  nsStore,
 		Plugin: plugin,
 		Client: client,
 		Config: config,
+		Mocker: mockerPlugin,
 	}
 }
 
@@ -670,6 +719,42 @@ func AssertCacheHit(t *testing.T, response *schemas.BifrostResponse, expectedCac
 	}
 
 	t.Log("✅ Response correctly served from cache")
+}
+
+// AssertCacheHitWithID verifies a cache hit that names the concrete entry it
+// replayed. The plugin stamps cache_debug.cache_id only when serving a hit, so
+// this is deterministic evidence of a cache read — unlike wall-clock timing.
+func AssertCacheHitWithID(t *testing.T, response *schemas.BifrostResponse, expectedCacheType string) string {
+	t.Helper()
+	AssertCacheHit(t, response, expectedCacheType)
+
+	extraFields := response.GetExtraFields()
+	if extraFields.CacheDebug == nil || !extraFields.CacheDebug.CacheHit {
+		return ""
+	}
+	if extraFields.CacheDebug.CacheID == nil || *extraFields.CacheDebug.CacheID == "" {
+		t.Error("cache hit did not name a cache entry (cache_debug.cache_id is empty)")
+		return ""
+	}
+	return *extraFields.CacheDebug.CacheID
+}
+
+// AssertCacheMissWithID verifies a cache miss that names the entry it will
+// write, returning that ID. On a direct hit of the same request the replay
+// must name the same entry.
+func AssertCacheMissWithID(t *testing.T, response *schemas.BifrostResponse) string {
+	t.Helper()
+	AssertNoCacheHit(t, response)
+
+	extraFields := response.GetExtraFields()
+	if extraFields.CacheDebug == nil || extraFields.CacheDebug.CacheHit {
+		return ""
+	}
+	if extraFields.CacheDebug.CacheID == nil || *extraFields.CacheDebug.CacheID == "" {
+		t.Error("cache miss did not name the entry it would write (cache_debug.cache_id is empty)")
+		return ""
+	}
+	return *extraFields.CacheDebug.CacheID
 }
 
 // AssertNoCacheHit verifies that a response was NOT served from cache

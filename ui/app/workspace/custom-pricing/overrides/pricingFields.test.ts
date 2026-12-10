@@ -79,13 +79,15 @@ describe("pricingFieldUnit", () => {
 			"input_cost_per_query",
 			"code_interpreter_cost_per_session",
 			"output_cost_per_image_high_quality",
+			"output_cost_per_avatar_second",
+			"output_cost_per_custom_avatar_second",
 		]) {
 			expect(pricingFieldUnit(key), key).toBe("currency");
 		}
 	});
 
 	// Guards future additions: every catalogued field must resolve to a unit,
-	// and only the one known multiplier may be non-currency/non-token.
+	// and the known multiplier and character fields stay in their own buckets.
 	it("resolves a unit for every catalogued pricing field", () => {
 		const byUnit: Record<string, string[]> = { token: [], currency: [], multiplier: [], character: [] };
 		for (const field of PRICING_FIELDS) {
@@ -93,7 +95,7 @@ describe("pricingFieldUnit", () => {
 			expect(byUnit[unit], `${field.key} resolved to unexpected unit ${unit}`).toBeDefined();
 			byUnit[unit].push(field.key);
 		}
-		expect(PRICING_FIELDS).toHaveLength(137);
+		expect(PRICING_FIELDS).toHaveLength(139);
 		expect(byUnit.multiplier).toEqual(["inference_geo_us_multiplier", "off_peak_cost_multiplier"]);
 		expect(byUnit.character).toEqual(["input_cost_per_character"]);
 		// Sanity: the split is real, not everything collapsing into one bucket.

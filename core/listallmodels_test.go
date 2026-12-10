@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,16 +153,36 @@ func TestListAllModelsUnreachableProviderDoesNotBlockAggregate(t *testing.T) {
 // walk, so a later page timed out and the aggregate silently kept only the
 // first 1,000 models while the provider-scoped listing returned all of them).
 func TestListAllModelsIncludesEveryPageOfASlowLargeProvider(t *testing.T) {
-	const totalModels = 2*schemas.DefaultPageSize + 500
+	const (
+		totalModels = 2*schemas.DefaultPageSize + 500
+		// A single fetch stays far inside its deadline even under a loaded
+		// suite, while the three fetches of the walk together outlive it: a
+		// whole-walk deadline still drops the last page.
+		pageDelay   = 1500 * time.Millisecond
+		pageTimeout = 4 * time.Second
+	)
 	ids := make([]string, totalModels)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("model-%05d", i)
 	}
 	listing := openAIStyleModelsHandler(ids...)
-	// Each page re-fetches the upstream catalog; every fetch alone fits the
-	// deadline below, but two of them back to back do not.
+
+	// Every page re-fetches the upstream catalog. Count fetches and gate each
+	// response on the test, so page completion is controlled by the test rather
+	// than by a fixed sleep racing the deadline under scheduler pressure.
+	var pages atomic.Int32
+	pageArrived := make(chan struct{}, 8)
+	releasePage := make(chan struct{}, 8)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(300 * time.Millisecond)
+		pages.Add(1)
+		select {
+		case pageArrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-releasePage:
+		case <-time.After(30 * time.Second): // never strand server cleanup
+		}
 		listing(w, r)
 	}))
 	t.Cleanup(srv.Close)
@@ -172,7 +193,7 @@ func TestListAllModelsIncludesEveryPageOfASlowLargeProvider(t *testing.T) {
 	tuneProviderForTest(t, account, schemas.OpenAI)
 
 	oldTimeout := listAllModelsProviderTimeout
-	listAllModelsProviderTimeout = 500 * time.Millisecond
+	listAllModelsProviderTimeout = pageTimeout
 	t.Cleanup(func() { listAllModelsProviderTimeout = oldTimeout })
 
 	client := newListModelsTestClient(t, account, nil)
@@ -180,18 +201,49 @@ func TestListAllModelsIncludesEveryPageOfASlowLargeProvider(t *testing.T) {
 	ctx := schemas.NewBifrostContext(context.Background(), schemas.NoDeadline)
 	defer ctx.Cancel()
 
-	resp, bfErr := client.ListAllModels(ctx, &schemas.BifrostListModelsRequest{})
-	if bfErr != nil {
-		t.Fatalf("ListAllModels returned error: %s", bfErr.GetErrorString())
+	type listResult struct {
+		resp *schemas.BifrostListModelsResponse
+		err  *schemas.BifrostError
 	}
-	if resp.NextPageToken != "" {
-		t.Fatalf("unpaged aggregate returned next_page_token %q; want every row in one response", resp.NextPageToken)
+	result := make(chan listResult, 1)
+	go func() {
+		resp, bfErr := client.ListAllModels(ctx, &schemas.BifrostListModelsRequest{})
+		result <- listResult{resp, bfErr}
+	}()
+
+	// 2500 models at a 1000-model page size means three fetches. Release them
+	// one at a time, each after pageDelay, so the walk (4.5s) is longer than
+	// pageTimeout (4s) without any fetch approaching the deadline.
+	for page := 1; page <= 3; page++ {
+		select {
+		case <-pageArrived:
+			time.Sleep(pageDelay)
+			releasePage <- struct{}{}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("timed out waiting for page %d of the upstream catalog", page)
+		}
 	}
-	if got := len(resp.Data); got != totalModels {
-		t.Fatalf("aggregate returned %d of the provider's %d models with no continuation token", got, totalModels)
+
+	var got listResult
+	select {
+	case got = <-result:
+	case <-time.After(30 * time.Second):
+		t.Fatal("ListAllModels did not finish after all pages were released")
 	}
-	if last := "openai/" + ids[totalModels-1]; !containsModelID(resp, last) {
+	if got.err != nil {
+		t.Fatalf("ListAllModels returned error: %s", got.err.GetErrorString())
+	}
+	if got.resp.NextPageToken != "" {
+		t.Fatalf("unpaged aggregate returned next_page_token %q; want every row in one response", got.resp.NextPageToken)
+	}
+	if n := len(got.resp.Data); n != totalModels {
+		t.Fatalf("aggregate returned %d of the provider's %d models with no continuation token", n, totalModels)
+	}
+	if last := "openai/" + ids[totalModels-1]; !containsModelID(got.resp, last) {
 		t.Fatalf("aggregate is missing the provider's last page (no %s)", last)
+	}
+	if fetches := pages.Load(); fetches != 3 {
+		t.Fatalf("upstream catalog was fetched %d times; want one fetch per page (3)", fetches)
 	}
 }
 

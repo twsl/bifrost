@@ -241,7 +241,9 @@ func TestCacheTypeWithEmbeddingRequests(t *testing.T) {
 	t.Log("✅ CacheTypeKey works correctly with embedding requests")
 }
 
-// TestCacheTypePerformanceCharacteristics tests that different cache types have expected performance
+// TestCacheTypePerformanceCharacteristics tests that direct-only and default
+// cache lookups replay the same concrete entry. Durations are logged for
+// information only: wall-clock bounds flake under load with a ~1ms mock.
 func TestCacheTypePerformanceCharacteristics(t *testing.T) {
 	t.Parallel()
 	setup := NewTestSetup(t)
@@ -284,18 +286,15 @@ func TestCacheTypePerformanceCharacteristics(t *testing.T) {
 
 	t.Logf("Default cache lookup took: %v", duration3)
 
-	// Both lookups hit direct cache so both must be substantially faster than
-	// a real upstream call. Compare against an upper bound rather than each
-	// other (relative comparisons flake under CI load); 1s is generous and
-	// still proves a cached lookup didn't silently hit the network.
-	const upperBoundForCacheLookup = 1 * time.Second
-	if duration2 > upperBoundForCacheLookup {
-		t.Errorf("direct-only cache lookup took %v, expected < %v (provider likely called)", duration2, upperBoundForCacheLookup)
+	// Both lookups must name the same concrete cache entry — deterministic
+	// evidence they were served from storage rather than by an upstream call.
+	entryID2 := AssertCacheHitWithID(t, &schemas.BifrostResponse{ChatResponse: response2}, string(CacheTypeDirect))
+	entryID3 := AssertCacheHitWithID(t, &schemas.BifrostResponse{ChatResponse: response3}, string(CacheTypeDirect))
+	if entryID2 != "" && entryID3 != "" && entryID2 != entryID3 {
+		t.Errorf("direct-only and default lookups used different entries: %s vs %s", entryID2, entryID3)
 	}
-	if duration3 > upperBoundForCacheLookup {
-		t.Errorf("default-mode cache lookup took %v, expected < %v (provider likely called)", duration3, upperBoundForCacheLookup)
-	}
-	t.Log("✅ Cache type performance characteristics validated")
+	t.Logf("Cache replay entry ID: %s", entryID2)
+	t.Log("✅ Cache type characteristics validated (entry IDs match)")
 }
 
 type directFastPathStore struct {

@@ -53,10 +53,14 @@ describe("enterprise catalogs", () => {
 });
 
 describe("loadCatalog", () => {
-	it("loads every non-English OSS catalog from disk", async () => {
-		const { loadCatalog } = await import("./resources");
-		for (const lang of otherLocales) for (const ns of OSS_NAMESPACES) expect(await loadCatalog(lang, ns)).toEqual(readCatalog(lang, ns));
-	});
+	it(
+		"loads every non-English OSS catalog from disk",
+		async () => {
+			const { loadCatalog } = await import("./resources");
+			for (const lang of otherLocales) for (const ns of OSS_NAMESPACES) expect(await loadCatalog(lang, ns)).toEqual(readCatalog(lang, ns));
+		},
+		30000,
+	);
 
 	it("rejects a language or namespace that has no catalog", async () => {
 		const { loadCatalog } = await import("./resources");

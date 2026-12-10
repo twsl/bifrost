@@ -196,3 +196,8 @@ lockedmap	transports/bifrost-http/websocket	Pool.idle	handle: idle upstream conn
 lockedmap	transports/bifrost-http/websocket	Pool.probingPerKey	handle: connection probes in flight
 lockedmap	transports/bifrost-http/websocket	SessionManager.sessions	handle: open websocket sessions
 lockedmap	framework/sidekiq	Runner.retention	registry: job retention periods registered at boot
+lockedmap	framework/logstore	HybridLogStore.excludedPayloadFields	config: immutable database fields excluded from object-storage offload
+lockedmap	framework/logstore	HybridLogStore.excludedRequestTypes	config: immutable log object types excluded from object-storage offload
+lockedmap	framework/logstore	HybridLogStore.peers	handle: object-store handles keyed by the owning peer
+lockedmap	framework/logstore	HybridLogStore.unconfirmed	inflight: batch-insert log IDs awaiting confirmation after a failed insert
+pkgsyncmap	transports/bifrost-http/integrations	genAIStreams	inflight: Gemini stream conversion state, removed when each stream ends

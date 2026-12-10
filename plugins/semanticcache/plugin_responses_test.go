@@ -171,6 +171,7 @@ func TestResponsesAPIDifferentParameters(t *testing.T) {
 // TestResponsesAPISemanticMatching tests semantic similarity matching with Responses API
 func TestResponsesAPISemanticMatching(t *testing.T) {
 	t.Parallel()
+	skipWithoutOpenAIKey(t, "semantic cache hits require live embeddings")
 	setup := NewTestSetup(t)
 	defer setup.Cleanup()
 
