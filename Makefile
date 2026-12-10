@@ -37,7 +37,7 @@ GO_BIN_DIR=$(or $(shell go env GOBIN 2>/dev/null),$(shell go env GOPATH 2>/dev/n
 # Export it so recipe shells can find air, pulse, dlv, and other installed tools.
 export PATH := $(GO_BIN_DIR):$(PATH)
 
-# Ensures the Node version pinned in .nvmrc is active before any npm/node call.
+# Ensures the Node version pinned in .nvmrc is active before any node/npx call.
 # nvm is a shell function, so each recipe that needs it must inline this snippet
 # via `$(USE_NODE); <your command>`.
 USE_NODE = NVM_SH="$${NVM_DIR:-$$HOME/.nvm}/nvm.sh"; \
@@ -115,13 +115,11 @@ cleanup-enterprise: ## Clean up enterprise directories if present
 	@$(ECHO) "$(GREEN)Enterprise cleaned up$(NC)"
 
 install-ui: cleanup-enterprise
-	@$(USE_NODE); \
-	 which node > /dev/null || ($(ECHO) "$(RED)Error: Node.js is not installed. Please install Node.js first.$(NC)" && exit 1); \
-	 which npm > /dev/null || ($(ECHO) "$(RED)Error: npm is not installed. Please install npm first.$(NC)" && exit 1); \
-	 $(ECHO) "$(GREEN)Node.js $$(node -v) and npm $$(npm -v) are installed$(NC)"; \
-	 if [ ! -d "ui/node_modules" ] || [ "ui/package.json" -nt "ui/node_modules/.package-lock.json" ] || [ "ui/package-lock.json" -nt "ui/node_modules/.package-lock.json" ]; then \
-	   $(ECHO) "$(YELLOW)Dependencies changed, running npm ci...$(NC)"; \
-	   cd ui && npm ci; \
+	@which bun > /dev/null || ($(ECHO) "$(RED)Error: Bun is not installed. Please install Bun from https://bun.sh first.$(NC)" && exit 1); \
+	 $(ECHO) "$(GREEN)Bun $$(bun --version) is installed$(NC)"; \
+	 if [ ! -d "ui/node_modules" ] || [ ! -x "ui/node_modules/.bin/vite" ] || [ "ui/package.json" -nt "ui/node_modules/.bin/vite" ] || [ "ui/bun.lock" -nt "ui/node_modules/.bin/vite" ]; then \
+	   $(ECHO) "$(YELLOW)Dependencies changed, running bun install...$(NC)"; \
+	   cd ui && bun install --frozen-lockfile; \
 	 else \
 	   $(ECHO) "$(GREEN)UI dependencies up to date, skipping install$(NC)"; \
 	 fi
@@ -244,11 +242,11 @@ dev: install-ui install-air setup-workspace $(if $(DEBUG),install-delve) ## Star
 	fi; \
 	$(ECHO) ""; \
 	$(ECHO) "$(YELLOW)Starting UI development server...$(NC)"; \
-	$(USE_NODE); if [ -n "$(DISABLE_PROFILER)" ]; then \
+	if [ -n "$(DISABLE_PROFILER)" ]; then \
 		$(ECHO) "$(CYAN)DevProfiler disabled for testing$(NC)"; \
-		(cd ui && BIFROST_PORT=$(PORT) BIFROST_DISABLE_PROFILER=1 npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_DISABLE_PROFILER=1 bun run dev) & \
 	else \
-		(cd ui && BIFROST_PORT=$(PORT) npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) bun run dev) & \
 	fi; \
 	ui_pid="$$!"; \
 	$(ECHO) "$(YELLOW)[make dev] UI dev server started with pid $$ui_pid$(NC)"; \
@@ -332,11 +330,11 @@ dev-pulse: install-ui install-pulse setup-workspace $(if $(DEBUG),install-delve)
 	fi; \
 	$(ECHO) ""; \
 	$(ECHO) "$(YELLOW)Starting UI development server...$(NC)"; \
-	$(USE_NODE); if [ -n "$(DISABLE_PROFILER)" ]; then \
+	if [ -n "$(DISABLE_PROFILER)" ]; then \
 		$(ECHO) "$(CYAN)DevProfiler disabled for testing$(NC)"; \
-		(cd ui && BIFROST_PORT=$(PORT) BIFROST_DISABLE_PROFILER=1 npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_DISABLE_PROFILER=1 bun run dev) & \
 	else \
-		(cd ui && BIFROST_PORT=$(PORT) npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) bun run dev) & \
 	fi; \
 	ui_pid="$$!"; \
 	$(ECHO) "$(YELLOW)[make dev-pulse] UI dev server started with pid $$ui_pid$(NC)"; \
@@ -362,7 +360,7 @@ dev-pulse: install-ui install-pulse setup-workspace $(if $(DEBUG),install-delve)
 build-ui: install-ui ## Build ui
 	@$(ECHO) "$(GREEN)Building ui...$(NC)"
 	@rm -rf ui/.next
-	@$(USE_NODE); cd ui && npm run build && npm run copy-build
+	@cd ui && bun run build && bun run copy-build
 
 build: build-ui ## Build bifrost-http binary (BUILD_TAGS adds Go build tags; the MCP harness passes harness)
 	@if [ -n "$(LOCAL)" ]; then \
@@ -1769,7 +1767,7 @@ run-a11y-audit: install-playwright ## Scan every UI route with axe-core and repo
 	@$(ECHO) "$(GREEN)Running accessibility audit...$(NC)"
 	@cd tests/e2e && A11Y_ROUTES="$(ROUTES)" A11Y_MIN_SCORE="$(MIN_SCORE)" npx playwright test --config=playwright.a11y.config.ts
 	@$(ECHO) "$(CYAN)Report: tests/e2e/a11y-report/summary.md$(NC)"
-	@$(ECHO) "$(CYAN)Static JSX checks: cd ui && npm run lint:a11y$(NC)"
+	@$(ECHO) "$(CYAN)Static JSX checks: cd ui && bun run lint:a11y$(NC)"
 
 # Flags for tests/e2e/scripts/run-e2e.mjs, built from the make variables below.
 E2E_RUNNER_ARGS = $(if $(WORKERS),--workers $(WORKERS)) $(if $(FLOW),--features $(FLOW)) $(if $(RERUN),--rerun $(RERUN)) $(if $(SKIP_BUILD),--skip-build) $(if $(KEEP),--keep) $(if $(INTERACTIVE),--ui)
@@ -1926,7 +1924,7 @@ fmt: ## Format Go code
 format: ## Format code (Usage: make format ui)
 ifeq (ui,$(filter ui,$(MAKECMDGOALS)))
 	@$(ECHO) "$(GREEN)Formatting UI code...$(NC)"
-	@cd ui && $(USE_NODE); npm run format
+	@cd ui && bun run format
 else
 	@$(ECHO) "$(YELLOW)Usage: make format ui$(NC)"
 endif
