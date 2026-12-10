@@ -2,6 +2,8 @@ module github.com/twsl/bifrost/twsl
 
 go 1.27.4
 
+replace github.com/twsl/bifrost/twsl-plugins => ../twsl-plugins
+
 require (
 	github.com/fasthttp/router v1.5.4
 	github.com/maximhq/bifrost/core v1.18.0
@@ -9,6 +11,7 @@ require (
 	github.com/maximhq/bifrost/transports/v2 v2.8.0
 	github.com/stretchr/testify v1.12.1
 	github.com/tidwall/gjson v1.18.0
+	github.com/twsl/bifrost/twsl-plugins v0.0.0
 	github.com/valyala/fasthttp v1.74.0
 	go.uber.org/automaxprocs v1.6.0
 	gorm.io/gorm v1.31.1

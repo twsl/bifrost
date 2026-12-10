@@ -18,3 +18,9 @@ a migration, auth wiring or a handler belongs in the sibling
 No OSS module imports this module. The edition composition root
 (`twsl/cmd/bifrost-http`) imports it and registers each plugin's factory on the
 OSS server through the plugin factory seam.
+
+## Plugins
+
+- `opencodesession` — an `LLMPlugin` that gives requests routed to the built-in
+  `opencode-go`/`opencode-zen` providers a stable per-conversation identity,
+  which the OpenCode provider sends upstream as `x-opencode-session`.

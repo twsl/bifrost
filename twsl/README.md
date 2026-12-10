@@ -20,6 +20,36 @@ provider/model pair to its fallback while its circuit is open. Its seed
 policies come from the `circuit-breaker` entry in `config.json`; the admin API
 then owns the document in the edition's config-store table.
 
+`twsl-plugins/opencodesession` supplies a per-conversation identity for the
+built-in `opencode-go` and `opencode-zen` providers, including requests that
+fall back to them. Bifrost's OpenCode provider turns that identity into the
+upstream `x-opencode-session` header. Clients that do not send a stable session
+header (for example VS Code GitHub Copilot Chat) get an identity derived from
+the first user message, sorted tool names and model; later turns, history
+trimming and tool ordering leave it unchanged. An explicit `x-bf-session-id`,
+harness session header or client-sent `x-opencode-session` always wins.
+
+The plugin is enabled by default and appears in the dashboard's Plugins page.
+Boot seeds an enabled plugin row when none exists, so the toggle shows on;
+disabling it there or with a `config.json` entry whose `enabled` is `false`
+turns it off. Optional settings under `config`:
+
+```json
+{
+  "plugins": [
+    {
+      "name": "opencode-session",
+      "enabled": true,
+      "config": {
+        "prefix": "ses_",
+        "max_anchor_len": 2048,
+        "disable_derivation": false
+      }
+    }
+  ]
+}
+```
+
 Rules:
 
 - No OSS module imports this module.
