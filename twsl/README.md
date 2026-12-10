@@ -331,3 +331,103 @@ credential failures cool the key for **every model of that provider** (a charge
 or account failure is not model-specific); rate limits cool only the model that
 was refused. A key named in the budget plugin can also be keyed by name instead
 of its generated ID, so the example's budgets are registered as written.
+
+## SSO and user provisioning (OIDC and OAuth 2.0)
+
+The edition signs users in through any OpenID Connect provider (Logto, Keycloak,
+Okta, Entra ID, ...) or plain OAuth 2.0 provider (GitHub, ...) and provisions a
+dashboard user for each identity. The
+settings are one document in the `sso_config` table; an `sso` entry in
+`config.json` seeds it on a fresh database and the admin API (`/api/sso/config`)
+owns it afterwards.
+
+```json
+{
+  "plugins": [
+    {
+      "name": "sso",
+      "enabled": true,
+      "config": {
+        "enabled": true,
+        "issuer_url": "https://your-tenant.logto.app/oidc",
+        "client_id": "your-web-app-id",
+        "client_secret": "env.BIFROST_SSO_CLIENT_SECRET",
+        "scopes": ["openid", "profile", "email", "offline_access"],
+        "trusted_networks": ["10.0.0.0/8"],
+        "claims": { "groups": "roles" },
+        "admin_roles": ["bifrost-admin"],
+        "default_role": "member",
+        "auto_provision": true,
+        "allow_password_login": true
+      }
+    }
+  ]
+}
+```
+
+- The entry is a seed document, not a plugin: boot hides it from the plugin
+  loader and only reads it when the `sso_config` row does not exist yet.
+  `enabled: false` on the entry skips the seed; an existing document is never
+  overwritten.
+- Register `https://<dashboard>/api/sso/callback` as the redirect URI on the
+  provider (or set `redirect_url` to the exact registered value). The default is
+  derived from the request, including `server.base_path`.
+- `offline_access` makes the provider issue a refresh token; the dashboard
+  refreshes the IdP session behind a live dashboard session with
+  `POST /api/sso/refresh`.
+- A private/self-hosted IdP is reachable only when its network is listed in
+  `trusted_networks`; metadata and link-local addresses stay blocked.
+- The callback validates the ID token against the provider's JWKS, checks the
+  issuer, audience, expiry and nonce, and then creates the same OSS dashboard
+  session the password login creates, so the existing auth middleware accepts it
+  unchanged.
+- `allow_password_login` defaults to true, so a provider outage cannot lock the
+  administrator out.
+- The authenticated user directory is `/api/users` (list), `/api/users/{id}`
+  (get, patch, delete) and `/api/users/me`. Deactivating or deleting a user
+  revokes their dashboard sessions.
+- Roles are enforced on the edition's SSO and user endpoints. The OSS
+  management API still accepts any valid dashboard session, so a member can
+  reach it until the RBAC matrix replaces that check.
+
+### OAuth 2.0 (GitHub example)
+
+Set `protocol` to `"oauth2"` for a provider that publishes no discovery
+document. The endpoints are named in the document instead of discovered:
+
+```json
+{
+  "enabled": true,
+  "protocol": "oauth2",
+  "authorization_url": "https://github.com/login/oauth/authorize",
+  "token_url": "https://github.com/login/oauth/access_token",
+  "userinfo_url": "https://api.github.com/user",
+  "client_id": "your-oauth-app-id",
+  "client_secret": "env.BIFROST_SSO_CLIENT_SECRET",
+  "scopes": ["read:user", "user:email"],
+  "claims": { "subject": "id", "username": "login" },
+  "auto_provision": true
+}
+```
+
+- Identity comes from the userinfo endpoint, not an ID token: there is no ID
+  token validation and no nonce. PKCE S256 is still sent.
+- `issuer_url` is optional. It namespaces provisioned users and defaults to the
+  scheme and host of `authorization_url` (`https://github.com` here).
+- `identity_namespace` is the saved namespace provisioned users are keyed by.
+  It is fixed on the first save, so switching `protocol` or changing the
+  endpoints never re-provisions existing users under a new issuer. Omit it to
+  keep the stored namespace; set it explicitly only when deliberately changing
+  identity sources.
+- OAuth 2.0 has no default scopes; the document must list the ones the userinfo
+  endpoint needs.
+- A refresh re-reads the userinfo endpoint with the new access token and
+  requires the same subject, or the session ends.
+- `/api/sso/discover` is OIDC-only; an OAuth 2.0 document is entered by hand.
+- GitHub returns a null `email` when the user's email is private, so the
+  provisioned row may have no email.
+
+The UI lives in `ui/app/twsl`: `components/scim/scimView.tsx` is the provider
+settings page and `components/user-groups/usersView.tsx` the user directory.
+Build the edition binary with `make build-twsl`, which builds the UI into the
+edition's embed directory.

@@ -2,8 +2,10 @@ import { LanguageSwitcher } from "@/components/language-switcher";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useSsoStatus, ssoErrorFromLocation } from "@/app/twsl/lib/hooks/useSsoStatus";
 import { useBranding } from "@/lib/hooks/useBranding";
 import { getErrorMessage, useLoginMutation } from "@/lib/store/apis";
+import { withBasePath } from "@/lib/utils/basePath";
 import { DEFAULT_POST_LOGIN_PATH, getLoginGotoFromSearch } from "@/lib/utils/loginGoto";
 import { BooksIcon, DiscordLogoIcon, GithubLogoIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
@@ -14,15 +16,19 @@ import { useTranslation } from "react-i18next";
 
 export default function LoginView() {
 	const { t } = useTranslation("login");
+	const { t: tTwsl } = useTranslation("twsl");
 	const { resolvedTheme } = useTheme();
 	const [mounted, setMounted] = useState(false);
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
 	const [showPassword, setShowPassword] = useState(false);
-	const [errorMessage, setErrorMessage] = useState("");
+	const [errorMessage, setErrorMessage] = useState(ssoErrorFromLocation() ?? "");
 	const navigate = useNavigate();
 	const [isLoading, setIsLoading] = useState(false);
 	const [login, { isLoading: isLoggingIn }] = useLoginMutation();
+	const { status: ssoStatus } = useSsoStatus();
+	const passwordLoginAvailable = ssoStatus ? ssoStatus.password_login_available : true;
+	const ssoLoginHref = `${withBasePath("/api/sso/login")}?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 
 	useEffect(() => {
 		setMounted(true);
@@ -84,55 +90,76 @@ export default function LoginView() {
 						<p className="text-muted-foreground text-sm">{t("welcomeSubtitle")}</p>
 					</div>
 
-					<form onSubmit={handleSubmit} className="space-y-5">
-						{errorMessage && <div className="bg-destructive/10 text-destructive rounded-sm p-3 text-sm">{errorMessage}</div>}
+					{passwordLoginAvailable ? (
+						<form onSubmit={handleSubmit} className="space-y-5">
+							{errorMessage && <div className="bg-destructive/10 text-destructive rounded-sm p-3 text-sm">{errorMessage}</div>}
 
-						<div className="space-y-2">
-							<Label htmlFor="username" className="text-sm font-medium">
-								{t("username")}
-							</Label>
-							<Input
-								id="username"
-								type="text"
-								placeholder={t("usernamePlaceholder")}
-								value={username}
-								onChange={(e) => setUsername(e.target.value)}
-								required
-								className="text-sm"
-								autoComplete="username"
-							/>
-						</div>
-
-						<div className="space-y-2">
-							<Label htmlFor="password" className="text-sm font-medium">
-								{t("password")}
-							</Label>
-							<div className="relative">
+							<div className="space-y-2">
+								<Label htmlFor="username" className="text-sm font-medium">
+									{t("username")}
+								</Label>
 								<Input
-									id="password"
-									type={showPassword ? "text" : "password"}
-									placeholder={t("passwordPlaceholder")}
-									value={password}
-									onChange={(e) => setPassword(e.target.value)}
+									id="username"
+									type="text"
+									placeholder={t("usernamePlaceholder")}
+									value={username}
+									onChange={(e) => setUsername(e.target.value)}
 									required
-									className="pr-10 text-sm"
-									autoComplete="current-password"
+									className="text-sm"
+									autoComplete="username"
 								/>
-								<button
-									type="button"
-									onClick={() => setShowPassword(!showPassword)}
-									className="text-muted-foreground hover:text-foreground absolute top-1/2 right-3 -translate-y-1/2 transition-colors"
-									aria-label={showPassword ? t("hidePassword") : t("showPassword")}
-								>
-									{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-								</button>
 							</div>
-						</div>
 
-						<Button type="submit" className="h-9 w-full text-sm" isLoading={isLoading} disabled={isLoading}>
-							{isLoading || isLoggingIn ? t("signingIn") : t("signIn")}
-						</Button>
-					</form>
+							<div className="space-y-2">
+								<Label htmlFor="password" className="text-sm font-medium">
+									{t("password")}
+								</Label>
+								<div className="relative">
+									<Input
+										id="password"
+										type={showPassword ? "text" : "password"}
+										placeholder={t("passwordPlaceholder")}
+										value={password}
+										onChange={(e) => setPassword(e.target.value)}
+										required
+										className="pr-10 text-sm"
+										autoComplete="current-password"
+									/>
+									<button
+										type="button"
+										onClick={() => setShowPassword(!showPassword)}
+										className="text-muted-foreground hover:text-foreground absolute top-1/2 right-3 -translate-y-1/2 transition-colors"
+										aria-label={showPassword ? t("hidePassword") : t("showPassword")}
+									>
+										{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+									</button>
+								</div>
+							</div>
+
+							<Button type="submit" className="h-9 w-full text-sm" isLoading={isLoading} disabled={isLoading}>
+								{isLoading || isLoggingIn ? t("signingIn") : t("signIn")}
+							</Button>
+						</form>
+					) : errorMessage ? (
+						<div className="bg-destructive/10 text-destructive rounded-sm p-3 text-sm">{errorMessage}</div>
+					) : null}
+
+					{ssoStatus?.enabled ? (
+						<div className="space-y-3">
+							{passwordLoginAvailable ? (
+								<div className="flex items-center gap-3">
+									<div className="bg-border h-px flex-1" />
+									<span className="text-muted-foreground text-xs uppercase">{tTwsl("loginPage.or")}</span>
+									<div className="bg-border h-px flex-1" />
+								</div>
+							) : null}
+							<Button asChild variant="outline" className="h-9 w-full text-sm">
+								<a href={ssoLoginHref} data-testid="sso-login-button">
+									{ssoStatus.button_label || tTwsl("loginPage.continueWithSso")}
+								</a>
+							</Button>
+						</div>
+					) : null}
 
 					{/* Social Links */}
 					<div className="flex items-center justify-center gap-4 pt-4">
