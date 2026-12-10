@@ -68,8 +68,8 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 
 func TestNewRegistersEditionPlugins(t *testing.T) {
 	e := New()
-	if len(e.plugins) != 2 {
-		t.Fatalf("plugins = %+v, want the cliproxyapi adapter and the circuit breaker", e.plugins)
+	if len(e.plugins) != 3 {
+		t.Fatalf("plugins = %+v, want the cliproxyapi adapter, circuit breaker, and usage budget", e.plugins)
 	}
 	if e.plugins[0].name != cliproxyapi.PluginName {
 		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, cliproxyapi.PluginName)

@@ -1,0 +1,6 @@
+{
+	"title": "Бюджет, синхронизированный с использованием",
+	"help": "Брать бюджет расходов из использования вышестоящего провайдера, например подписки OpenCode или баланса DeepSeek.",
+	"saveFailed": "Could not save the usage budget preference",
+	"refreshFailed": "Could not refresh provider usage"
+}

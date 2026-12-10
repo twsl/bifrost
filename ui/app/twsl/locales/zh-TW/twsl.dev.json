@@ -1,0 +1,6 @@
+{
+	"title": "用量同步預算",
+	"help": "從上游供應商的用量同步支出預算，例如 OpenCode 訂閱或 DeepSeek 餘額。",
+	"saveFailed": "Could not save the usage budget preference",
+	"refreshFailed": "Could not refresh provider usage"
+}

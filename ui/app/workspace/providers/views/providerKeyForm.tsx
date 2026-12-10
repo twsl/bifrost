@@ -6,6 +6,7 @@ import { getErrorMessage } from "@/lib/store";
 import { useCreateProviderKeyMutation, useGetProviderKeysQuery, useUpdateProviderKeyMutation } from "@/lib/store/apis/providersApi";
 import { ModelProvider } from "@/lib/types/config";
 import { modelProviderKeySchema } from "@/lib/types/schemas";
+import { useProviderUsageBudget } from "@enterprise/components/provider-usage-budget/useProviderUsageBudget";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Save } from "lucide-react";
@@ -57,6 +58,8 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 		},
 	});
 
+	const usageBudget = useProviderUsageBudget(provider.name, keyId ?? form.watch("key.id"), !isEditing, hasUpdateProviderAccess);
+
 	// Reset form when currentKey arrives (handles late async resolution)
 	// Skip reset if user has unsaved edits to avoid discarding changes during background refetches
 	useEffect(() => {
@@ -78,42 +81,53 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 		if (!form.formState.isValid && form.formState.errors.root?.message) {
 			return form.formState.errors.root?.message;
 		}
-		if (!form.formState.isDirty) {
+		if (!form.formState.isDirty && !usageBudget.dirty) {
 			return t("providers.noChanges");
 		}
 		return null;
-	}, [form?.formState.errors, form?.formState.isValid, form?.formState.isDirty, hasUpdateProviderAccess, t]);
+	}, [form?.formState.errors, form?.formState.isValid, form?.formState.isDirty, hasUpdateProviderAccess, t, usageBudget.dirty]);
 
-	const onSubmit = (value: any) => {
+	const onSubmit = async (value: any) => {
 		if (isEditing && !currentKey) return;
 		// The utility strips the UI-only _auth_type discriminators and says what the chosen
 		// method clears, since the update API keeps every field the payload omits.
 		const payload = applyAuthMethod(value.key, isEditing) as typeof value.key;
-		const mutation = isEditing
-			? updateProviderKey({
-					provider: provider.name,
-					keyId: currentKey!.id,
-					key: payload,
-				})
-			: createProviderKey({
-					provider: provider.name,
-					key: payload,
-				});
+		const mutation =
+			isEditing && !form.formState.isDirty
+				? undefined
+				: isEditing
+					? updateProviderKey({
+							provider: provider.name,
+							keyId: currentKey!.id,
+							key: payload,
+						})
+					: createProviderKey({
+							provider: provider.name,
+							key: payload,
+						});
 
-		mutation
-			.unwrap()
-			.then(() => {
-				onSave();
-			})
-			.catch((err) => {
-				if (err?.status === 409) {
-					form.setError("key.name", { message: getErrorMessage(err) });
-					return;
-				}
-				toast.error(isEditing ? t("providers.errorUpdatingKey") : t("providers.errorCreatingKey"), {
-					description: getErrorMessage(err),
-				});
+		try {
+			await mutation?.unwrap();
+		} catch (err) {
+			if ((err as { status?: number })?.status === 409) {
+				form.setError("key.name", { message: getErrorMessage(err) });
+				return;
+			}
+			toast.error(isEditing ? t("providers.errorUpdatingKey") : t("providers.errorCreatingKey"), {
+				description: getErrorMessage(err),
 			});
+			return;
+		}
+
+		try {
+			await usageBudget.save(currentKey?.id ?? payload.id);
+		} catch {
+			// A newly created key is already saved. Close the create form so a retry
+			// happens from the key editor instead of creating the key a second time.
+			if (!isEditing) onSave();
+			return;
+		}
+		onSave();
 	};
 
 	return (
@@ -126,6 +140,7 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 						baseProviderType={provider.custom_provider_config?.base_provider_type}
 						form={form}
 					/>
+					{usageBudget.panel}
 					{isEditing && currentKey?.config_hash && <ConfigSyncAlert className="mt-4" />}
 				</div>
 				<div className="bg-card sticky bottom-0 border-t px-4 py-4 md:px-8">
@@ -139,7 +154,7 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 									<span>
 										<Button
 											type="submit"
-											disabled={!form.formState.isDirty || !hasUpdateProviderAccess}
+											disabled={(!form.formState.isDirty && !usageBudget.dirty) || !hasUpdateProviderAccess}
 											isLoading={form.formState.isSubmitting || isCreatingProviderKey || isUpdatingProviderKey}
 											data-testid="key-save-btn"
 										>

@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"embed"
 	"flag"
 	"fmt"
 	"os"
@@ -41,9 +40,7 @@ func init() {
 	if defaultLogLevel == "" {
 		defaultLogLevel = bifrostServer.DefaultLogLevel
 	}
-	// The edition embeds no UI assets yet. A twsl UI build can be embedded here
-	// later; the OSS UI stays with the OSS build.
-	server = bifrostServer.NewBifrostHTTPServer(Version, embed.FS{})
+	server = bifrostServer.NewBifrostHTTPServer(Version, uiContent)
 	flag.StringVar(&server.Port, "port", bifrostServer.DefaultPort, "Port to run the server on")
 	flag.StringVar(&server.Host, "host", defaultHost, "Host to bind the server to (override with BIFROST_HOST)")
 	flag.StringVar(&server.AppDir, "app-dir", bifrostServer.DefaultAppDir, "Application data directory (contains config.json and logs)")

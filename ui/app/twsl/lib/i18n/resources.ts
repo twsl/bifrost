@@ -3,10 +3,13 @@
 // here when the twsl folder is present, otherwise to the OSS no-op fallback.
 import twslEn from "../../locales/en/twsl.json";
 
-export const ENTERPRISE_NAMESPACES = ["twsl"] as const;
+import usageBudgetEn from "../../locales/en/twsl.dev.json";
+
+export const ENTERPRISE_NAMESPACES = ["twsl", "twsl.dev"] as const;
 
 export const enterpriseResources = {
 	en: {
 		twsl: twslEn,
+		"twsl.dev": usageBudgetEn,
 	},
 } as const;

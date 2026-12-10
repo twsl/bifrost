@@ -19,6 +19,7 @@ ui/components/enterprise
 /transports/ui
 /transports/bifrost-http/lib/ui
 /transports/bifrost-http/ui/
+/twsl/cmd/bifrost-http/ui/
 transports/bifrost-http/logs/
 transports/bifrost-http/tmp/
 node_modules
