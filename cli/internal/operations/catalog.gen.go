@@ -331,6 +331,7 @@ var Catalog = []Operation{
 	{ID: "getBatchResults", Method: "GET", Path: "/v1/batches/{batch_id}/results", Summary: "Get batch results", Tags: []string{"Batch"}, Deprecated: false},
 	{ID: "getBusinessUnit", Method: "GET", Path: "/api/governance/business-units/{business_unit_id}", Summary: "Get business unit", Tags: []string{"Governance"}, Deprecated: false},
 	{ID: "getCaller", Method: "GET", Path: "/api/session/me", Summary: "Describe the caller", Tags: []string{"Session"}, Deprecated: false},
+	{ID: "getCircuitBreakerRecentHeaders", Method: "GET", Path: "/api/circuit-breaker/recent-headers", Summary: "List recently seen response headers", Tags: []string{"Circuit Breaker"}, Deprecated: false},
 	{ID: "getCircuitBreakerState", Method: "GET", Path: "/api/circuit-breaker/state", Summary: "Get circuit breaker state", Tags: []string{"Circuit Breaker"}, Deprecated: false},
 	{ID: "getClaudeCodeSkillsMarketplace", Method: "GET", Path: "/api/skills/serve/claude-code/.claude-plugin/marketplace.json", Summary: "Get Claude Code skills marketplace", Tags: []string{"Skills"}, Deprecated: false},
 	{ID: "getCodexSkillsMarketplace", Method: "GET", Path: "/api/skills/serve/codex/.agents/plugins/marketplace.json", Summary: "Get Codex skills marketplace JSON", Tags: []string{"Skills"}, Deprecated: false},

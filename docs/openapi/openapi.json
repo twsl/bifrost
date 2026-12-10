@@ -95609,32 +95609,71 @@
                                 "minItems": 1,
                                 "description": "List of response signals to evaluate. At least one required.",
                                 "items": {
-                                  "type": "object",
-                                  "required": [
-                                    "source",
-                                    "header_name"
-                                  ],
-                                  "properties": {
-                                    "source": {
-                                      "type": "string",
-                                      "enum": [
-                                        "response_header"
+                                  "description": "One signal evaluated against a provider response.",
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "required": [
+                                        "source",
+                                        "header_name"
                                       ],
-                                      "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
+                                      "properties": {
+                                        "source": {
+                                          "type": "string",
+                                          "enum": [
+                                            "response_header"
+                                          ],
+                                          "description": "Inspect an HTTP response header."
+                                        },
+                                        "header_name": {
+                                          "type": "string",
+                                          "description": "HTTP response header name to inspect (case-insensitive)."
+                                        },
+                                        "header_value": {
+                                          "type": "string",
+                                          "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
+                                        },
+                                        "header_contains": {
+                                          "type": "string",
+                                          "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                                        }
+                                      }
                                     },
-                                    "header_name": {
-                                      "type": "string",
-                                      "description": "HTTP response header name to inspect (case-insensitive)."
-                                    },
-                                    "header_value": {
-                                      "type": "string",
-                                      "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                                    },
-                                    "header_contains": {
-                                      "type": "string",
-                                      "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                                    {
+                                      "type": "object",
+                                      "required": [
+                                        "source"
+                                      ],
+                                      "properties": {
+                                        "source": {
+                                          "type": "string",
+                                          "enum": [
+                                            "response_status"
+                                          ],
+                                          "description": "Inspect the provider's HTTP status code."
+                                        },
+                                        "status_code": {
+                                          "type": "integer",
+                                          "minimum": 100,
+                                          "maximum": 599,
+                                          "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
+                                        },
+                                        "status_min": {
+                                          "type": "integer",
+                                          "minimum": 100,
+                                          "maximum": 599,
+                                          "description": "Inclusive lower bound of the status range. Either bound may be omitted."
+                                        },
+                                        "status_max": {
+                                          "type": "integer",
+                                          "minimum": 100,
+                                          "maximum": 599,
+                                          "description": "Inclusive upper bound of the status range. Either bound may be omitted."
+                                        }
+                                      },
+                                      "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
                                     }
-                                  }
+                                  ]
                                 }
                               }
                             }
@@ -95762,32 +95801,71 @@
                         "minItems": 1,
                         "description": "List of response signals to evaluate. At least one required.",
                         "items": {
-                          "type": "object",
-                          "required": [
-                            "source",
-                            "header_name"
-                          ],
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "response_header"
+                          "description": "One signal evaluated against a provider response.",
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "source",
+                                "header_name"
                               ],
-                              "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "response_header"
+                                  ],
+                                  "description": "Inspect an HTTP response header."
+                                },
+                                "header_name": {
+                                  "type": "string",
+                                  "description": "HTTP response header name to inspect (case-insensitive)."
+                                },
+                                "header_value": {
+                                  "type": "string",
+                                  "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
+                                },
+                                "header_contains": {
+                                  "type": "string",
+                                  "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                                }
+                              }
                             },
-                            "header_name": {
-                              "type": "string",
-                              "description": "HTTP response header name to inspect (case-insensitive)."
-                            },
-                            "header_value": {
-                              "type": "string",
-                              "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                            },
-                            "header_contains": {
-                              "type": "string",
-                              "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                            {
+                              "type": "object",
+                              "required": [
+                                "source"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "response_status"
+                                  ],
+                                  "description": "Inspect the provider's HTTP status code."
+                                },
+                                "status_code": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599,
+                                  "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
+                                },
+                                "status_min": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599,
+                                  "description": "Inclusive lower bound of the status range. Either bound may be omitted."
+                                },
+                                "status_max": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599,
+                                  "description": "Inclusive upper bound of the status range. Either bound may be omitted."
+                                }
+                              },
+                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
                             }
-                          }
+                          ]
                         }
                       }
                     }
@@ -95892,32 +95970,71 @@
                           "minItems": 1,
                           "description": "List of response signals to evaluate. At least one required.",
                           "items": {
-                            "type": "object",
-                            "required": [
-                              "source",
-                              "header_name"
-                            ],
-                            "properties": {
-                              "source": {
-                                "type": "string",
-                                "enum": [
-                                  "response_header"
+                            "description": "One signal evaluated against a provider response.",
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source",
+                                  "header_name"
                                 ],
-                                "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "response_header"
+                                    ],
+                                    "description": "Inspect an HTTP response header."
+                                  },
+                                  "header_name": {
+                                    "type": "string",
+                                    "description": "HTTP response header name to inspect (case-insensitive)."
+                                  },
+                                  "header_value": {
+                                    "type": "string",
+                                    "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
+                                  },
+                                  "header_contains": {
+                                    "type": "string",
+                                    "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                                  }
+                                }
                               },
-                              "header_name": {
-                                "type": "string",
-                                "description": "HTTP response header name to inspect (case-insensitive)."
-                              },
-                              "header_value": {
-                                "type": "string",
-                                "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                              },
-                              "header_contains": {
-                                "type": "string",
-                                "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source"
+                                ],
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "response_status"
+                                    ],
+                                    "description": "Inspect the provider's HTTP status code."
+                                  },
+                                  "status_code": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599,
+                                    "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
+                                  },
+                                  "status_min": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599,
+                                    "description": "Inclusive lower bound of the status range. Either bound may be omitted."
+                                  },
+                                  "status_max": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599,
+                                    "description": "Inclusive upper bound of the status range. Either bound may be omitted."
+                                  }
+                                },
+                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
                               }
-                            }
+                            ]
                           }
                         }
                       }
@@ -96064,32 +96181,71 @@
                         "minItems": 1,
                         "description": "List of response signals to evaluate. At least one required.",
                         "items": {
-                          "type": "object",
-                          "required": [
-                            "source",
-                            "header_name"
-                          ],
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "response_header"
+                          "description": "One signal evaluated against a provider response.",
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "source",
+                                "header_name"
                               ],
-                              "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "response_header"
+                                  ],
+                                  "description": "Inspect an HTTP response header."
+                                },
+                                "header_name": {
+                                  "type": "string",
+                                  "description": "HTTP response header name to inspect (case-insensitive)."
+                                },
+                                "header_value": {
+                                  "type": "string",
+                                  "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
+                                },
+                                "header_contains": {
+                                  "type": "string",
+                                  "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                                }
+                              }
                             },
-                            "header_name": {
-                              "type": "string",
-                              "description": "HTTP response header name to inspect (case-insensitive)."
-                            },
-                            "header_value": {
-                              "type": "string",
-                              "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                            },
-                            "header_contains": {
-                              "type": "string",
-                              "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                            {
+                              "type": "object",
+                              "required": [
+                                "source"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "response_status"
+                                  ],
+                                  "description": "Inspect the provider's HTTP status code."
+                                },
+                                "status_code": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599,
+                                  "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
+                                },
+                                "status_min": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599,
+                                  "description": "Inclusive lower bound of the status range. Either bound may be omitted."
+                                },
+                                "status_max": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599,
+                                  "description": "Inclusive upper bound of the status range. Either bound may be omitted."
+                                }
+                              },
+                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
                             }
-                          }
+                          ]
                         }
                       }
                     }
@@ -96194,32 +96350,71 @@
                           "minItems": 1,
                           "description": "List of response signals to evaluate. At least one required.",
                           "items": {
-                            "type": "object",
-                            "required": [
-                              "source",
-                              "header_name"
-                            ],
-                            "properties": {
-                              "source": {
-                                "type": "string",
-                                "enum": [
-                                  "response_header"
+                            "description": "One signal evaluated against a provider response.",
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source",
+                                  "header_name"
                                 ],
-                                "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "response_header"
+                                    ],
+                                    "description": "Inspect an HTTP response header."
+                                  },
+                                  "header_name": {
+                                    "type": "string",
+                                    "description": "HTTP response header name to inspect (case-insensitive)."
+                                  },
+                                  "header_value": {
+                                    "type": "string",
+                                    "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
+                                  },
+                                  "header_contains": {
+                                    "type": "string",
+                                    "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                                  }
+                                }
                               },
-                              "header_name": {
-                                "type": "string",
-                                "description": "HTTP response header name to inspect (case-insensitive)."
-                              },
-                              "header_value": {
-                                "type": "string",
-                                "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                              },
-                              "header_contains": {
-                                "type": "string",
-                                "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source"
+                                ],
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "response_status"
+                                    ],
+                                    "description": "Inspect the provider's HTTP status code."
+                                  },
+                                  "status_code": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599,
+                                    "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
+                                  },
+                                  "status_min": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599,
+                                    "description": "Inclusive lower bound of the status range. Either bound may be omitted."
+                                  },
+                                  "status_max": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599,
+                                    "description": "Inclusive upper bound of the status range. Either bound may be omitted."
+                                  }
+                                },
+                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
                               }
-                            }
+                            ]
                           }
                         }
                       }
@@ -96403,6 +96598,82 @@
           },
           "500": {
             "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BifrostError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/circuit-breaker/recent-headers": {
+      "get": {
+        "operationId": "getCircuitBreakerRecentHeaders",
+        "x-mint": {
+          "metadata": {
+            "tag": "Enterprise"
+          },
+          "content": "<Note>\n  This endpoint is available in [Bifrost Enterprise](https://www.getmaxim.ai/bifrost/enterprise) only.\n</Note>\n\n**Required Permissions**\n\n| Permission | Granted via |\n| --- | --- |\n| `CircuitBreaker:View` | RBAC role or API key scope |\n\n[How permissions work](/api/procuring-api-keys#required-permissions)\n"
+        },
+        "summary": "List recently seen response headers",
+        "description": "Returns the distinct response header names observed on recent answers for the given\nprovider and model. The policy editor uses these as suggestions when adding a header signal.\nNames are kept for a day; values are never stored.\n",
+        "tags": [
+          "Circuit Breaker"
+        ],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Provider whose responses should be inspected."
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model whose responses should be inspected."
+          }
+        ],
+        "security": [
+          {
+            "ManagementBearerAuth": []
+          },
+          {
+            "BasicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Header names observed on recent responses for a provider+model route.",
+                  "properties": {
+                    "headers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Distinct header names, most recently seen last. Empty when no responses were observed."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
