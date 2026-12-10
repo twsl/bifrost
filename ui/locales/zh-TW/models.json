@@ -1732,6 +1732,11 @@
 		"noChangePermission": "您無權變更定價覆寫"
 	},
 	"routing": {
+		"targetRotation": "目標輪替",
+		"rotationSingle": "選取單一目標",
+		"rotationWeighted": "支援容錯移轉的加權輪替",
+		"rotationOrdered": "依序容錯移轉（權重最高優先）",
+		"rotationRequiresProviderAndModel": "輪替要求每個目標指定供應商和模型。",
 		"rulesTitle": "路由規則",
 		"rulesDescription": "管理基於 CEL 的路由規則，實現跨供應商的智慧請求路由",
 		"rulesEmptyTitle": "路由規則使用 CEL 條件引導請求",

@@ -1,9 +1,11 @@
 package rules
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +32,7 @@ type ScopeLevel struct {
 // Decision is the output of routing rule evaluation
 // Represents which provider/model to route to and fallback chain
 type Decision struct {
+	TargetRotation  bool
 	Provider        string                              // Primary provider (e.g., "openai", "azure")
 	Model           string                              // Model to use (or empty to use original)
 	KeyID           string                              // Optional: pin a specific API key by UUID ("" = no pin)
@@ -70,6 +73,7 @@ type GovernanceScope struct {
 
 // EvaluationContext holds all data needed for routing rule evaluation
 type EvaluationContext struct {
+	DisableTargetRotation    bool                                 // The request cannot replay against another provider/model.
 	Scope                    GovernanceScope                      // who the request is governed as
 	Provider                 schemas.ModelProvider                // Current provider
 	Model                    string                               // Current model
@@ -274,7 +278,10 @@ func (re *Engine) EvaluateRoutingRules(ctx *schemas.BifrostContext, routingCtx *
 					continue
 				}
 
-				target, ok := selectWeightedTarget(rule.Targets)
+				if rule.TargetRotation != "" && routingCtx.DisableTargetRotation {
+					continue
+				}
+				target, fallbacks, ok := selectRuleTargets(rule)
 				if !ok {
 					re.logger.Debug("[Engine] Rule %s matched but has no valid targets (empty list or all-negative weights), skipping — note: all-zero weights use uniform selection and would not reach here", rule.Name)
 					ctx.AppendRoutingEngineLog(schemas.RoutingEngineRoutingRule, schemas.LogLevelError, fmt.Sprintf("Rule '%s' [%s] → matched but no valid targets (empty or all-negative weights), skipping", rule.Name, rule.CelExpression))
@@ -300,7 +307,8 @@ func (re *Engine) EvaluateRoutingRules(ctx *schemas.BifrostContext, routingCtx *
 					Provider:        provider,
 					Model:           model,
 					KeyID:           keyID,
-					Fallbacks:       rule.ParsedFallbacks,
+					Fallbacks:       fallbacks,
+					TargetRotation:  rule.TargetRotation != "",
 					TTFTTimeout:     targetTTFTTimeout(target),
 					MatchedRuleID:   rule.ID,
 					MatchedRuleName: rule.Name,
@@ -349,6 +357,49 @@ func (re *Engine) EvaluateRoutingRules(ctx *schemas.BifrostContext, routingCtx *
 		re.logger.Debug("[Engine] No routing rule matched, using default routing")
 	}
 	return finalDecision, nil
+}
+
+// selectRuleTargets leaves ordinary rules on a single weighted pick. Rotation
+// offers each remaining target to the core fallback and session affinity paths.
+func selectRuleTargets(rule *configstoreTables.TableRoutingRule) (configstoreTables.TableRoutingTarget, []configstoreTables.RoutingFallback, bool) {
+	if rule.TargetRotation == "" {
+		target, ok := selectWeightedTarget(rule.Targets)
+		return target, rule.ParsedFallbacks, ok
+	}
+	targets := slices.Clone(rule.Targets)
+	if len(targets) == 0 {
+		return configstoreTables.TableRoutingTarget{}, nil, false
+	}
+	slices.SortFunc(targets, func(a, b configstoreTables.TableRoutingTarget) int {
+		return cmp.Or(cmp.Compare(b.Weight, a.Weight),
+			cmp.Compare(targetValue(a.Provider), targetValue(b.Provider)),
+			cmp.Compare(targetValue(a.Model), targetValue(b.Model)),
+			cmp.Compare(targetValue(a.KeyID), targetValue(b.KeyID)))
+	})
+	if rule.TargetRotation == configstoreTables.RoutingRotationWeighted {
+		primary, ok := selectWeightedTarget(targets)
+		if !ok {
+			return configstoreTables.TableRoutingTarget{}, nil, false
+		}
+		index := slices.Index(targets, primary)
+		copy(targets[1:index+1], targets[:index])
+		targets[0] = primary
+	}
+	fallbacks := make([]configstoreTables.RoutingFallback, 0, len(targets)-1+len(rule.ParsedFallbacks))
+	for _, target := range targets[1:] {
+		fallbacks = append(fallbacks, configstoreTables.RoutingFallback{Fallback: schemas.Fallback{
+			Provider: schemas.ModelProvider(targetValue(target.Provider)),
+			Model:    targetValue(target.Model), KeyID: targetValue(target.KeyID),
+		}})
+	}
+	return targets[0], append(fallbacks, rule.ParsedFallbacks...), true
+}
+
+func targetValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 // selectWeightedTarget picks one routing rule target by weight; see pickWeighted.

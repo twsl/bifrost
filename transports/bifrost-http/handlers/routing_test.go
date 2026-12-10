@@ -980,3 +980,42 @@ func TestRoutingWritesAnswer400WhenTheStoreRefusesTheScope(t *testing.T) {
 	plainRouters := &RoutingHandler{configStore: base, manager: &modelRouterManagerFake{}}
 	modelRouterOK(t, plainRouters.createModelRouter, modelRouterBody("plain-store", "Plain store", userRouting("hidden-user")), nil)
 }
+
+func TestRoutingRuleTargetRotationRoundTrip(t *testing.T) {
+	SetLogger(&mockLogger{})
+	store := setupPricingOverrideHandlerStore(t)
+	manager := &reloadRecordingRoutingManager{}
+	handler := &RoutingHandler{configStore: store, manager: manager}
+
+	invalid := newTestRequestCtx(`{"name":"invalid-rotation","target_rotation":"ordered","targets":[{"provider":"openai","weight":1}]}`)
+	handler.createRoutingRule(invalid)
+	require.Equal(t, fasthttp.StatusBadRequest, invalid.Response.StatusCode())
+	require.Contains(t, string(invalid.Response.Body()), "requires a provider and model")
+
+	create := newTestRequestCtx(`{"name":"rotation","target_rotation":"ordered","targets":[{"provider":"openai","model":"gpt-4o-mini","weight":1}]}`)
+	handler.createRoutingRule(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), "%s", create.Response.Body())
+	var created struct {
+		Rule struct {
+			ID             string `json:"id"`
+			TargetRotation string `json:"target_rotation"`
+		} `json:"rule"`
+	}
+	require.NoError(t, json.Unmarshal(create.Response.Body(), &created))
+	require.Equal(t, "ordered", created.Rule.TargetRotation)
+
+	put := func(body string) *fasthttp.RequestCtx {
+		ctx := newTestRequestCtx(body)
+		ctx.SetUserValue("rule_id", created.Rule.ID)
+		handler.updateRoutingRule(ctx)
+		return ctx
+	}
+	updated := put(`{"description":"keep rotation"}`)
+	require.Equal(t, fasthttp.StatusOK, updated.Response.StatusCode(), "%s", updated.Response.Body())
+	require.Contains(t, string(updated.Response.Body()), `"target_rotation":"ordered"`)
+	require.Equal(t, fasthttp.StatusBadRequest, put(`{"chain_rule":true}`).Response.StatusCode())
+	cleared := put(`{"target_rotation":""}`)
+	require.Equal(t, fasthttp.StatusOK, cleared.Response.StatusCode(), "%s", cleared.Response.Body())
+	require.NotContains(t, string(cleared.Response.Body()), `"target_rotation"`)
+	require.Equal(t, []string{created.Rule.ID, created.Rule.ID, created.Rule.ID}, manager.reloaded)
+}

@@ -2685,3 +2685,52 @@ func BenchmarkBuildScopeChain(b *testing.B) {
 		})
 	}
 }
+
+func TestRuleTargetRotationKeepsAllMembers(t *testing.T) {
+	// Deliberately list the targets out of order. The first two share a
+	// provider and model, but must keep their distinct pins.
+	target := func(provider, model, key string, weight float64) configstoreTables.TableRoutingTarget {
+		return configstoreTables.TableRoutingTarget{Provider: &provider, Model: &model, KeyID: &key, Weight: weight}
+	}
+	low := target("openai", "gpt-4o-mini", "key-b", .2)
+	high := target("openai", "gpt-4o-mini", "key-a", .5)
+	other := target("anthropic", "claude-sonnet", "key-c", .3)
+	rule := &configstoreTables.TableRoutingRule{
+		TargetRotation: configstoreTables.RoutingRotationOrdered,
+		Targets:        []configstoreTables.TableRoutingTarget{low, high, other},
+	}
+	primary, rest, ok := selectRuleTargets(rule)
+	if !ok || primary != high || len(rest) != 2 || rest[0].KeyID != "key-c" || rest[1].KeyID != "key-b" {
+		t.Fatalf("ordered rotation selected %+v with fallbacks %+v", primary, rest)
+	}
+	rule.TargetRotation = configstoreTables.RoutingRotationWeighted
+	for range 20 {
+		primary, rest, ok = selectRuleTargets(rule)
+		if !ok || len(rest) != 2 || rest[0].KeyID == *primary.KeyID || rest[1].KeyID == *primary.KeyID || rest[0].KeyID == rest[1].KeyID {
+			t.Fatalf("weighted rotation lost or repeated a member: %+v with fallbacks %+v", primary, rest)
+		}
+	}
+	if rule.Targets[0] != low {
+		t.Fatal("rotation reordered the live rule's targets")
+	}
+}
+
+func BenchmarkRuleTargetRotation(b *testing.B) {
+	rule := &configstoreTables.TableRoutingRule{
+		Targets: []configstoreTables.TableRoutingTarget{
+			{Provider: new("openai"), Model: new("gpt-4o"), Weight: .5},
+			{Provider: new("openai"), Model: new("gpt-4o-mini"), Weight: .3},
+			{Provider: new("azure"), Model: new("chat"), Weight: .2},
+		},
+	}
+	for _, mode := range []struct{ name, value string }{
+		{"single", ""}, {"ordered", configstoreTables.RoutingRotationOrdered}, {"weighted", configstoreTables.RoutingRotationWeighted},
+	} {
+		b.Run(mode.name, func(b *testing.B) {
+			rule.TargetRotation = mode.value
+			for b.Loop() {
+				selectRuleTargets(rule)
+			}
+		})
+	}
+}

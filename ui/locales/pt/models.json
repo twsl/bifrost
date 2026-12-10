@@ -1732,6 +1732,11 @@
 		"noChangePermission": "Você não tem permissão para alterar as substituições de preço"
 	},
 	"routing": {
+		"targetRotation": "Rotação de destinos",
+		"rotationSingle": "Selecionar um destino",
+		"rotationWeighted": "Rotação ponderada com comutação por falha",
+		"rotationOrdered": "Comutação ordenada por falha (peso mais elevado primeiro)",
+		"rotationRequiresProviderAndModel": "A rotação requer um fornecedor e um modelo para cada destino.",
 		"rulesTitle": "Regras de encaminhamento",
 		"rulesDescription": "Gira regras de encaminhamento baseadas em CEL para encaminhamento inteligente de pedidos entre fornecedores",
 		"rulesEmptyTitle": "As regras de encaminhamento dirigem pedidos com condições CEL",

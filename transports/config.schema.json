@@ -7380,6 +7380,11 @@
           "type": "string",
           "description": "CEL (Common Expression Language) expression for rule evaluation"
         },
+        "target_rotation": {
+          "type": "string",
+          "enum": ["", "weighted", "ordered"],
+          "description": "Use the targets of a terminal rule as a virtual provider for a model alias. Each target must explicitly name its provider and model. Weighted mode chooses a weighted-random primary. Remaining members and ordered mode try higher weights first."
+        },
         "chain_rule": {
           "type": "boolean",
           "default": false,

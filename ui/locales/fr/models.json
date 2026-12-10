@@ -1732,6 +1732,11 @@
 		"noChangePermission": "Vous n'avez pas l'autorisation de modifier les remplacements de tarifs"
 	},
 	"routing": {
+		"targetRotation": "Rotation des cibles",
+		"rotationSingle": "Sélectionner une cible",
+		"rotationWeighted": "Rotation pondérée avec basculement",
+		"rotationOrdered": "Basculement ordonné (poids le plus élevé en premier)",
+		"rotationRequiresProviderAndModel": "Chaque cible doit indiquer un fournisseur et un modèle pour la rotation.",
 		"rulesTitle": "Règles de routage",
 		"rulesDescription": "Gérez les règles de routage basées sur CEL pour un routage intelligent des requêtes entre fournisseurs",
 		"rulesEmptyTitle": "Les règles de routage dirigent les requêtes à l'aide de conditions CEL",

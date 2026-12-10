@@ -456,7 +456,12 @@ func TestEveryOtherRecordKindHoldsOnlyWhatItsLoaderFills(t *testing.T) {
 		ParsedFallbacks: []tables.RoutingFallback{{Provider: "openai", Model: "gpt-4o"}},
 		ParsedQuery:     map[string]any{"model": "gpt-4o"}, Scope: "team", ScopeID: ptr("team-1"), ChainRule: true, Priority: 1, ConfigHash: "rule-hash",
 	}))
-	rules, err := RoutingRulesByID(ctx, db, []string{"rule-1"})
+	require.NoError(t, store.CreateRoutingRule(ctx, &tables.TableRoutingRule{
+		ID: "rule-rotation-1", Name: "rotate", CelExpression: `model == "gpt-4o"`,
+		Targets:        []tables.TableRoutingTarget{{Provider: ptr("openai"), Model: ptr("gpt-4o-mini"), Weight: 1}},
+		Scope:          "global", TargetRotation: tables.RoutingRotationOrdered,
+	}))
+	rules, err := RoutingRulesByID(ctx, db, []string{"rule-1", "rule-rotation-1"})
 	require.NoError(t, err)
 	requireLoaderFillsEveryField(t, "routing rule", rules, nil)
 

@@ -2582,3 +2582,19 @@ func TestScenarioAffinityOffTurnsLeaveTheSession(t *testing.T) {
 	requireSessionState(t, kv, "off", SessionStateKindRoute, "", "m", "")
 	requireSessionState(t, kv, "off", SessionStateKindKey, provB, "m", "")
 }
+
+func TestSessionAffinityKeepsThePinnedRotationMember(t *testing.T) {
+	affinity := testAffinity(newMockKVStore())
+	ctx := sessionCtx("rotation-session")
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	requested := routeOf("", "virtual-chat")
+	route := routeOf(schemas.OpenAI, "gpt-4o-mini")
+	affinity.Observe(ctx, requested, servedBy(route, "healthy", true))
+
+	first, second := route, route
+	first.KeyID, second.KeyID = "recovered", "healthy"
+	got := affinity.ResolveRoute(ctx, requested, []schemas.Route{first, second})
+	if !slices.Equal(got, []schemas.Route{second, first}) {
+		t.Fatalf("rotation chain = %+v, want the previously successful key first", got)
+	}
+}

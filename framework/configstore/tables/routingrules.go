@@ -2,6 +2,7 @@ package tables
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"time"
 
@@ -33,6 +34,9 @@ type TableRoutingRule struct {
 	Scope   string  `gorm:"type:varchar(50);not null;uniqueIndex:idx_routing_rule_scope_name" json:"scope"` // "global" | "team" | "customer" | "virtual_key" | "user"
 	ScopeID *string `gorm:"type:varchar(255);uniqueIndex:idx_routing_rule_scope_name" json:"scope_id"`      // nil for global, otherwise entity ID
 
+	// TargetRotation turns the rule's targets into an inference pool.
+	TargetRotation string `gorm:"type:varchar(16)" json:"target_rotation,omitempty"`
+
 	// Chaining
 	ChainRule bool `gorm:"not null;default:false" json:"chain_rule"` // If true, re-evaluates routing chain after this rule matches
 
@@ -42,6 +46,38 @@ type TableRoutingRule struct {
 	// Timestamps
 	CreatedAt time.Time `gorm:"index;not null" json:"created_at"`
 	UpdatedAt time.Time `gorm:"index;not null" json:"updated_at"`
+}
+
+const (
+	RoutingRotationWeighted = "weighted"
+	RoutingRotationOrdered  = "ordered"
+)
+
+// ValidateTargetRotation validates the additional constraints on a rotating rule.
+func (r *TableRoutingRule) ValidateTargetRotation() error {
+	switch r.TargetRotation {
+	case "":
+		return nil
+	case RoutingRotationWeighted, RoutingRotationOrdered:
+	default:
+		return fmt.Errorf("target_rotation must be weighted or ordered")
+	}
+	if r.ChainRule {
+		return fmt.Errorf("target_rotation requires a terminal routing rule")
+	}
+	if len(r.Targets) == 0 {
+		return fmt.Errorf("target_rotation requires at least one target")
+	}
+	for _, target := range r.Targets {
+		if target.Provider == nil || strings.TrimSpace(*target.Provider) == "" ||
+			target.Model == nil || strings.TrimSpace(*target.Model) == "" {
+			return fmt.Errorf("target_rotation requires a provider and model on every target")
+		}
+		if target.TTFTTimeoutMs != nil && *target.TTFTTimeoutMs != 0 {
+			return fmt.Errorf("target_rotation does not support target-specific ttft_timeout_ms")
+		}
+	}
+	return nil
 }
 
 // TableName for TableRoutingRule

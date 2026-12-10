@@ -33,6 +33,8 @@ export interface RoutingTarget {
 	ttft_timeout_ms?: number | null;
 }
 
+export type RoutingTargetRotation = "" | "weighted" | "ordered";
+
 export interface RoutingRule {
 	id: string;
 	name: string;
@@ -45,6 +47,7 @@ export interface RoutingRule {
 	priority: number;
 	enabled: boolean;
 	chain_rule: boolean;
+	target_rotation?: RoutingTargetRotation;
 	query?: RuleGroupType;
 	created_at: string;
 	updated_at: string;
@@ -61,6 +64,7 @@ export interface CreateRoutingRuleRequest {
 	priority: number;
 	enabled?: boolean;
 	chain_rule?: boolean;
+	target_rotation?: RoutingTargetRotation;
 	query?: RuleGroupType;
 }
 
@@ -108,6 +112,7 @@ export interface RoutingRuleFormData {
 	priority: number;
 	enabled: boolean;
 	chain_rule: boolean;
+	target_rotation?: RoutingTargetRotation;
 	query?: RuleGroupType;
 	isDirty?: boolean;
 }
@@ -162,5 +167,6 @@ export const DEFAULT_ROUTING_RULE_FORM_DATA: RoutingRuleFormData = {
 	priority: 0,
 	enabled: true,
 	chain_rule: false,
+	target_rotation: "",
 	isDirty: false,
 };

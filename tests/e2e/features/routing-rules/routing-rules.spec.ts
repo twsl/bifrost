@@ -369,6 +369,43 @@ test.describe("Routing Rules", () => {
       }
     });
 
+    test("should save and reopen the target rotation mode", async ({
+      routingRulesPage,
+      page,
+      request,
+    }) => {
+      const name = `Rotation ${randomUUID().slice(0, 8)}`;
+      const created = await request.post("/api/routing/rules", {
+        data: {
+          name,
+          enabled: false,
+          targets: [
+            { provider: "openai", model: "gpt-4o", weight: 0.75 },
+            { provider: "anthropic", model: "claude-sonnet-4-5", weight: 0.25 },
+          ],
+        },
+      });
+      expect(created.ok(), await created.text()).toBeTruthy();
+      createdRules.push(name);
+      const ruleId = (await created.json()).rule.id as string;
+
+      await routingRulesPage.goto();
+      await routingRulesPage.openEditSheet(name);
+      const rotation = page.getByTestId("routing-rule-target-rotation");
+      await rotation.click();
+      await page.getByRole("option", { name: "Ordered failover (highest weight first)" }).click();
+      await expect(page.getByTestId("routing-rule-chain-rule-switch")).toBeDisabled();
+      await expect(routingRulesPage.ttftTimeoutInput).toBeDisabled();
+      await routingRulesPage.saveBtn.click();
+      await expect(routingRulesPage.sheet).toBeHidden();
+
+      const loaded = await request.get(`/api/routing/rules/${ruleId}`);
+      expect(loaded.ok(), await loaded.text()).toBeTruthy();
+      expect((await loaded.json()).rule.target_rotation).toBe("ordered");
+      await routingRulesPage.openEditSheet(name);
+      await expect(rotation).toHaveText("Ordered failover (highest weight first)");
+    });
+
     test("should set, edit and clear the TTFT cutoff", async ({
       routingRulesPage,
     }) => {

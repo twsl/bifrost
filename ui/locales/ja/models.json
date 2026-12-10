@@ -1732,6 +1732,11 @@
 		"noChangePermission": "価格オーバーライドを変更する権限がありません"
 	},
 	"routing": {
+		"targetRotation": "ターゲットのローテーション",
+		"rotationSingle": "ターゲットを1つ選択",
+		"rotationWeighted": "フェイルオーバー付きの重み付きローテーション",
+		"rotationOrdered": "順序付きフェイルオーバー（重みの大きい順）",
+		"rotationRequiresProviderAndModel": "ローテーションには各ターゲットにプロバイダーとモデルが必要です。",
 		"rulesTitle": "ルーティングルール",
 		"rulesDescription": "プロバイダー間でのインテリジェントなリクエストルーティングのために、CELベースのルーティングルールを管理する",
 		"rulesEmptyTitle": "ルーティングルールはCEL条件を使用してリクエストを誘導します",

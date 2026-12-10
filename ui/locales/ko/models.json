@@ -1732,6 +1732,11 @@
 		"noChangePermission": "가격 재정의를 변경할 권한이 없습니다"
 	},
 	"routing": {
+		"targetRotation": "대상 순환",
+		"rotationSingle": "대상 하나 선택",
+		"rotationWeighted": "장애 조치를 포함한 가중치 기반 순환",
+		"rotationOrdered": "순차 장애 조치 (가중치가 높은 순)",
+		"rotationRequiresProviderAndModel": "순환하려면 모든 대상에 공급자와 모델을 지정해야 합니다.",
 		"rulesTitle": "라우팅 규칙",
 		"rulesDescription": "공급자 간 지능형 요청 라우팅을 위한 CEL 기반 라우팅 규칙 관리",
 		"rulesEmptyTitle": "CEL 조건을 사용하여 라우팅 규칙 직접 요청",
