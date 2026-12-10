@@ -79,6 +79,7 @@ func NewUIHandler(uiContent fs.FS, shellRewriter ShellRewriter, basePath string)
 		h.devTunnelIdleTimeout = devTunnelIdleTimeout
 		h.uiDevClient = &fasthttp.HostClient{
 			Addr:         h.uiDevAddr,
+			Dial:         fasthttp.DialDualStack,
 			ReadTimeout:  5 * time.Second,
 			WriteTimeout: 5 * time.Second,
 		}

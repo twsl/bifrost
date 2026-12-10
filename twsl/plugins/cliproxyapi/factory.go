@@ -17,7 +17,13 @@ import (
 // A config store is required for every route, so a gateway without one skips
 // the adapter entirely. An explicit config.json entry with enabled=false also
 // skips it; an absent entry leaves it on.
-func New(_ context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+func New(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+	return NewWithLogger(ctx, cfg, bifrost.NewDefaultLogger(schemas.LogLevelInfo))
+}
+
+// NewWithLogger is the edition seam that lets boot hand the adapter a logger
+// which also records its lines for the plugin log viewer.
+func NewWithLogger(_ context.Context, cfg *lib.Config, logger schemas.Logger) (schemas.BasePlugin, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("%s plugin: config is required", PluginName)
 	}
@@ -44,5 +50,5 @@ func New(_ context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
 			return nil, fmt.Errorf("failed to marshal %s plugin config: %w", PluginName, err)
 		}
 	}
-	return Init(pluginConfig, bifrost.NewDefaultLogger(schemas.LogLevelInfo), cfg.ConfigStore, cfg.ModelCatalog)
+	return Init(pluginConfig, logger, cfg.ConfigStore, cfg.ModelCatalog)
 }

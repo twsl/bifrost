@@ -48,6 +48,18 @@
 	      "saving": "儲存中..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "外掛程式記錄",
+		"description": "閘道外掛程式寫入的記錄行，下方為依請求劃分的外掛程式記錄。",
+		"refresh": "重新整理",
+		"searchPlaceholder": "搜尋訊息",
+		"customOnly": "僅自訂外掛程式",
+		"custom": "自訂",
+		"captured": "擷取的外掛程式輸出",
+		"requests": "依請求劃分的外掛程式記錄（最近 24 小時）",
+		"loading": "正在載入外掛程式記錄…",
+		"empty": "目前沒有外掛程式記錄項目。"
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "當提供者出現效能下降跡象時，自動將請求重新導向至備援提供者。",

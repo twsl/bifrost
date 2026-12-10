@@ -48,6 +48,18 @@
 	      "saving": "Guardando..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "Registros de plugins",
+		"description": "Líneas de registro escritas por los plugins de la puerta de enlace, con los registros por solicitud a continuación.",
+		"refresh": "Actualizar",
+		"searchPlaceholder": "Buscar mensajes",
+		"customOnly": "Solo plugins personalizados",
+		"custom": "Personalizado",
+		"captured": "Salida capturada del plugin",
+		"requests": "Registros de plugins por solicitud (últimas 24 horas)",
+		"loading": "Cargando registros de plugins…",
+		"empty": "Todavía no hay entradas de registros de plugins."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "Redirigir solicitudes a un respaldo cuando un proveedor muestra signos de degradación.",

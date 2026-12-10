@@ -86,6 +86,8 @@ const enabled: RbacRules = {
 
 const disabled: RbacRules = {
 	// [RbacResource.RBAC]: ["*"],
+	[RbacResource.Alerting]: ["*"],
+	[RbacResource.EdgeConfig]: ["*"],
 };
 
 const matches = (rules: RbacRules, resource: RbacResource, operation: RbacOperation): boolean =>

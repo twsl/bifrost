@@ -48,6 +48,18 @@
 	      "saving": "저장 중..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "플러그인 로그",
+		"description": "게이트웨이 플러그인이 기록한 로그이며, 아래에 요청별 플러그인 로그가 표시됩니다.",
+		"refresh": "새로 고침",
+		"searchPlaceholder": "메시지 검색",
+		"customOnly": "사용자 정의 플러그인만",
+		"custom": "사용자 정의",
+		"captured": "캡처된 플러그인 출력",
+		"requests": "요청별 플러그인 로그 (최근 24시간)",
+		"loading": "플러그인 로그를 불러오는 중…",
+		"empty": "아직 플러그인 로그 항목이 없습니다."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "공급자가 성능 저하 징후를 보이면 요청을 대체 공급자로 리디렉션합니다.",

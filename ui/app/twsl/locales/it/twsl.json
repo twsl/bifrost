@@ -48,6 +48,18 @@
 	      "saving": "Salvataggio..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "Log dei plugin",
+		"description": "Righe di log scritte dai plugin del gateway, con i log per richiesta qui sotto.",
+		"refresh": "Aggiorna",
+		"searchPlaceholder": "Cerca messaggi",
+		"customOnly": "Solo plugin personalizzati",
+		"custom": "Personalizzato",
+		"captured": "Output dei plugin acquisito",
+		"requests": "Log dei plugin per richiesta (ultime 24 ore)",
+		"loading": "Caricamento dei log dei plugin…",
+		"empty": "Ancora nessuna voce di log dei plugin."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "Reindirizza le richieste a un fallback quando un provider mostra segni di degrado.",

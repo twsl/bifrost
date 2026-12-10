@@ -48,6 +48,18 @@
 	      "saving": "保存中..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "插件日志",
+		"description": "网关插件写入的日志行，下方是按请求划分的插件日志。",
+		"refresh": "刷新",
+		"searchPlaceholder": "搜索消息",
+		"customOnly": "仅自定义插件",
+		"custom": "自定义",
+		"captured": "捕获的插件输出",
+		"requests": "按请求划分的插件日志（最近 24 小时）",
+		"loading": "正在加载插件日志…",
+		"empty": "暂无插件日志条目。"
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "当提供商出现降级迹象时，自动将请求切换到备用提供商。",

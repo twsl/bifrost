@@ -48,6 +48,18 @@
 	      "saving": "Wird gespeichert..."
 	    }
 	  },
+	"pluginLogs": {
+		"title": "Plugin-Protokolle",
+		"description": "Protokollzeilen der Gateway-Plugins, darunter die Plugin-Protokolle pro Anfrage.",
+		"refresh": "Aktualisieren",
+		"searchPlaceholder": "Meldungen durchsuchen",
+		"customOnly": "Nur eigene Plugins",
+		"custom": "Eigenes Plugin",
+		"captured": "Erfasste Plugin-Ausgabe",
+		"requests": "Plugin-Protokolle pro Anfrage (letzte 24 Stunden)",
+		"loading": "Plugin-Protokolle werden geladen…",
+		"empty": "Noch keine Plugin-Protokolleinträge."
+	},
 	"circuitBreaker": {
 	"title": "Circuit Breaker",
 	"description": "Anfragen an einen Fallback umleiten, wenn ein Provider Anzeichen einer Verschlechterung zeigt.",
