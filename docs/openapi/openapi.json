@@ -46032,6 +46032,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "is_virtual": {
+                            "type": "boolean"
                           }
                         }
                       }
@@ -46246,6 +46249,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "is_virtual": {
+                            "type": "boolean"
                           }
                         }
                       }
@@ -95760,9 +95766,9 @@
                               "signals": {
                                 "type": "array",
                                 "minItems": 1,
-                                "description": "List of response signals to evaluate. At least one required.",
+                                "description": "List of response, budget or limit signals to evaluate. At least one required.",
                                 "items": {
-                                  "description": "One signal evaluated against a provider response.",
+                                  "description": "One signal evaluated against a provider response or a budget or limit.",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -95790,7 +95796,8 @@
                                           "type": "string",
                                           "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                                         }
-                                      }
+                                      },
+                                      "additionalProperties": false
                                     },
                                     {
                                       "type": "object",
@@ -95824,7 +95831,42 @@
                                           "description": "Inclusive upper bound of the status range. Either bound may be omitted."
                                         }
                                       },
-                                      "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
+                                      "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "required": [
+                                        "source"
+                                      ],
+                                      "properties": {
+                                        "source": {
+                                          "type": "string",
+                                          "enum": [
+                                            "usage_budget_reached"
+                                          ],
+                                          "description": "Inspect a spent provider key usage budget."
+                                        }
+                                      },
+                                      "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "required": [
+                                        "source"
+                                      ],
+                                      "properties": {
+                                        "source": {
+                                          "type": "string",
+                                          "enum": [
+                                            "governance_limit_reached"
+                                          ],
+                                          "description": "Inspect a spent governance budget or rate limit on the route."
+                                        }
+                                      },
+                                      "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                                      "additionalProperties": false
                                     }
                                   ]
                                 }
@@ -95952,9 +95994,9 @@
                       "signals": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "List of response signals to evaluate. At least one required.",
+                        "description": "List of response, budget or limit signals to evaluate. At least one required.",
                         "items": {
-                          "description": "One signal evaluated against a provider response.",
+                          "description": "One signal evaluated against a provider response or a budget or limit.",
                           "oneOf": [
                             {
                               "type": "object",
@@ -95982,7 +96024,8 @@
                                   "type": "string",
                                   "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -96016,7 +96059,42 @@
                                   "description": "Inclusive upper bound of the status range. Either bound may be omitted."
                                 }
                               },
-                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
+                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "source"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "usage_budget_reached"
+                                  ],
+                                  "description": "Inspect a spent provider key usage budget."
+                                }
+                              },
+                              "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "source"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "governance_limit_reached"
+                                  ],
+                                  "description": "Inspect a spent governance budget or rate limit on the route."
+                                }
+                              },
+                              "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                              "additionalProperties": false
                             }
                           ]
                         }
@@ -96121,9 +96199,9 @@
                         "signals": {
                           "type": "array",
                           "minItems": 1,
-                          "description": "List of response signals to evaluate. At least one required.",
+                          "description": "List of response, budget or limit signals to evaluate. At least one required.",
                           "items": {
-                            "description": "One signal evaluated against a provider response.",
+                            "description": "One signal evaluated against a provider response or a budget or limit.",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -96151,7 +96229,8 @@
                                     "type": "string",
                                     "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                                   }
-                                }
+                                },
+                                "additionalProperties": false
                               },
                               {
                                 "type": "object",
@@ -96185,7 +96264,42 @@
                                     "description": "Inclusive upper bound of the status range. Either bound may be omitted."
                                   }
                                 },
-                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
+                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source"
+                                ],
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "usage_budget_reached"
+                                    ],
+                                    "description": "Inspect a spent provider key usage budget."
+                                  }
+                                },
+                                "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source"
+                                ],
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "governance_limit_reached"
+                                    ],
+                                    "description": "Inspect a spent governance budget or rate limit on the route."
+                                  }
+                                },
+                                "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                                "additionalProperties": false
                               }
                             ]
                           }
@@ -96332,9 +96446,9 @@
                       "signals": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "List of response signals to evaluate. At least one required.",
+                        "description": "List of response, budget or limit signals to evaluate. At least one required.",
                         "items": {
-                          "description": "One signal evaluated against a provider response.",
+                          "description": "One signal evaluated against a provider response or a budget or limit.",
                           "oneOf": [
                             {
                               "type": "object",
@@ -96362,7 +96476,8 @@
                                   "type": "string",
                                   "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                                 }
-                              }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "type": "object",
@@ -96396,7 +96511,42 @@
                                   "description": "Inclusive upper bound of the status range. Either bound may be omitted."
                                 }
                               },
-                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
+                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "source"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "usage_budget_reached"
+                                  ],
+                                  "description": "Inspect a spent provider key usage budget."
+                                }
+                              },
+                              "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "source"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "governance_limit_reached"
+                                  ],
+                                  "description": "Inspect a spent governance budget or rate limit on the route."
+                                }
+                              },
+                              "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                              "additionalProperties": false
                             }
                           ]
                         }
@@ -96501,9 +96651,9 @@
                         "signals": {
                           "type": "array",
                           "minItems": 1,
-                          "description": "List of response signals to evaluate. At least one required.",
+                          "description": "List of response, budget or limit signals to evaluate. At least one required.",
                           "items": {
-                            "description": "One signal evaluated against a provider response.",
+                            "description": "One signal evaluated against a provider response or a budget or limit.",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -96531,7 +96681,8 @@
                                     "type": "string",
                                     "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                                   }
-                                }
+                                },
+                                "additionalProperties": false
                               },
                               {
                                 "type": "object",
@@ -96565,7 +96716,42 @@
                                     "description": "Inclusive upper bound of the status range. Either bound may be omitted."
                                   }
                                 },
-                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n"
+                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source"
+                                ],
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "usage_budget_reached"
+                                    ],
+                                    "description": "Inspect a spent provider key usage budget."
+                                  }
+                                },
+                                "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "source"
+                                ],
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "governance_limit_reached"
+                                    ],
+                                    "description": "Inspect a spent governance budget or rate limit on the route."
+                                  }
+                                },
+                                "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
+                                "additionalProperties": false
                               }
                             ]
                           }

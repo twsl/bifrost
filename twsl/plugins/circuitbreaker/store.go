@@ -43,6 +43,7 @@ type headerRouteKey struct {
 }
 
 type Store struct {
+	live     *livestore.Store
 	policies *livestore.Table[string, *PolicySnapshot]
 	circuits *livestore.Table[string, *CircuitState]
 	headers  *livestore.Table[headerRouteKey, *RecentHeaders]
@@ -87,7 +88,7 @@ func NewStore(ctx context.Context, live *livestore.Store) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{policies: policies, circuits: circuits, headers: headers}, nil
+	return &Store{live: live, policies: policies, circuits: circuits, headers: headers}, nil
 }
 
 // SetPolicies publishes a fresh snapshot. The caller copies its policies.
@@ -174,15 +175,14 @@ func circuitKey(policyName, keyID string) string {
 	return policyName + "\x00" + keyID
 }
 
-// IsOpen reports whether the named circuit is open right now. An expired entry
-// is removed so the next request probes the primary.
+// IsOpen reports whether the named circuit is open right now. The table owns
+// expiry so a concurrent observation cannot delete a freshly opened circuit.
 func (s *Store) IsOpen(key string, now time.Time) bool {
 	state, ok := s.circuits.Get(key)
 	if !ok || state == nil {
 		return false
 	}
 	if !now.Before(state.ExpiresAt) {
-		s.circuits.Delete(key)
 		return false
 	}
 	return state.Status == "open"
@@ -200,7 +200,7 @@ func (s *Store) Open(key string, cooldown time.Duration, now time.Time) {
 }
 
 // State returns a snapshot of the live circuits for the admin API. Expired
-// entries are left out; they are removed lazily on the next read by a request.
+// entries are left out.
 func (s *Store) State() map[string]CircuitState {
 	out := make(map[string]CircuitState)
 	now := time.Now()

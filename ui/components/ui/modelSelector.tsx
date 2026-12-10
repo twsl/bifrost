@@ -30,6 +30,8 @@ export interface ModelSelectorOption {
 	labelKey?: ParseKeys<"common">;
 	provider?: string;
 	isDeprecated?: boolean;
+	/** A model a virtual provider exposes. Shown with a "Virtual" badge. */
+	isVirtual?: boolean;
 	/** Non-selectable. The row still renders, greyed, with `disabledReason` beside it. */
 	disabled?: boolean;
 	/** Short phrase shown on the row explaining why it cannot be picked, e.g. "Deprecated". */
@@ -129,6 +131,7 @@ interface ListedModel {
 	name: string;
 	provider?: string;
 	is_deprecated?: boolean;
+	is_virtual?: boolean;
 }
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -252,6 +255,7 @@ export function ModelSelector(props: ModelSelectorProps) {
 				label: model.name,
 				provider: model.provider,
 				isDeprecated: model.is_deprecated,
+				isVirtual: model.is_virtual,
 			};
 			if (disableDeprecated && model.is_deprecated) {
 				base.disabled = true;
@@ -421,6 +425,15 @@ export function ModelSelector(props: ModelSelectorProps) {
 			className={cn(option.disabled && "cursor-not-allowed")}
 		>
 			<span className={cn("min-w-0 grow truncate", option.disabled && "text-muted-foreground")}>{option.label}</span>
+			{option.isVirtual && (
+				<Badge
+					variant="secondary"
+					data-testid="model-option-virtual-badge"
+					className="text-muted-foreground shrink-0 px-1.5 py-0.5 text-[10px] font-bold"
+				>
+					{t("providers.virtualBadge", { ns: "models" })}
+				</Badge>
+			)}
 			{!provider && option.provider && <span className="text-muted-foreground shrink-0 text-xs">{getProviderLabel(option.provider)}</span>}
 			{option.disabled && option.disabledReason && (
 				<Badge variant="outline" className="shrink-0 text-[10px] font-medium tracking-wide uppercase">

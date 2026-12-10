@@ -1,13 +1,19 @@
 package usagebudget
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/livestore"
 	"github.com/maximhq/bifrost/framework/livestore/registry"
+	"github.com/twsl/bifrost/twsl/plugins/rotation"
 )
 
 func testUsagePlugin(t testing.TB) *Plugin {
@@ -37,7 +43,15 @@ func testUsagePlugin(t testing.TB) *Plugin {
 	if err != nil {
 		t.Fatal(err)
 	}
+	providerPreferences, err := live.NewTable[string, bool](t.Context(), "test_provider_preferences")
+	if err != nil {
+		t.Fatal(err)
+	}
 	readings, err := live.NewTable[string, *reading](t.Context(), "test_readings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := live.NewTable[string, *counters](t.Context(), "test_requests")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +59,7 @@ func testUsagePlugin(t testing.TB) *Plugin {
 	settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{provider: policy}})
 	key, _ := live.Collections.ProviderKeys.Get("a")
 	readings.Put("a", &reading{key: key, policy: policy, snapshot: &Snapshot{Windows: []Window{{Status: "rate-limited"}}}})
-	return &Plugin{live: live, settings: settings, preferences: preferences, readings: readings}
+	return &Plugin{live: live, settings: settings, preferences: preferences, providerPreferences: providerPreferences, readings: readings, requests: requests}
 }
 
 func TestUsageBudgetIntersectsGovernanceKeyRestrictions(t *testing.T) {
@@ -77,5 +91,444 @@ func BenchmarkUsageBudgetUntrackedProvider(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_, _, _ = p.PreLLMHook(ctx, req)
+	}
+}
+
+func TestUsageBudgetProviderStatusUsesKeyOnlySettings(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.settings.Put(PluginName, Settings{Keys: map[string]Policy{"a": {Enabled: true}}})
+	status := p.ProviderStatus(schemas.OpencodeGo)
+	if !status.Enabled {
+		t.Fatal("a provider whose configured key is on must report Enabled")
+	}
+}
+
+func TestUsageBudgetConfigDisabledKeyCannotRun(t *testing.T) {
+	p := testUsagePlugin(t)
+	enabled := false
+	key := &registry.ProviderKey{Provider: schemas.OpencodeGo, Key: schemas.Key{ID: "a", Enabled: &enabled}}
+	res := p.resolve(schemas.OpencodeGo, key)
+	if res.keyEligible || res.policy.Enabled {
+		t.Fatalf("config-disabled key resolved as eligible: %+v", res)
+	}
+}
+
+func BenchmarkUsageBudgetTrackedProvider(b *testing.B) {
+	p := testUsagePlugin(b)
+	ctx := schemas.NewBifrostContext(b.Context(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo}}
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _, _ = p.PreLLMHook(ctx, req)
+	}
+}
+
+func BenchmarkUsageBudgetLimited(b *testing.B) {
+	p := testUsagePlugin(b)
+	ctx := schemas.NewBifrostContext(b.Context(), time.Time{})
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = p.Limited(ctx, schemas.OpencodeGo, "model", "a")
+	}
+}
+
+func TestUsageBudgetReturnsFallbackEligibleErrorForExhaustedPin(t *testing.T) {
+	p := testUsagePlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetFallbackPinnedAPIKeyID("a")
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo}}
+	_, short, err := p.PreLLMHook(ctx, req)
+	if err != nil || short == nil || short.Error == nil || *short.Error.StatusCode != 429 ||
+		short.Error.AllowFallbacks == nil || !*short.Error.AllowFallbacks {
+		t.Fatalf("expected fallback-eligible 429 for the pinned key, got %v, %v", short, err)
+	}
+}
+
+type testBudgetCost struct{}
+
+func (testBudgetCost) CalculateRequestCost(*schemas.BifrostContext, *schemas.BifrostResponse) float64 {
+	return 0.25
+}
+
+func TestUsageBudgetRegistrationAndRequestUpdates(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.cost = testBudgetCost{}
+	key, _ := p.live.Collections.ProviderKeys.Get("a")
+	var calls atomic.Int32
+	server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, `{"windows":[{"name":"request-quota","used":1,"limit":2,"unit":"requests"},{"name":"token-quota","used":5,"limit":20,"unit":"tokens"},{"name":"balance","used":2,"unit":"USD"},{"name":"rolling-usage","percent":42}]}`)
+	})
+	p.settings.Put(PluginName, Settings{Keys: map[string]Policy{
+		"a": {Source: "generic", Endpoint: server.URL, Mode: "prepaid"},
+	}})
+	if got := p.List(key.Provider); len(got) != 3 || got[0].KeyID != "a" || got[0].Enabled {
+		t.Fatalf("disabled key should be listed with its state: %+v", got)
+	}
+	if status, _ := p.Status("a"); !status.Available {
+		t.Fatal("a key-specific policy should be available without a provider default")
+	}
+	p.SetProviderPreference(string(key.Provider), true)
+	p.SetPreference("a", true)
+	p.refreshKey(t.Context(), key)
+	before := p.List(key.Provider)
+	if len(before) != 3 || before[0].KeyID != "a" || before[0].Snapshot == nil || !before[0].Enabled {
+		t.Fatalf("enabled budget was not registered with its provider snapshot: %+v", before)
+	}
+
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetFallbackPinnedAPIKeyID("a")
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: key.Provider}}
+	if _, short, err := p.PreLLMHook(ctx, req); short != nil || err != nil {
+		t.Fatalf("request should fit the budget: %v, %v", short, err)
+	}
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{KeyID: "a"}})
+	resp := &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{
+		Usage: &schemas.BifrostLLMUsage{TotalTokens: 7},
+	}}
+	p.PostLLMHook(ctx, resp, nil)
+	p.PostLLMHook(ctx, resp, nil)
+	p.refreshKey(t.Context(), key)
+	after := p.List(key.Provider)
+	windows := after[0].Snapshot.Windows
+	if windows[0].Used != 2 || windows[1].Used != 12 || windows[2].Used != 1.75 || windows[3].Used != 42 || !after[0].Exhausted {
+		t.Fatalf("unexpected usage after one request: %+v (exhausted=%v)", windows, after[0].Exhausted)
+	}
+	if before[0].Snapshot.Windows[0].Used != 1 || calls.Load() != 1 {
+		t.Fatal("local usage mutated the provider snapshot or refetched within the interval")
+	}
+	if _, short, _ := p.PreLLMHook(ctx, req); short == nil || short.Error == nil || *short.Error.StatusCode != 429 {
+		t.Fatalf("exhausted request window should refuse the pinned key: %v", short)
+	}
+	p.SetPreference("a", false)
+	if got := p.List(key.Provider); len(got) != 3 || got[0].Enabled {
+		t.Fatalf("disabled budget should stay listed as disabled: %+v", got)
+	}
+}
+
+func TestUsageBudgetPolicyResolvesKeyByName(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.settings.Put(PluginName, Settings{Keys: map[string]Policy{
+		"a-name": {Mode: "prepaid", UsageType: "dollars", Enabled: true},
+	}})
+	key := &registry.ProviderKey{Provider: schemas.OpencodeGo, Key: schemas.Key{ID: "a", Name: "a-name"}}
+	policy, _, ok := p.policy(key)
+	if !ok || policy.Mode != "prepaid" || policy.UsageType != "dollars" || !policy.Enabled {
+		t.Fatalf("name-keyed policy was not resolved: %+v, ok=%v", policy, ok)
+	}
+}
+
+func TestUsageBudgetListCoversEveryProviderKey(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.settings.Put(PluginName, Settings{})
+	p.SetProviderPreference(string(schemas.OpencodeGo), true)
+	p.preferences.Put("c", false)
+
+	got := p.List(schemas.OpencodeGo)
+	if len(got) != 3 {
+		t.Fatalf("all provider keys should be listed: %+v", got)
+	}
+	byID := map[string]RegisteredBudget{}
+	for _, budget := range got {
+		byID[budget.KeyID] = budget
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("key %s missing from list: %+v", id, got)
+		}
+	}
+	if !byID["a"].Enabled || !byID["b"].Enabled || byID["c"].Enabled {
+		t.Fatalf("keys of an enabled provider should default on unless turned off: %+v", byID)
+	}
+	if byID["b"].Mode != "" {
+		t.Fatalf("a key with no explicit policy should have no mode: %+v", byID["b"])
+	}
+}
+
+func TestUsageBudgetMirrorRefreshesAfterRequests(t *testing.T) {
+	p := testUsagePlugin(t)
+	key, _ := p.live.Collections.ProviderKeys.Get("a")
+	var calls atomic.Int32
+	server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"windows":[{"name":"rolling","percent":%d}]}`, calls.Add(1))
+	})
+	p.settings.Put(PluginName, Settings{Keys: map[string]Policy{
+		"a": {Enabled: true, Source: "generic", Endpoint: server.URL, Mode: "mirror"},
+	}})
+	p.refreshKey(t.Context(), key)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: key.Provider}}
+	p.PreLLMHook(ctx, req)
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{KeyID: "a"}})
+	p.PostLLMHook(ctx, &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{}}, nil)
+	p.refreshKey(t.Context(), key)
+	status, _ := p.Status("a")
+	if status.Snapshot == nil || status.Snapshot.Windows[0].Used != 2 {
+		t.Fatalf("completed request did not trigger a new reading: %+v", status)
+	}
+}
+
+func TestUsageBudgetEffectiveEnablement(t *testing.T) {
+	on, off := true, false
+	cases := []struct {
+		name         string
+		settings     Settings
+		providerPref *bool
+		keyPref      *bool
+		wantProvider bool
+		wantKey      bool
+	}{
+		{name: "no config and no preferences", settings: Settings{}},
+		{name: "provider preference on with no key preference", settings: Settings{}, providerPref: &on, wantProvider: true, wantKey: true},
+		{name: "provider preference on and key preference off", settings: Settings{}, providerPref: &on, keyPref: &off, wantProvider: true},
+		{name: "provider preference off and key preference on", settings: Settings{}, providerPref: &off, keyPref: &on},
+		{name: "config provider policy enabled", settings: Settings{Providers: map[schemas.ModelProvider]Policy{schemas.OpencodeGo: {Enabled: true}}}, wantProvider: true, wantKey: true},
+		{name: "config provider policy disabled, provider preference on", settings: Settings{Providers: map[schemas.ModelProvider]Policy{schemas.OpencodeGo: {Enabled: false}}}, providerPref: &on, wantProvider: true, wantKey: true},
+		{name: "legacy config key policy enabled", settings: Settings{Keys: map[string]Policy{"a": {Enabled: true}}}, wantProvider: true, wantKey: true},
+		{name: "legacy config key policy enabled, key preference off", settings: Settings{Keys: map[string]Policy{"a": {Enabled: true}}}, keyPref: &off, wantProvider: true},
+		{name: "config key policy disabled, provider preference on", settings: Settings{Keys: map[string]Policy{"a": {Enabled: false}}}, providerPref: &on, wantProvider: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testUsagePlugin(t)
+			p.settings.Put(PluginName, tc.settings)
+			if tc.providerPref != nil {
+				p.SetProviderPreference(string(schemas.OpencodeGo), *tc.providerPref)
+			}
+			if tc.keyPref != nil {
+				p.SetPreference("a", *tc.keyPref)
+			}
+			status, ok := p.Status("a")
+			if !ok || !status.Supported {
+				t.Fatalf("key a should be supported: %+v, ok=%v", status, ok)
+			}
+			if status.ProviderEnabled != tc.wantProvider || status.Enabled != tc.wantKey {
+				t.Fatalf("provider_enabled=%v enabled=%v, want %v and %v", status.ProviderEnabled, status.Enabled, tc.wantProvider, tc.wantKey)
+			}
+			key, _ := p.live.Collections.ProviderKeys.Get("a")
+			if policy, _, _ := p.policy(key); policy.Enabled != tc.wantKey {
+				t.Fatalf("refresh policy enabled=%v, want %v", policy.Enabled, tc.wantKey)
+			}
+		})
+	}
+}
+
+func TestUsageBudgetUnsupportedProviderIsOff(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.SetProviderPreference(string(schemas.OpenAI), true)
+	status := p.Preview("new", schemas.OpenAI)
+	if status.Supported || status.Enabled || status.ProviderEnabled || status.Available {
+		t.Fatalf("generic provider without config should be unsupported and off: %+v", status)
+	}
+	provider := p.ProviderStatus(schemas.OpenAI)
+	if provider.Supported || provider.Enabled || provider.Available {
+		t.Fatalf("generic provider without config should be unsupported and off: %+v", provider)
+	}
+}
+
+func TestUsageBudgetPreviewNewKeyFollowsProvider(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.settings.Put(PluginName, Settings{})
+	if status := p.Preview("new", schemas.OpencodeGo); status.ProviderEnabled || status.Enabled || !status.Supported {
+		t.Fatalf("provider off should preview off: %+v", status)
+	}
+	p.SetProviderPreference(string(schemas.OpencodeGo), true)
+	status := p.Preview("new", schemas.OpencodeGo)
+	if !status.Supported || !status.ProviderEnabled || !status.Enabled {
+		t.Fatalf("provider on should preview a new key on: %+v", status)
+	}
+}
+
+func TestUsageBudgetProviderStatus(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.settings.Put(PluginName, Settings{})
+
+	got := p.ProviderStatus(schemas.OpencodeGo)
+	if !got.Supported || !got.Available || got.Enabled || got.Provider != string(schemas.OpencodeGo) {
+		t.Fatalf("unexpected provider status with no preference: %+v", got)
+	}
+	p.SetProviderPreference(string(schemas.OpencodeGo), true)
+	if got := p.ProviderStatus(schemas.OpencodeGo); !got.Enabled {
+		t.Fatalf("provider preference should enable the provider: %+v", got)
+	}
+	p.SetProviderPreference(string(schemas.OpencodeGo), false)
+	if got := p.ProviderStatus(schemas.OpencodeGo); got.Enabled {
+		t.Fatalf("provider preference off should disable the provider: %+v", got)
+	}
+
+	// Perplexity is supported by its source but needs a session cookie to be available.
+	p.SetProviderPreference(string(schemas.Perplexity), true)
+	if got := p.ProviderStatus(schemas.Perplexity); !got.Supported || got.Available || !got.Enabled {
+		t.Fatalf("perplexity without a cookie should be supported but unavailable: %+v", got)
+	}
+	p.settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{schemas.Perplexity: {SessionCookie: "cookie"}}})
+	if got := p.ProviderStatus(schemas.Perplexity); !got.Available {
+		t.Fatalf("perplexity with a cookie should be available: %+v", got)
+	}
+
+	encoded, err := json.Marshal(p.ProviderStatus(schemas.OpencodeGo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"provider"`, `"supported"`, `"available"`, `"editable"`, `"enabled"`} {
+		if !strings.Contains(string(encoded), field) {
+			t.Fatalf("provider status JSON %s lacks %s", encoded, field)
+		}
+	}
+}
+
+// testMultiProviderPlugin loads two providers: opencode-go with keys beta (order
+// 1) and alpha (order 2), and perplexity with key gamma.
+func testMultiProviderPlugin(t testing.TB) *Plugin {
+	t.Helper()
+	live, err := livestore.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(live.Close)
+	beta := &registry.ProviderKey{Provider: schemas.OpencodeGo, Order: 1, Key: schemas.Key{ID: "key-beta", Name: "beta"}}
+	alpha := &registry.ProviderKey{Provider: schemas.OpencodeGo, Order: 2, Key: schemas.Key{ID: "key-alpha", Name: "alpha"}}
+	gamma := &registry.ProviderKey{Provider: schemas.Perplexity, Order: 1, Key: schemas.Key{ID: "key-gamma", Name: "gamma"}}
+	if err := live.LoadRecords(t.Context(), []livestore.Record{
+		livestore.Rec(live.Collections.Providers, &registry.Provider{Name: schemas.OpencodeGo}),
+		livestore.Rec(live.Collections.Providers, &registry.Provider{Name: schemas.Perplexity}),
+		livestore.Rec(live.Collections.ProviderKeys, beta),
+		livestore.Rec(live.Collections.ProviderKeys, alpha),
+		livestore.Rec(live.Collections.ProviderKeys, gamma),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := live.NewTable[string, Settings](t.Context(), "test_multi_settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preferences, err := live.NewTable[string, bool](t.Context(), "test_multi_preferences")
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerPreferences, err := live.NewTable[string, bool](t.Context(), "test_multi_provider_preferences")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readings, err := live.NewTable[string, *reading](t.Context(), "test_multi_readings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := live.NewTable[string, *counters](t.Context(), "test_multi_requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{schemas.OpencodeGo: {Enabled: true}}})
+	return &Plugin{live: live, settings: settings, preferences: preferences, providerPreferences: providerPreferences, readings: readings, requests: requests}
+}
+
+func TestUsageBudgetListAllAcrossProviders(t *testing.T) {
+	p := testMultiProviderPlugin(t)
+	p.SetPreference("key-beta", false)
+
+	all := p.ListAll(false)
+	if len(all) != 3 {
+		t.Fatalf("ListAll(false) returned %d budgets, want 3", len(all))
+	}
+	wantOrder := []struct{ provider, keyID, keyName string }{
+		{string(schemas.OpencodeGo), "key-alpha", "alpha"},
+		{string(schemas.OpencodeGo), "key-beta", "beta"},
+		{string(schemas.Perplexity), "key-gamma", "gamma"},
+	}
+	for i, want := range wantOrder {
+		got := all[i]
+		if got.Provider != want.provider || got.KeyID != want.keyID || got.KeyName != want.keyName {
+			t.Fatalf("budget %d = %s/%s/%s, want %s/%s/%s", i, got.Provider, got.KeyID, got.KeyName, want.provider, want.keyID, want.keyName)
+		}
+	}
+	if all[0].Source != "opencode" || all[2].Source != "perplexity" {
+		t.Fatalf("sources = %q and %q, want opencode and perplexity", all[0].Source, all[2].Source)
+	}
+
+	enabled := p.ListAll(true)
+	if len(enabled) != 1 || enabled[0].KeyID != "key-alpha" || !enabled[0].Enabled {
+		t.Fatalf("ListAll(true) = %+v, want only key-alpha", enabled)
+	}
+}
+
+func TestUsageBudgetStatusCarriesResolvedRefreshSettings(t *testing.T) {
+	p := testUsagePlugin(t)
+	status, ok := p.Status("a")
+	if !ok {
+		t.Fatal("key a not found")
+	}
+	if status.Source != "opencode" || status.RefreshIntervalSeconds != 60 || status.RefreshAfterRequests != 0 {
+		t.Fatalf("status = source %q, interval %d, after %d; want opencode, 60, 0",
+			status.Source, status.RefreshIntervalSeconds, status.RefreshAfterRequests)
+	}
+	if !status.LastAttemptAt.IsZero() {
+		t.Fatalf("LastAttemptAt = %v before any attempt, want zero", status.LastAttemptAt)
+	}
+	encoded, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "last_attempt_at") {
+		t.Fatalf("status JSON %s carries last_attempt_at before any attempt", encoded)
+	}
+
+	attemptedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	policy := Policy{Enabled: true, Source: " DeepSeek ", RefreshSeconds: 30, RefreshAfterRequests: 5}
+	settings, _ := p.settings.Get(PluginName)
+	settings.Providers[schemas.OpencodeGo] = policy
+	p.settings.Put(PluginName, settings)
+	key, _ := p.live.Collections.ProviderKeys.Get("a")
+	p.readings.Put("a", &reading{key: key, policy: policy, attemptedAt: attemptedAt})
+	status, _ = p.Status("a")
+	if status.Source != "deepseek" || status.RefreshIntervalSeconds != 30 || status.RefreshAfterRequests != 5 {
+		t.Fatalf("status = source %q, interval %d, after %d; want deepseek, 30, 5",
+			status.Source, status.RefreshIntervalSeconds, status.RefreshAfterRequests)
+	}
+	if !status.LastAttemptAt.Equal(attemptedAt) {
+		t.Fatalf("LastAttemptAt = %v, want %v", status.LastAttemptAt, attemptedAt)
+	}
+}
+
+func TestUsageBudgetForgetProviderDropsSwitches(t *testing.T) {
+	p := testMultiProviderPlugin(t)
+	p.SetPreference("key-alpha", false)
+	p.SetPreference("key-beta", false)
+	p.SetPreference("key-gamma", false)
+	p.SetProviderPreference(string(schemas.OpencodeGo), false)
+
+	p.ForgetProvider(string(schemas.OpencodeGo), []string{"key-alpha", "key-beta"})
+	if _, ok := p.preferences.Get("key-alpha"); ok {
+		t.Fatal("key-alpha switch survived ForgetProvider")
+	}
+	if _, ok := p.preferences.Get("key-beta"); ok {
+		t.Fatal("key-beta switch survived ForgetProvider")
+	}
+	if _, ok := p.providerPreferences.Get(string(schemas.OpencodeGo)); ok {
+		t.Fatal("provider switch survived ForgetProvider")
+	}
+	if enabled, ok := p.preferences.Get("key-gamma"); !ok || enabled {
+		t.Fatal("a key outside the forgotten provider lost its switch")
+	}
+
+	p.ForgetKey("key-gamma")
+	if _, ok := p.preferences.Get("key-gamma"); ok {
+		t.Fatal("key-gamma switch survived ForgetKey")
+	}
+}
+
+func TestUsageBudgetLimitsOnlySpentKeys(t *testing.T) {
+	p := testUsagePlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	if got := p.Limited(ctx, schemas.OpencodeGo, "m", "a"); got != rotation.LimitUsageBudget {
+		t.Fatalf("spent key: reason = %q", got)
+	}
+	for _, keyID := range []string{"b", "missing", ""} {
+		if got := p.Limited(ctx, schemas.OpencodeGo, "m", keyID); got != "" {
+			t.Fatalf("key %q: reason = %q, want none", keyID, got)
+		}
+	}
+	p.SetPreference("a", false)
+	if got := p.Limited(ctx, schemas.OpencodeGo, "m", "a"); got != "" {
+		t.Fatalf("budget switched off: reason = %q, want none", got)
 	}
 }

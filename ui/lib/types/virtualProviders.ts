@@ -1,0 +1,53 @@
+export type VirtualProviderStrategy = "weighted" | "ordered";
+
+export type VirtualProviderEntryType = "model" | "group";
+
+export interface VirtualProviderMember {
+	provider: string;
+	model: string;
+	key_id?: string;
+	key_name?: string;
+	weight: number;
+}
+
+/** One entry of a virtual provider: a single model, or a named group of members. */
+export interface VirtualProviderEntry {
+	id: string;
+	type: VirtualProviderEntryType;
+	/** Group entries only. */
+	name?: string;
+	weight: number;
+	/** Model entries only. */
+	provider?: string;
+	/** Model entries only. */
+	model?: string;
+	key_id?: string;
+	key_name?: string;
+	/** Group entries only: how the members are ordered. */
+	strategy?: VirtualProviderStrategy;
+	/** Group entries only. */
+	members?: VirtualProviderMember[];
+	/** Requested model to upstream model. */
+	deployments?: Record<string, string>;
+}
+
+export interface VirtualProvider {
+	name: string;
+	strategy: VirtualProviderStrategy;
+	entries: VirtualProviderEntry[];
+}
+
+/** An entry with targets that have reached a limit and are left out of the rotation. */
+export interface VirtualProviderEntryLimit {
+	entry_id: string;
+	limited: number;
+	total: number;
+	reason: "cooldown" | "usage_budget" | "governance";
+}
+
+export interface VirtualProvidersResponse {
+	providers: VirtualProvider[];
+	count: number;
+	/** Keyed by virtual provider name. */
+	limited?: Record<string, VirtualProviderEntryLimit[]>;
+}

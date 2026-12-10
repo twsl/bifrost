@@ -43056,6 +43056,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "is_virtual": {
+                            "type": "boolean"
                           }
                         }
                       }
@@ -43270,6 +43273,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "is_virtual": {
+                            "type": "boolean"
                           }
                         }
                       }

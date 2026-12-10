@@ -3371,3 +3371,112 @@ export const modelRouterSheetSchema = modelRouterIdentitySchema
 	});
 
 export type ModelRouterSheetFormSchema = z.infer<typeof modelRouterSheetSchema>;
+// Virtual provider name: the segment a client sends before the "/" of `name/model`.
+export const virtualProviderFormSchema = z.object({
+	name: z
+		.string()
+		.min(1, { error: () => i18n.t("virtualProviders.nameRequired", { ns: "models" }) })
+		.regex(/^[A-Za-z0-9_-]+$/, { error: () => i18n.t("virtualProviders.nameInvalid", { ns: "models" }) }),
+});
+// Virtual provider entry (model or group) form. Weights stay strings in the form and become numbers when the entry is built.
+const virtualProviderEntryWeightSchema = z
+	.string()
+	.refine((value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0, {
+		error: () => i18n.t("virtualProviders.weightInvalid", { ns: "models" }),
+	});
+
+export function virtualProviderEntryFormSchema(kind: "model" | "group") {
+	return z
+		.object({
+			provider: z.string(),
+			model: z.string(),
+			key_name: z.string(),
+			key_id: z.string(),
+			weight: z.string(),
+			name: z.string(),
+			strategy: z.enum(["weighted", "ordered"]),
+			members: z.array(
+				z.object({
+					provider: z.string(),
+					model: z.string(),
+					key_name: z.string(),
+					key_id: z.string(),
+					weight: z.string(),
+				}),
+			),
+			deployments: z.array(z.object({ requested: z.string(), upstream: z.string() })),
+		})
+		.superRefine((values, ctx) => {
+			const requireWeight = (weight: string, path: (string | number)[]) => {
+				if (!virtualProviderEntryWeightSchema.safeParse(weight).success) {
+					ctx.addIssue({
+						code: "custom",
+						path,
+						message: i18n.t("virtualProviders.weightInvalid", { ns: "models" }),
+					});
+				}
+			};
+
+			if (kind === "model") {
+				if (!values.provider) {
+					ctx.addIssue({ code: "custom", path: ["provider"], message: i18n.t("virtualProviders.providerRequired", { ns: "models" }) });
+				}
+				if (!values.model.trim()) {
+					ctx.addIssue({ code: "custom", path: ["model"], message: i18n.t("virtualProviders.modelRequired", { ns: "models" }) });
+				}
+				requireWeight(values.weight, ["weight"]);
+			} else {
+				if (!values.name.trim()) {
+					ctx.addIssue({ code: "custom", path: ["name"], message: i18n.t("virtualProviders.nameRequired", { ns: "models" }) });
+				} else if (!/^[A-Za-z0-9_-]+$/.test(values.name.trim())) {
+					ctx.addIssue({ code: "custom", path: ["name"], message: i18n.t("virtualProviders.nameInvalid", { ns: "models" }) });
+				}
+				requireWeight(values.weight, ["weight"]);
+				if (values.members.length === 0) {
+					ctx.addIssue({ code: "custom", path: ["members"], message: i18n.t("virtualProviders.membersRequired", { ns: "models" }) });
+				}
+				values.members.forEach((member, index) => {
+					if (!member.provider) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["members", index, "provider"],
+							message: i18n.t("virtualProviders.providerRequired", { ns: "models" }),
+						});
+					}
+					if (!member.model.trim()) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["members", index, "model"],
+							message: i18n.t("virtualProviders.modelRequired", { ns: "models" }),
+						});
+					}
+					requireWeight(member.weight, ["members", index, "weight"]);
+				});
+			}
+
+			const seen = new Set<string>();
+			values.deployments.forEach((row, index) => {
+				const requested = row.requested.trim();
+				const upstream = row.upstream.trim();
+				if (!requested && !upstream) return;
+				if (!requested || !upstream) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["deployments", index, requested ? "upstream" : "requested"],
+						message: i18n.t("virtualProviders.deploymentIncomplete", { ns: "models" }),
+					});
+					return;
+				}
+				if (seen.has(requested)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["deployments", index, "requested"],
+						message: i18n.t("virtualProviders.deploymentDuplicate", { ns: "models" }),
+					});
+				}
+				seen.add(requested);
+			});
+		});
+}
+
+export type VirtualProviderEntryFormSchema = z.infer<ReturnType<typeof virtualProviderEntryFormSchema>>;

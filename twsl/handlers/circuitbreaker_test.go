@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"testing"
@@ -214,6 +215,45 @@ func TestCircuitBreakerStatusSignalPolicy(t *testing.T) {
 	}`, "")
 	h.createPolicy(invalid)
 	require.Equal(t, fasthttp.StatusBadRequest, invalid.Response.StatusCode())
+}
+
+func TestCircuitBreakerLimitSignalPolicies(t *testing.T) {
+	h, manager, _ := newCircuitBreakerTestHandler(t)
+	for _, source := range []string{"usage_budget_reached", "governance_limit_reached"} {
+		body := fmt.Sprintf(`{
+			"name": "%s",
+			"enabled": true,
+			"primary_provider": "azure",
+			"primary_model": "gpt-4o-ptu",
+			"fallback_provider": "azure",
+			"fallback_model": "gpt-4o-paygo",
+			"condition": {"operator": "OR", "signals": [{"source": "%s", "header_name": "X-Spill"}]},
+			"default_cooldown": "30s"
+		}`, source, source)
+		ctx := circuitBreakerCtx(body, "")
+		h.createPolicy(ctx)
+		require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		require.Contains(t, string(ctx.Response.Body()), "sets response fields")
+	}
+
+	body := `{
+		"name": "budget-spillover",
+		"enabled": true,
+		"primary_provider": "azure",
+		"primary_model": "gpt-4o-ptu",
+		"fallback_provider": "azure",
+		"fallback_model": "gpt-4o-paygo",
+		"condition": {"operator": "AND", "signals": [
+			{"source": "usage_budget_reached"},
+			{"source": "governance_limit_reached"}
+		]},
+		"default_cooldown": "30s"
+	}`
+	ctx := circuitBreakerCtx(body, "")
+	h.createPolicy(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	require.Len(t, manager.configs[0].Policies, 1)
+	require.Len(t, manager.configs[0].Policies[0].Condition.Signals, 2)
 }
 
 func TestCircuitBreakerReloadFailureIsSavedNotApplied(t *testing.T) {

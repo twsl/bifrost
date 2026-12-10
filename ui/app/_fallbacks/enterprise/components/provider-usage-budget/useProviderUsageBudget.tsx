@@ -6,3 +6,11 @@ export function useProviderUsageBudget(_provider: string, _keyID: string, _creat
 		panel: null,
 	};
 }
+
+export function ProviderUsageBudgetToggle(_props: { provider: string }) {
+	return null;
+}
+
+export function ProviderUsageBudgets(_props: { provider: string }) {
+	return null;
+}

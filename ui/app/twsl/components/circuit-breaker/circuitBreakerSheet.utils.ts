@@ -59,6 +59,9 @@ export const formDefaults = (policy: CircuitBreakerPolicy | null): PolicyFormVal
 	signals: policy?.condition.signals.length
 		? policy.condition.signals.map((signal) => {
 				const defaults = emptySignal();
+				if (signal.source === "usage_budget_reached" || signal.source === "governance_limit_reached") {
+					return { ...defaults, source: signal.source };
+				}
 				if ((signal.source ?? "response_header") === "response_status") {
 					return {
 						...defaults,
@@ -93,25 +96,27 @@ export const toRequest = (data: PolicyFormValue): CircuitBreakerPolicyRequest =>
 	condition: {
 		operator: data.operator,
 		signals: data.signals.map((signal) =>
-			signal.source === "response_status"
-				? {
-						source: "response_status" as const,
-						...(signal.status_mode === "equals"
-							? { status_code: Number(signal.status_code) }
-							: {
-									...(signal.status_min.trim() ? { status_min: Number(signal.status_min) } : {}),
-									...(signal.status_max.trim() ? { status_max: Number(signal.status_max) } : {}),
-								}),
-					}
-				: {
-						source: "response_header" as const,
-						header_name: signal.header_name.trim(),
-						...(signal.mode === "equals"
-							? { header_value: signal.match_value.trim() }
-							: signal.mode === "contains"
-								? { header_contains: signal.match_value.trim() }
-								: {}),
-					},
+			signal.source === "usage_budget_reached" || signal.source === "governance_limit_reached"
+				? { source: signal.source }
+				: signal.source === "response_status"
+					? {
+							source: "response_status" as const,
+							...(signal.status_mode === "equals"
+								? { status_code: Number(signal.status_code) }
+								: {
+										...(signal.status_min.trim() ? { status_min: Number(signal.status_min) } : {}),
+										...(signal.status_max.trim() ? { status_max: Number(signal.status_max) } : {}),
+									}),
+						}
+					: {
+							source: "response_header" as const,
+							header_name: signal.header_name.trim(),
+							...(signal.mode === "equals"
+								? { header_value: signal.match_value.trim() }
+								: signal.mode === "contains"
+									? { header_contains: signal.match_value.trim() }
+									: {}),
+						},
 		),
 	},
 	default_cooldown: data.default_cooldown.trim() || "30s",

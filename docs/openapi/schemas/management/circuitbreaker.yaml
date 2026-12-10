@@ -1,7 +1,7 @@
 # Schemas for Circuit Breaker policy management.
 
 Signal:
-  description: One signal evaluated against a provider response.
+  description: One signal evaluated against a provider response or a budget or limit.
   oneOf:
     - type: object
       required:
@@ -26,6 +26,7 @@ Signal:
           description: |
             Trips when the header value contains this substring (case-insensitive).
             Mutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.
+      additionalProperties: false
     - type: object
       required:
         - source
@@ -53,6 +54,33 @@ Signal:
       description: |
         At least one of `status_code`, `status_min` or `status_max` is required.
         A status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.
+      additionalProperties: false
+    - type: object
+      required:
+        - source
+      properties:
+        source:
+          type: string
+          enum:
+            - usage_budget_reached
+          description: Inspect a spent provider key usage budget.
+      description: |
+        Trips while the primary route's usage budget is exhausted. The circuit follows the
+        budget and closes as soon as capacity returns; `default_cooldown` does not apply.
+      additionalProperties: false
+    - type: object
+      required:
+        - source
+      properties:
+        source:
+          type: string
+          enum:
+            - governance_limit_reached
+          description: Inspect a spent governance budget or rate limit on the route.
+      description: |
+        Trips while a governance budget or rate limit excludes the primary route. The circuit
+        follows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.
+      additionalProperties: false
 
 Condition:
   type: object
@@ -72,7 +100,7 @@ Condition:
     signals:
       type: array
       minItems: 1
-      description: List of response signals to evaluate. At least one required.
+      description: List of response, budget or limit signals to evaluate. At least one required.
       items:
         $ref: '#/Signal'
 

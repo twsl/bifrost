@@ -1,6 +1,0 @@
-{
-	"title": "Presupuesto sincronizado con el uso",
-	"help": "Refleja un presupuesto de gasto a partir del uso del proveedor upstream, por ejemplo una suscripción de OpenCode o un saldo de DeepSeek.",
-	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
-}

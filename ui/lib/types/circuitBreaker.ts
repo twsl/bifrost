@@ -3,7 +3,7 @@
 
 export type CircuitBreakerOperator = "OR" | "AND";
 
-export type CircuitBreakerSignalSource = "response_header" | "response_status";
+export type CircuitBreakerSignalSource = "response_header" | "response_status" | "usage_budget_reached" | "governance_limit_reached";
 
 export interface CircuitBreakerSignal {
 	source: CircuitBreakerSignalSource;
@@ -15,6 +15,8 @@ export interface CircuitBreakerSignal {
 	header_contains?: string;
 	// A status signal matches the provider's HTTP status: an exact code, or an
 	// inclusive range bounded by status_min and/or status_max.
+	// Limit sources carry no fields: the circuit follows the exhausted budget
+	// or limit and closes as soon as capacity returns.
 	status_code?: number;
 	status_min?: number;
 	status_max?: number;

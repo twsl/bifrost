@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1001,7 +1002,9 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "Failed to convert context")
 		return
 	}
-	if provider == "" {
+	// A virtual provider holds no keys, so its models come from the catalog, not a provider call.
+	virtualProvider := provider != "" && h.config.ModelCatalog.IsVirtualProvider(schemas.ModelProvider(provider))
+	if provider == "" || virtualProvider {
 		h.applyListModelsProviderFilter(bifrostCtx)
 	}
 
@@ -1016,10 +1019,17 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 	}
 	pageToken := string(ctx.QueryArgs().Peek("page_token"))
 
+	// Virtual-provider entries are local to the gateway. When they can be part
+	// of the answer, take the whole upstream list and paginate the merged page
+	// here, so a small page_size never hides or over-runs them.
+	listPageSize, listPageToken := pageSize, pageToken
+	if provider == "" {
+		listPageSize, listPageToken = 0, ""
+	}
 	bifrostListModelsReq := &schemas.BifrostListModelsRequest{
 		Provider:  schemas.ModelProvider(provider),
-		PageSize:  pageSize,
-		PageToken: pageToken,
+		PageSize:  listPageSize,
+		PageToken: listPageToken,
 	}
 
 	// Pass-through unknown query params for provider-specific features
@@ -1034,10 +1044,16 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 		bifrostListModelsReq.ExtraParams = extraParams
 	}
 
-	// If provider is empty, list all models from all providers
-	if provider == "" {
+	switch {
+	case virtualProvider:
+		resp = &schemas.BifrostListModelsResponse{Data: h.virtualModelEntries(bifrostCtx, provider)}
+		if pageSize > 0 {
+			resp = resp.ApplyPagination(pageSize, pageToken)
+		}
+	case provider == "":
+		// If provider is empty, list all models from all providers
 		resp, bifrostErr = h.client.ListAllModels(bifrostCtx, bifrostListModelsReq)
-	} else {
+	default:
 		resp, bifrostErr = h.client.ListModelsRequest(bifrostCtx, bifrostListModelsReq)
 	}
 
@@ -1052,11 +1068,60 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 	}
 
 	h.config.ModelCatalog.EnrichListModelsResponse(resp)
+	// The unfiltered list also carries the virtual providers' models, after the
+	// enrichment: they are the catalog's own deployment names, not provider
+	// models to look up. Pagination is applied to the merged list above.
+	if resp != nil && provider == "" {
+		resp.Data = append(resp.Data, h.virtualModelEntries(bifrostCtx, "")...)
+		if pageSize > 0 {
+			resp = resp.ApplyPagination(pageSize, pageToken)
+		}
+	}
 	if resp != nil {
 		lib.ApplyBifrostResponseHeaders(ctx, bifrostCtx, resp.ExtraFields)
 	}
 	// Send successful response
 	SendJSON(ctx, resp)
+}
+
+// virtualModelEntries returns the OpenAI-shaped entries of the virtual providers' models, ids as
+// "<provider>/<model>" and owned_by the virtual provider. provider limits the entries to one virtual
+// provider. A virtual provider the request's access does not list is left out: the narrowed provider
+// set is the one the request may see, and nothing narrowed means everything. The caller paginates the
+// merged list.
+func (h *CompletionHandler) virtualModelEntries(bifrostCtx *schemas.BifrostContext, provider string) []schemas.Model {
+	catalog := h.config.ModelCatalog
+	if catalog == nil {
+		return nil
+	}
+	providers := catalog.VirtualProviders()
+	if provider != "" {
+		providers = []schemas.ModelProvider{schemas.ModelProvider(provider)}
+	}
+	var entries []schemas.Model
+	for _, vp := range providers {
+		if !catalog.IsVirtualProvider(vp) || !virtualProviderVisible(bifrostCtx, vp) {
+			continue
+		}
+		for _, model := range catalog.GetModelsForProvider(vp) {
+			entries = append(entries, schemas.Model{
+				ID:      string(vp) + "/" + model,
+				OwnedBy: schemas.Ptr(string(vp)),
+			})
+		}
+	}
+	return entries
+}
+
+// virtualProviderVisible reports whether the request may see a virtual provider's models. Without a
+// narrowed provider set in the context, every provider is visible, as ListAllModels treats it.
+func virtualProviderVisible(bifrostCtx *schemas.BifrostContext, provider schemas.ModelProvider) bool {
+	raw := bifrostCtx.Value(schemas.BifrostContextKeyAvailableProviders)
+	if raw == nil {
+		return true
+	}
+	available, ok := raw.([]schemas.ModelProvider)
+	return ok && slices.Contains(available, provider)
 }
 
 // modelRetrieve handles GET /v1/models/{model} - retrieve a single model's metadata

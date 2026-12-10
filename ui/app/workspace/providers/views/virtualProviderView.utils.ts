@@ -1,0 +1,202 @@
+import type {
+	VirtualProvider,
+	VirtualProviderEntry,
+	VirtualProviderEntryType,
+	VirtualProviderMember,
+	VirtualProviderStrategy,
+} from "@/lib/types/virtualProviders";
+
+/** Moves the item at `from` to `to`. Returns the same array when nothing moves. */
+function moveItem<T>(items: T[], from: number, to: number): T[] {
+	if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
+		return items;
+	}
+	const next = items.slice();
+	const [moved] = next.splice(from, 1);
+	next.splice(to, 0, moved);
+	return next;
+}
+
+/** Moves the entry at `from` to `to`. Returns the same array when nothing moves. */
+export function reorderEntries(entries: VirtualProviderEntry[], from: number, to: number): VirtualProviderEntry[] {
+	return moveItem(entries, from, to);
+}
+
+/** Moves the member at `from` to `to`. Returns the same array when nothing moves. */
+export function reorderMembers<T extends VirtualProviderMember | object>(members: T[], from: number, to: number): T[] {
+	return moveItem(members, from, to);
+}
+
+/** Replaces the entry with the same id, or appends it when no entry has that id. */
+export function upsertEntry(entries: VirtualProviderEntry[], entry: VirtualProviderEntry): VirtualProviderEntry[] {
+	const index = entries.findIndex((existing) => existing.id === entry.id);
+	if (index < 0) {
+		return [...entries, entry];
+	}
+	return entries.map((existing, i) => (i === index ? entry : existing));
+}
+
+/** A model entry is `provider/model`; a group entry is shown by its name. */
+export function entryLabel(entry: VirtualProviderEntry): string {
+	if (entry.type === "group") {
+		return entry.name ?? "";
+	}
+	return `${entry.provider ?? ""}/${entry.model ?? ""}`;
+}
+
+export function groupMemberCount(entry: VirtualProviderEntry): number {
+	return entry.type === "group" ? (entry.members?.length ?? 0) : 0;
+}
+
+export function deploymentCount(entry: VirtualProviderEntry): number {
+	return Object.keys(entry.deployments ?? {}).length;
+}
+
+/** Weights only pick the order when the provider is weighted; ordered providers ignore them. */
+export function showWeightColumn(strategy: VirtualProviderStrategy): boolean {
+	return strategy === "weighted";
+}
+
+/** Rows can be dragged only when the provider tries its entries in the listed order. */
+export function isEntryReorderable(strategy: VirtualProviderStrategy): boolean {
+	return strategy === "ordered";
+}
+
+export function removeEntry(entries: VirtualProviderEntry[], entryId: string): VirtualProviderEntry[] {
+	return entries.filter((entry) => entry.id !== entryId);
+}
+
+/** The full PUT body: the server replaces the provider, so unchanged fields are sent back as they are. */
+export function buildProviderUpdate(
+	provider: VirtualProvider,
+	patch: { strategy?: VirtualProviderStrategy; entries?: VirtualProviderEntry[] },
+): VirtualProvider {
+	return {
+		name: provider.name,
+		strategy: patch.strategy ?? provider.strategy,
+		entries: patch.entries ?? provider.entries ?? [],
+	};
+}
+
+export interface DeploymentRow {
+	requested: string;
+	upstream: string;
+}
+
+export interface MemberFormRow {
+	provider: string;
+	model: string;
+	key_name: string;
+	key_id: string;
+	weight: string;
+}
+
+/** Form state of the entry sheet. Weights stay strings until the entry is built. */
+export interface EntryFormValues {
+	provider: string;
+	model: string;
+	key_name: string;
+	key_id: string;
+	weight: string;
+	name: string;
+	strategy: VirtualProviderStrategy;
+	members: MemberFormRow[];
+	deployments: DeploymentRow[];
+}
+
+/** The form's starting values: the entry being edited, or an empty entry of the kind. */
+export function entryToFormValues(kind: VirtualProviderEntryType, entry?: VirtualProviderEntry): EntryFormValues {
+	const base: EntryFormValues = {
+		provider: "",
+		model: "",
+		key_name: "",
+		key_id: "",
+		weight: "1",
+		name: "",
+		strategy: "weighted",
+		members: [],
+		deployments: deploymentsToRows(entry?.deployments),
+	};
+	if (kind === "group") {
+		const members = entry?.members?.length ? entry.members : [];
+		return {
+			...base,
+			weight: String(entry?.weight ?? 1),
+			name: entry?.name ?? "",
+			strategy: entry?.strategy ?? "weighted",
+			members: members.length
+				? members.map((member) => ({
+						provider: member.provider,
+						model: member.model,
+						key_name: member.key_name ?? "",
+						key_id: member.key_id ?? "",
+						weight: String(member.weight),
+					}))
+				: [{ provider: "", model: "", key_name: "", key_id: "", weight: "1" }],
+		};
+	}
+	return {
+		...base,
+		weight: String(entry?.weight ?? 1),
+		provider: entry?.provider ?? "",
+		model: entry?.model ?? "",
+		key_name: entry?.key_name ?? "",
+		key_id: entry?.key_id ?? "",
+	};
+}
+
+/** Requested model to upstream model, as one editable row each. */
+export function deploymentsToRows(deployments?: Record<string, string>): DeploymentRow[] {
+	return Object.entries(deployments ?? {}).map(([requested, upstream]) => ({ requested, upstream }));
+}
+
+/**
+ * The deployments map for an entry. Blank rows are dropped and the key is left out
+ * entirely when no row is left, so an entry without deployments stays without them.
+ */
+export function rowsToDeployments(rows: DeploymentRow[]): Record<string, string> | undefined {
+	const map: Record<string, string> = {};
+	for (const row of rows) {
+		const requested = row.requested.trim();
+		const upstream = row.upstream.trim();
+		if (requested && upstream) {
+			map[requested] = upstream;
+		}
+	}
+	return Object.keys(map).length > 0 ? map : undefined;
+}
+
+/** A weight field as a number. The sheet's schema has already rejected anything that is not a number of 0 or more. */
+export function parseWeight(value: string): number {
+	return Number(value.trim());
+}
+
+/** Builds the entry the form describes, keeping the id it was given. */
+export function buildEntryFromForm(id: string, kind: VirtualProviderEntryType, values: EntryFormValues): VirtualProviderEntry {
+	const deployments = rowsToDeployments(values.deployments);
+	if (kind === "group") {
+		return {
+			id,
+			type: "group",
+			name: values.name.trim(),
+			weight: parseWeight(values.weight),
+			strategy: values.strategy,
+			members: values.members.map((member) => ({
+				provider: member.provider,
+				model: member.model,
+				...(member.key_name ? { key_name: member.key_name, key_id: member.key_id || undefined } : {}),
+				weight: parseWeight(member.weight),
+			})),
+			deployments,
+		};
+	}
+	return {
+		id,
+		type: "model",
+		weight: parseWeight(values.weight),
+		provider: values.provider,
+		model: values.model,
+		...(values.key_name ? { key_name: values.key_name, key_id: values.key_id || undefined } : {}),
+		deployments,
+	};
+}

@@ -139,8 +139,8 @@ export default function ProviderKeyForm({ provider, keyId, onCancel, onSave }: P
 						providerName={provider.name}
 						baseProviderType={provider.custom_provider_config?.base_provider_type}
 						form={form}
+						usageBudgetField={usageBudget.panel}
 					/>
-					{usageBudget.panel}
 					{isEditing && currentKey?.config_hash && <ConfigSyncAlert className="mt-4" />}
 				</div>
 				<div className="bg-card sticky bottom-0 border-t px-4 py-4 md:px-8">

@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maximhq/bifrost/framework/livestore"
@@ -55,6 +56,17 @@ type ModelCatalog struct {
 	// 0 means "no cap known" and is cached too, so a model missing from the
 	// sheet pays the full-table capability scan once per generation, not per request.
 	maxOutputTokens *livestore.Table[string, int]
+
+	// virtualProviders holds the model lists of virtual providers, keyed by provider name. The
+	// catalog lists them beside the real providers' models; no bare-model resolution reads them.
+	virtualProviders *livestore.Table[schemas.ModelProvider, []string]
+	// virtualWrites counts writes to virtualProviders. It is part of catalogGeneration, so a write
+	// invalidates the memos of the catalog's other lookups too.
+	virtualWrites atomic.Uint64
+	// virtualCount is the number of virtual providers, kept under virtualMu, so the
+	// lookups of a catalog with none stay a single load.
+	virtualCount atomic.Int64
+	virtualMu    sync.Mutex
 
 	// MCP library sync configuration (protected by syncMu)
 	mcpLibraryURL string

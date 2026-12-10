@@ -1,0 +1,219 @@
+import type { APIRequestContext } from "@playwright/test";
+import { expect, test } from "../../core/fixtures/base.fixture";
+
+/** An entry as GET /api/virtual-providers returns it. */
+type VirtualProviderMember = { provider: string; model: string; key_name?: string; weight: number };
+type VirtualProviderEntry = {
+	id: string;
+	type: "model" | "group";
+	name?: string;
+	weight: number;
+	provider?: string;
+	model?: string;
+	members?: VirtualProviderMember[];
+	deployments?: { [requested: string]: string };
+};
+type VirtualProvider = { name: string; strategy: string; entries: VirtualProviderEntry[] };
+
+const createdNames: string[] = [];
+
+function uniqueName(prefix: string): string {
+	const name = `${prefix}-${Date.now()}`;
+	createdNames.push(name);
+	return name;
+}
+
+async function listVirtualProviders(request: APIRequestContext): Promise<VirtualProvider[]> {
+	const response = await request.get("/api/virtual-providers");
+	expect(response.status(), await response.text()).toBe(200);
+	const body: { providers: VirtualProvider[] } = await response.json();
+	return body.providers;
+}
+
+async function findVirtualProvider(request: APIRequestContext, name: string): Promise<VirtualProvider | undefined> {
+	return (await listVirtualProviders(request)).find((provider) => provider.name === name);
+}
+
+async function createVirtualProviderViaApi(request: APIRequestContext, name: string): Promise<void> {
+	const response = await request.post("/api/virtual-providers", {
+		data: { name, strategy: "ordered", entries: [] },
+	});
+	expect(response.status(), await response.text()).toBe(200);
+}
+
+test.describe("Virtual providers", () => {
+	test.afterEach(async ({ request }) => {
+		for (const name of createdNames.splice(0)) {
+			const response = await request.delete(`/api/virtual-providers/${encodeURIComponent(name)}`);
+			// 404 means the test already deleted it.
+			expect([200, 404], await response.text()).toContain(response.status());
+		}
+	});
+
+	test("registers a virtual provider from the add-provider dropdown", async ({ page }) => {
+		const name = uniqueName("team");
+
+		await page.goto("/workspace/providers");
+		await page.getByTestId("add-provider-btn").click();
+		await page.getByTestId("add-provider-option-virtual").click();
+		await expect(page.getByTestId("virtual-provider-add-sheet")).toBeVisible();
+		await page.getByTestId("virtual-provider-name-input").fill(name);
+		await page.getByTestId("virtual-provider-create-btn").click();
+
+		await expect(page.getByTestId(`virtual-provider-item-${name}`)).toBeVisible();
+		await expect(page.getByTestId("virtual-provider-name")).toHaveText(name);
+		await expect(page.getByTestId("virtual-provider-entries-empty")).toBeVisible();
+	});
+
+	test.describe("entries and settings", () => {
+		let providerName = "";
+
+		test.beforeEach(async ({ page, request }) => {
+			providerName = uniqueName("vp");
+			await createVirtualProviderViaApi(request, providerName);
+			await page.goto(`/workspace/providers?provider=${encodeURIComponent(providerName)}`);
+			await expect(page.getByTestId("virtual-provider-name")).toHaveText(providerName);
+		});
+
+		test("adds a model entry that is listed in the entries table", async ({ page, request }) => {
+			await page.getByTestId("virtual-provider-add-btn").click();
+			await page.getByTestId("virtual-provider-add-model").click();
+
+			await page.getByTestId("vp-entry-provider").click();
+			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+			await page.getByTestId("vp-entry-model").click();
+			await page.getByPlaceholder("Search models").fill("gpt-4o-mini");
+			await page.getByRole("option", { name: /gpt-4o-mini/ }).first().click();
+
+			// The provider is ordered, so the entry weight is shown but disabled.
+			await expect(page.getByTestId("vp-entry-weight")).toBeDisabled();
+
+			await page.getByTestId("vp-entry-save-btn").click();
+			await expect(page.getByTestId("vp-entry-sheet")).toHaveCount(0);
+			await expect(page.getByTestId("virtual-provider-entries-table")).toContainText("openai/gpt-4o-mini");
+
+			const saved = await findVirtualProvider(request, providerName);
+			expect(saved?.entries).toEqual([
+				expect.objectContaining({ type: "model", provider: "openai", model: "gpt-4o-mini" }),
+			]);
+		});
+
+		test("adds a model group whose members keep the listed order", async ({ page, request }) => {
+			await page.getByTestId("virtual-provider-add-btn").click();
+			await page.getByTestId("virtual-provider-add-group").click();
+
+			await page.getByTestId("vp-group-name").fill("subs");
+			await page.getByTestId("vp-group-strategy").click();
+			await page.getByRole("option", { name: "Ordered", exact: true }).click();
+
+			await page.getByTestId("vp-member-provider-0").click();
+			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+			await page.getByTestId("vp-member-model-0").click();
+			await page.getByPlaceholder("Search models").fill("first-model");
+			await page.getByRole("option", { name: /first-model/ }).first().click();
+
+			await page.getByTestId("vp-add-member-btn").click();
+			await page.getByTestId("vp-member-provider-1").click();
+			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+			await page.getByTestId("vp-member-model-1").click();
+			await page.getByPlaceholder("Search models").fill("second-model");
+			await page.getByRole("option", { name: /second-model/ }).first().click();
+
+			// Ordered group: member weights are shown but disabled.
+			await expect(page.getByTestId("vp-member-weight-0")).toBeDisabled();
+			await expect(page.getByTestId("vp-member-weight-1")).toBeDisabled();
+
+			await page.getByTestId("vp-entry-save-btn").click();
+			await expect(page.getByTestId("vp-entry-sheet")).toHaveCount(0);
+			await expect(page.getByTestId("virtual-provider-entries-table")).toContainText("subs");
+
+			const saved = await findVirtualProvider(request, providerName);
+			const group = saved?.entries.find((entry) => entry.type === "group");
+			expect(group?.name).toBe("subs");
+			expect(group?.members?.map((member) => member.model)).toEqual(["first-model", "second-model"]);
+		});
+
+		test("enables entry weights only while the provider is weighted", async ({ page, request }) => {
+			await page.getByTestId("virtual-provider-settings-btn").click();
+			await expect(page.getByTestId("virtual-provider-settings-sheet")).toBeVisible();
+			await page.getByTestId("virtual-provider-strategy-select").click();
+			await page.getByTestId("virtual-provider-strategy-weighted").click();
+			await page.getByTestId("virtual-provider-settings-save-btn").click();
+			await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
+			await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText("Weighted");
+
+			await page.getByTestId("virtual-provider-add-btn").click();
+			await page.getByTestId("virtual-provider-add-model").click();
+			await expect(page.getByTestId("vp-entry-weight")).toBeEnabled();
+			await page.getByTestId("vp-entry-cancel-btn").click();
+
+			await page.getByTestId("virtual-provider-settings-btn").click();
+			await page.getByTestId("virtual-provider-strategy-select").click();
+			await page.getByTestId("virtual-provider-strategy-ordered").click();
+			await page.getByTestId("virtual-provider-settings-save-btn").click();
+			await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
+			await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText("Ordered");
+
+			await page.getByTestId("virtual-provider-add-btn").click();
+			await page.getByTestId("virtual-provider-add-model").click();
+			await expect(page.getByTestId("vp-entry-weight")).toBeDisabled();
+			await page.getByTestId("vp-entry-cancel-btn").click();
+
+			const saved = await findVirtualProvider(request, providerName);
+			expect(saved?.strategy).toBe("ordered");
+		});
+
+		test("persists a deployment mapping on a model entry", async ({ page, request }) => {
+			await page.getByTestId("virtual-provider-add-btn").click();
+			await page.getByTestId("virtual-provider-add-model").click();
+
+			await page.getByTestId("vp-entry-provider").click();
+			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+			await page.getByTestId("vp-entry-model").click();
+			await page.getByPlaceholder("Search models").fill("gpt-4o");
+			await page.getByRole("option", { name: /gpt-4o/ }).first().click();
+
+			await page.getByTestId("vp-deployments-toggle").click();
+			await page.getByTestId("vp-deployment-add-btn").click();
+			await page.getByTestId("vp-deployment-requested-0").fill("fast-alias");
+			await page.getByTestId("vp-deployment-upstream-0").fill("gpt-4o-mini");
+
+			await page.getByTestId("vp-entry-save-btn").click();
+			await expect(page.getByTestId("vp-entry-sheet")).toHaveCount(0);
+
+			const saved = await findVirtualProvider(request, providerName);
+			expect(saved?.entries[0]?.deployments).toEqual({ "fast-alias": "gpt-4o-mini" });
+		});
+
+		test("marks an entry that has reached a limit", async ({ page, request }) => {
+			const response = await request.put(`/api/virtual-providers/${encodeURIComponent(providerName)}`, {
+				data: {
+					name: providerName,
+					strategy: "ordered",
+					entries: [{ id: "e1", type: "model", weight: 1, provider: "openai", model: "gpt-4o-mini" }],
+				},
+			});
+			expect(response.status(), await response.text()).toBe(200);
+			// A real limit needs provider traffic, so the list answer carries one.
+			await page.route("**/api/virtual-providers", async (route) => {
+				const upstream = await route.fetch();
+				const body = await upstream.json();
+				body.limited = { [providerName]: [{ entry_id: "e1", limited: 1, total: 1, reason: "cooldown" }] };
+				await route.fulfill({ response: upstream, json: body });
+			});
+			await page.reload();
+
+			await expect(page.getByTestId("virtual-provider-entry-limit-e1")).toHaveText("Disabled: limit reached");
+		});
+
+		test("deletes the virtual provider from its settings sheet", async ({ page, request }) => {
+			await page.getByTestId("virtual-provider-settings-btn").click();
+			await expect(page.getByTestId("virtual-provider-settings-sheet")).toBeVisible();
+			await page.getByTestId("virtual-provider-delete-btn").click();
+			await page.getByTestId("virtual-provider-delete-confirm-btn").click();
+
+			await expect(page.getByTestId(`virtual-provider-item-${providerName}`)).toHaveCount(0);
+			expect(await findVirtualProvider(request, providerName)).toBeUndefined();
+		});
+	});
+});

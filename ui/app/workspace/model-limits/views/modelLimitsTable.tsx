@@ -36,6 +36,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import ModelLimitSheet from "./modelLimitSheet";
 import { ModelLimitsEmptyState } from "./modelLimitsEmptyState";
+import { AutoBudgetsSection } from "@enterprise/components/provider-usage-budget/autoBudgets";
 // Side-effect import: pull in downstream scope registrations (enterprise
 // "user" deep-link, etc.). No-op for OSS builds.
 import { PIN_SHADOW_RIGHT } from "@/components/table/columnPinning";
@@ -254,6 +255,7 @@ export default function ModelLimitsTable({
 			<>
 				{pageTitle}
 				{isSheetOpen && <ModelLimitSheet modelConfig={editingModelConfig} onSave={closeModelLimitSheet} onCancel={closeModelLimitSheet} />}
+				<AutoBudgetsSection />
 				<ModelLimitsEmptyState onAddClick={handleAddModelLimit} canCreate={hasCreateAccess} />
 			</>
 		);
@@ -355,6 +357,8 @@ export default function ModelLimitsTable({
 						</Button>
 					</DisabledReason>
 				</div>
+
+				<AutoBudgetsSection />
 
 				<div className="mb-2 overflow-hidden rounded-sm border" data-testid="model-limits-table">
 					<Table containerClassName="h-full overflow-auto">

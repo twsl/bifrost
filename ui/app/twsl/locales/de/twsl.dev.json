@@ -1,6 +1,0 @@
-{
-	"title": "Nutzungssynchronisiertes Budget",
-	"help": "Ein Ausgabenbudget aus der Nutzung des Upstream-Anbieters übernehmen, z. B. ein OpenCode-Abonnement oder ein DeepSeek-Guthaben.",
-	"saveFailed": "Could not save the usage budget preference",
-	"refreshFailed": "Could not refresh provider usage"
-}

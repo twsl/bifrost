@@ -70,6 +70,24 @@ func TestValidateCircuitBreakerSignalSources(t *testing.T) {
 			wantErr: "sets status fields",
 		},
 		{
+			name:   "usage budget signal",
+			signal: CircuitBreakerSignal{Source: CircuitBreakerSourceUsageBudget},
+		},
+		{
+			name:   "governance limit signal",
+			signal: CircuitBreakerSignal{Source: CircuitBreakerSourceGovernanceLimit},
+		},
+		{
+			name:    "usage budget with a header field",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceUsageBudget, HeaderName: "X-Spill"},
+			wantErr: "sets response fields",
+		},
+		{
+			name:    "governance limit with a status field",
+			signal:  CircuitBreakerSignal{Source: CircuitBreakerSourceGovernanceLimit, StatusCode: 429},
+			wantErr: "sets response fields",
+		},
+		{
 			name:    "unknown source",
 			signal:  CircuitBreakerSignal{Source: "response_body", StatusCode: 429},
 			wantErr: "unsupported signal source",
@@ -89,5 +107,18 @@ func TestValidateCircuitBreakerSignalSources(t *testing.T) {
 				t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestIsCircuitBreakerLimitSource(t *testing.T) {
+	for _, source := range []string{CircuitBreakerSourceUsageBudget, CircuitBreakerSourceGovernanceLimit} {
+		if !IsCircuitBreakerLimitSource(source) {
+			t.Fatalf("%q should be a limit source", source)
+		}
+	}
+	for _, source := range []string{CircuitBreakerSourceHeader, CircuitBreakerSourceStatus, "", "response_body"} {
+		if IsCircuitBreakerLimitSource(source) {
+			t.Fatalf("%q should not be a limit source", source)
+		}
 	}
 }
