@@ -10,6 +10,7 @@ import { devServerProxy } from "./viteDevProxy";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isEnterpriseBuild = fs.existsSync(path.join(__dirname, "app", "enterprise"));
+const hasTwslEdition = !isEnterpriseBuild && fs.existsSync(path.join(__dirname, "app", "twsl"));
 
 // Same rule as uiDevServerAddr in handlers/ui.go: digits only, 1-65535, otherwise 3000.
 function uiDevPort(raw: string | undefined): number {
@@ -46,7 +47,9 @@ export default defineConfig({
 			"@": path.resolve(__dirname),
 			"@enterprise": isEnterpriseBuild
 				? path.resolve(__dirname, "app", "enterprise")
-				: path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
+				: hasTwslEdition
+					? path.resolve(__dirname, "app", "twsl")
+					: path.resolve(__dirname, "app", "_fallbacks", "enterprise"),
 			"@schemas": isEnterpriseBuild
 				? path.resolve(__dirname, "app", "enterprise", "lib", "schemas")
 				: path.resolve(__dirname, "app", "_fallbacks", "enterprise", "lib", "schemas"),
