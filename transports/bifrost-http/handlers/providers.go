@@ -654,9 +654,6 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 // name would shadow the virtual one (and the reverse is already refused), so
 // both directions are conflicts.
 func (h *ProviderHandler) providerNameIsVirtual(name string) bool {
-	if h.config == nil || h.config.ModelCatalog == nil {
-		return false
-	}
 	for _, virtual := range h.config.ModelCatalog.VirtualProviders() {
 		if strings.EqualFold(string(virtual), name) {
 			return true

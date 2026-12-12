@@ -208,7 +208,12 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 								{t("virtualProviders.add")}
 							</Button>
 						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end">
+						<DropdownMenuContent
+							align="end"
+							onCloseAutoFocus={(event) => {
+								if (entrySheet) event.preventDefault();
+							}}
+						>
 							<DropdownMenuItem onSelect={() => openEntrySheet("model", null)} data-testid="virtual-provider-add-model">
 								{t("virtualProviders.addModel")}
 							</DropdownMenuItem>

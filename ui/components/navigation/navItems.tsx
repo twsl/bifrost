@@ -128,9 +128,7 @@ export function useNavItems(): NavItem[] {
 	const { t, i18n } = useTranslation("shell");
 	const hasLogsAccess = useRbac(RbacResource.Logs, RbacOperation.View);
 	const hasObservabilityAccess = useRbac(RbacResource.Observability, RbacOperation.View);
-	// Alerting is currently surfaced under the existing governance permission
-	// until enterprise alerting gets its own RBAC resource.
-	const hasAlertingAccess = useRbac(RbacResource.Governance, RbacOperation.View);
+	const hasAlertingAccess = useRbac(RbacResource.Alerting, RbacOperation.View);
 	const hasDashboardAccess = useRbac(RbacResource.Dashboard, RbacOperation.View);
 	const hasModelProvidersAccess = useRbac(RbacResource.ModelProvider, RbacOperation.View);
 	const hasDatasheetAccess = useRbac(RbacResource.Datasheet, RbacOperation.View);
