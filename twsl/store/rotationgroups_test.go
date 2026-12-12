@@ -100,6 +100,49 @@ func TestRotationGroupsLegacyDocumentStabilizes(t *testing.T) {
 	require.True(t, strings.Contains(row.RulesJSON, first.Providers[0].Entries[0].ID), "generated ID persisted")
 }
 
+// TestRotationGroupsMigrationAddsVersionColumn pins that an installation made
+// before compare-and-swap writes existed still gains the version column on
+// boot. Reads use SELECT * and silently tolerated the missing column; the CAS
+// write names it explicitly and failed with "no such column : version". The
+// original migration was already recorded as applied on such a database, so
+// the schema migration has to run under a new ID to upgrade it in place.
+func TestRotationGroupsMigrationAddsVersionColumn(t *testing.T) {
+	ctx := context.Background()
+	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(t.TempDir(), "config.db")},
+	}, migrations.NoopLogger())
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close(context.Background()) })
+
+	// The old table, holding a document, with the old migration recorded as
+	// applied. There is no version column yet.
+	require.NoError(t, store.DB().WithContext(ctx).Exec(
+		`CREATE TABLE rotation_groups_config (id integer PRIMARY KEY, rules_json text NOT NULL, updated_at datetime NOT NULL)`,
+	).Error)
+	require.NoError(t, store.DB().WithContext(ctx).Exec(
+		`INSERT INTO rotation_groups_config (id, rules_json, updated_at) VALUES (1, ?, datetime('now'))`,
+		`{"providers":[]}`,
+	).Error)
+	require.NoError(t, store.DB().WithContext(ctx).Exec(
+		`INSERT INTO migrations (id, sequence, applied_at, status) VALUES (?, 1, datetime('now'), '')`,
+		"twsl_rotation_groups_config",
+	).Error)
+
+	require.NoError(t, migrations.RegisterRotationGroupsTable(ctx, store.DB(), migrations.NoopLogger()))
+
+	// The CAS write names the version column explicitly: it must exist now and
+	// upgrade the existing row from version 0.
+	require.NoError(t, SetRotationGroupsCAS(ctx, store, rotationTestSettings("team"), 0))
+	var row tables.TableRotationGroupsConfig
+	require.NoError(t, store.DB().WithContext(ctx).First(&row, "id = ?", 1).Error)
+	require.EqualValues(t, 1, row.Version)
+	_, version, err := GetRotationGroupsAndVersion(ctx, store)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, version)
+}
+
 // TestRotationGroupsUnconditionalSetRetriesOnConflict pins that the plain
 // setter (boot seed, conversion write-back) re-reads and retries instead of
 // reporting a spurious conflict under concurrent writes.
