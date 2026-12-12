@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/alertDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdownMenu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -169,17 +169,17 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 	};
 
 	return (
-		<div className="w-full">
-			<Card>
-				<CardHeader>
-					<CardTitle className="flex flex-wrap items-center gap-2">
+		<div className="flex w-full flex-col gap-2">
+			<CardHeader className="mb-4 px-0">
+				<CardTitle className="flex flex-col items-stretch gap-3 md:flex-row md:items-center md:justify-between">
+					<div className="flex items-center gap-2">
 						<Waypoints className="h-4 w-4" />
 						<span data-testid="virtual-provider-name">{provider.name}</span>
 						<Badge variant="secondary" data-testid="virtual-provider-strategy-badge">
 							{provider.strategy === "weighted" ? t("virtualProviders.strategyWeighted") : t("virtualProviders.strategyOrdered")}
 						</Badge>
-					</CardTitle>
-					<CardAction>
+					</div>
+					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -195,65 +195,65 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							</TooltipTrigger>
 							<TooltipContent>{t("virtualProviders.settingsAria")}</TooltipContent>
 						</Tooltip>
-					</CardAction>
-				</CardHeader>
-				<CardContent className="flex flex-col gap-4">
-					<div className="flex items-center justify-between gap-2">
-						<div className="text-sm font-medium">{t("virtualProviders.entries")}</div>
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button variant="outline" size="sm" disabled={!canUpdate} data-testid="virtual-provider-add-btn">
-									<PlusIcon className="h-4 w-4" />
-									{t("virtualProviders.add")}
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end">
-								<DropdownMenuItem onSelect={() => openEntrySheet("model", null)} data-testid="virtual-provider-add-model">
-									{t("virtualProviders.addModel")}
-								</DropdownMenuItem>
-								<DropdownMenuItem onSelect={() => openEntrySheet("group", null)} data-testid="virtual-provider-add-group">
-									{t("virtualProviders.addGroup")}
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
 					</div>
+				</CardTitle>
+			</CardHeader>
+			<div className="flex flex-col gap-4">
+				<div className="flex items-center justify-between gap-2">
+					<div className="text-sm font-medium">{t("virtualProviders.entries")}</div>
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button variant="outline" size="sm" disabled={!canUpdate} data-testid="virtual-provider-add-btn">
+								<PlusIcon className="h-4 w-4" />
+								{t("virtualProviders.add")}
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end">
+							<DropdownMenuItem onSelect={() => openEntrySheet("model", null)} data-testid="virtual-provider-add-model">
+								{t("virtualProviders.addModel")}
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => openEntrySheet("group", null)} data-testid="virtual-provider-add-group">
+								{t("virtualProviders.addGroup")}
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
 
-					{entries.length === 0 ? (
-						<div
-							className="flex flex-col items-center justify-center gap-2 rounded-sm border border-dashed px-4 py-8 text-center"
-							data-testid="virtual-provider-entries-empty"
-						>
-							<Waypoints className="text-muted-foreground h-8 w-8" strokeWidth={1} />
-							<p className="text-muted-foreground text-sm">{t("virtualProviders.emptyEntries")}</p>
-						</div>
-					) : (
-						<DragDropProvider
-							onDragOver={(event) => {
-								const { source, target } = event.operation;
-								if (!reorderable || !source || !target) return;
-								handleDragOver(source.id, target.id);
-							}}
-							onDragEnd={(event) => void handleDragEnd(event.canceled)}
-						>
-							<Table data-testid="virtual-provider-entries-table" containerClassName="max-h-[60vh] overflow-auto rounded-sm border">
-								<TableHeader>
-									<TableRow>
-										{reorderable && (
-											<TableHead className="bg-muted sticky top-0 z-10 w-8" aria-label={t("virtualProviders.dragHandleAria")} />
-										)}
-										<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.type")}</TableHead>
-										<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.target")}</TableHead>
-										{showWeight && <TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.weight")}</TableHead>}
-										<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.deployments")}</TableHead>
-										<TableHead className="bg-muted sticky top-0 z-10 text-right">{tCommon("actions")}</TableHead>
-									</TableRow>
-								</TableHeader>
-								<TableBody>{entries.map((entry, index) => renderRow(entry, index))}</TableBody>
-							</Table>
-						</DragDropProvider>
-					)}
-				</CardContent>
-			</Card>
+				{entries.length === 0 ? (
+					<div
+						className="flex flex-col items-center justify-center gap-2 rounded-sm border border-dashed px-4 py-8 text-center"
+						data-testid="virtual-provider-entries-empty"
+					>
+						<Waypoints className="text-muted-foreground h-8 w-8" strokeWidth={1} />
+						<p className="text-muted-foreground text-sm">{t("virtualProviders.emptyEntries")}</p>
+					</div>
+				) : (
+					<DragDropProvider
+						onDragOver={(event) => {
+							const { source, target } = event.operation;
+							if (!reorderable || !source || !target) return;
+							handleDragOver(source.id, target.id);
+						}}
+						onDragEnd={(event) => void handleDragEnd(event.canceled)}
+					>
+						<Table data-testid="virtual-provider-entries-table" containerClassName="max-h-[60vh] overflow-auto rounded-sm border">
+							<TableHeader>
+								<TableRow>
+									{reorderable && (
+										<TableHead className="bg-muted sticky top-0 z-10 w-8" aria-label={t("virtualProviders.dragHandleAria")} />
+									)}
+									<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.type")}</TableHead>
+									<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.target")}</TableHead>
+									{showWeight && <TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.weight")}</TableHead>}
+									<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.deployments")}</TableHead>
+									<TableHead className="bg-muted sticky top-0 z-10 text-right">{tCommon("actions")}</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>{entries.map((entry, index) => renderRow(entry, index))}</TableBody>
+						</Table>
+					</DragDropProvider>
+				)}
+			</div>
 
 			{showSettings && (
 				<VirtualProviderSettingsSheet
