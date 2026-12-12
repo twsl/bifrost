@@ -24,7 +24,7 @@ OSS server through the plugin factory seam.
 - `opencodesession` — an `LLMPlugin` that gives requests routed to the built-in
   `opencode-go`/`opencode-zen` providers a stable per-conversation identity,
   which the OpenCode provider sends upstream as `x-opencode-session`.
-- `plugins/modelsdevpricing` — a background-only plugin that writes datasheet
+- `modelsdevpricing` — a background-only plugin that writes datasheet
   pricing overrides from the models.dev catalog for the models the configured
   providers can serve. It is enabled by default; `twsl/boot` registers it and
   the server's catalog-changed hook asks it to re-sync after admin changes.
