@@ -188,6 +188,7 @@ lockedmap	transports/bifrost-http/handlers	skillsGitRepoCache.entries	handle: re
 lockedmap	transports/bifrost-http/handlers	webrtcRelayRegistry.relays	handle: open WebRTC relays
 pkgsyncmap	transports/bifrost-http/handlers	wildcardRegexpCache	handle: compiled origin patterns
 pkgsyncmap	transports/bifrost-http/integrations	genAIInteractionsStreams	inflight: per-request GenAI interactions stream state, removed when the stream ends
+lockedmap	transports/bifrost-http/integrations	safeguardLog.outcomes	inflight: one response's safeguard verdicts handed to its generation log
 atomicmaps	transports/bifrost-http/lib	Config.ConfigMarshallers	decided: derived plugin marshaller index, rebuilt on plugin change
 atomicmaps	transports/bifrost-http/lib	Config.headerMatcher	decided: compiled header matcher, a memo once client config is a store singleton
 lockedmap	transports/bifrost-http/lib	Config.pluginOrderMap	decided: plugin ordering metadata, kept as a map

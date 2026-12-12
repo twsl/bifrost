@@ -3,16 +3,23 @@ package store
 import (
 	"context"
 	"errors"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/maximhq/bifrost/framework/configstore"
+	"github.com/maximhq/bifrost/framework/migrator"
+	"github.com/maximhq/bifrost/framework/postgresconn"
 	"github.com/stretchr/testify/require"
 	"github.com/twsl/bifrost/twsl/migrations"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
 	"github.com/twsl/bifrost/twsl/tables"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 func newRotationGroupsTestStore(t *testing.T) configstore.ConfigStore {
@@ -141,6 +148,62 @@ func TestRotationGroupsMigrationAddsVersionColumn(t *testing.T) {
 	_, version, err := GetRotationGroupsAndVersion(ctx, store)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, version)
+}
+
+func TestRotationGroupsMigrationConcurrentPostgresUpgrade(t *testing.T) {
+	dsn := os.Getenv("BIFROST_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("set BIFROST_TEST_POSTGRES_URL to a test PostgreSQL database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	open := func(dsn string) *gorm.DB {
+		t.Helper()
+		db, err := postgresconn.Open(dsn, &postgresconn.Config{}, gormlogger.Default.LogMode(gormlogger.Silent))
+		require.NoError(t, err)
+		pool, err := db.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = pool.Close() })
+		return db.WithContext(ctx)
+	}
+	admin := open(dsn)
+	schema := "rotation_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
+	t.Cleanup(func() { _ = admin.WithContext(context.Background()).Exec("DROP SCHEMA " + schema + " CASCADE").Error })
+	parsed, err := url.Parse(dsn)
+	require.NoError(t, err)
+	params := parsed.Query()
+	params.Set("search_path", schema)
+	parsed.RawQuery = params.Encode()
+	db := open(parsed.String())
+	logger := migrations.NoopLogger()
+	require.NoError(t, configstore.RunSingleMigration(ctx, nil, db, logger, &migrator.Migration{
+		ID: "twsl_rotation_groups_config",
+		Migrate: func(tx *gorm.DB) error {
+			return tx.Exec(`CREATE TABLE rotation_groups_config (id integer PRIMARY KEY, rules_json text NOT NULL, updated_at timestamptz NOT NULL)`).Error
+		},
+	}))
+	const document = `{"providers":[]}`
+	require.NoError(t, db.Exec(`INSERT INTO rotation_groups_config VALUES (1, ?, now())`, document).Error)
+
+	start := make(chan struct{})
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() {
+			<-start
+			results <- migrations.RegisterRotationGroupsTable(ctx, db, logger)
+		}()
+	}
+	close(start)
+	var migrationErrors []error
+	for range cap(results) {
+		migrationErrors = append(migrationErrors, <-results)
+	}
+	require.NoError(t, errors.Join(migrationErrors...))
+	var row tables.TableRotationGroupsConfig
+	require.NoError(t, db.Select("id", "rules_json", "version").First(&row, "id = ?", 1).Error)
+	require.Equal(t, document, row.RulesJSON)
+	require.Zero(t, row.Version)
 }
 
 // TestRotationGroupsUnconditionalSetRetriesOnConflict pins that the plain

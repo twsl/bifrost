@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "../../core/fixtures/base.fixture";
 
 /** An entry as GET /api/virtual-providers returns it. */
@@ -35,9 +35,9 @@ async function findVirtualProvider(request: APIRequestContext, name: string): Pr
 }
 
 /** The detail column's header, shared by virtual and regular provider views. */
-async function detailHeaderBox(page: Page) {
-	const header = page.locator('[data-slot="card-header"]:visible');
-	await expect(header).toHaveCount(1);
+async function detailHeaderBox(page: Page, marker: Locator) {
+	const header = page.locator('[data-slot="card-header"]').filter({ has: marker });
+	await expect(header).toBeVisible();
 	const box = await header.boundingBox();
 	if (!box) throw new Error("detail header has no bounding box");
 	return box;
@@ -78,11 +78,10 @@ test.describe("Virtual providers", () => {
 		const name = uniqueName("align");
 		await createVirtualProviderViaApi(request, name);
 		await page.goto(`/workspace/providers?provider=${encodeURIComponent(name)}`);
-		const virtualBox = await detailHeaderBox(page);
+		const virtualBox = await detailHeaderBox(page, page.getByTestId("virtual-provider-name"));
 
 		await page.getByTestId("provider-item-openai").click();
-		await expect(page.getByTestId("add-key-btn")).toBeVisible();
-		const providerBox = await detailHeaderBox(page);
+		const providerBox = await detailHeaderBox(page, page.getByTestId("add-key-btn"));
 
 		expect(Math.abs(virtualBox.x - providerBox.x), "header left edge").toBeLessThanOrEqual(1);
 		expect(Math.abs(virtualBox.y - providerBox.y), "header top edge").toBeLessThanOrEqual(1);

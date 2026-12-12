@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/framework/configstore"
@@ -22,10 +23,24 @@ const rotationGroupsMigrationID = "twsl_rotation_groups_config_version"
 // introduced after a database was installed, so bumping the migration ID above
 // upgrades existing installations in place.
 func RegisterRotationGroupsTable(ctx context.Context, db *gorm.DB, logger schemas.Logger) error {
-	return configstore.RunSingleMigration(ctx, nil, db, logger, &migrator.Migration{
+	migration := &migrator.Migration{
 		ID: rotationGroupsMigrationID,
 		Migrate: func(tx *gorm.DB) error {
 			return tx.WithContext(ctx).AutoMigrate(&tables.TableRotationGroupsConfig{})
 		},
-	})
+	}
+	if db == nil || db.Dialector.Name() != "postgres" {
+		return configstore.RunSingleMigration(ctx, nil, db, logger, migration)
+	}
+
+	// Serialize PostgreSQL replicas before the migrator reads its ledger. Keep
+	// the lock through the commit so each waiter sees the preceding upgrade.
+	opts := *migrator.DefaultOptions
+	opts.UseTransaction = false
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "twsl_rotation_groups_config").Error; err != nil {
+			return err
+		}
+		return configstore.RunSingleMigration(ctx, &opts, tx, logger, migration)
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }

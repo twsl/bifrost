@@ -3,7 +3,7 @@ import { NoPermissionView } from "@/components/noPermissionView";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 
 function RouteComponent() {
-	const hasAlertingAccess = useRbac(RbacResource.Governance, RbacOperation.View);
+	const hasAlertingAccess = useRbac(RbacResource.Alerting, RbacOperation.View);
 	if (!hasAlertingAccess) {
 		return <NoPermissionView entity="alerting" />;
 	}

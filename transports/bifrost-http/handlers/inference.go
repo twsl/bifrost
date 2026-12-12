@@ -1026,7 +1026,7 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 	// before: fetching the full catalog for every paged request would fan
 	// out a ListAllModels across all providers on the common path.
 	listPageSize, listPageToken := pageSize, pageToken
-	mergeVirtualModels := provider == "" && h.config != nil && h.config.ModelCatalog != nil && len(h.config.ModelCatalog.VirtualProviders()) > 0
+	mergeVirtualModels := provider == "" && len(h.config.ModelCatalog.VirtualProviders()) > 0
 	if mergeVirtualModels {
 		listPageSize, listPageToken = 0, ""
 	}

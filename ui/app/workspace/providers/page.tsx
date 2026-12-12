@@ -22,6 +22,7 @@ import {
 	useLazyGetProviderQuery,
 } from "@/lib/store";
 import { KnownProvider, ModelProvider, ModelProviderName, ProviderStatus } from "@/lib/types/config";
+import type { VirtualProvider } from "@/lib/types/virtualProviders";
 import { cn } from "@/lib/utils";
 import { decisionProviderIconKey } from "@/lib/utils/decisionModelProviders";
 import { CLOUDFLARE_PROVIDER, isMigratableCloudflareProvider } from "@/lib/utils/cloudflareMigration";
@@ -72,6 +73,7 @@ export default function Providers() {
 	const [pendingRedirection, setPendingRedirection] = useState<string | undefined>(undefined);
 	const [showCustomProviderSheet, setShowCustomProviderSheet] = useState(false);
 	const [showVirtualProviderSheet, setShowVirtualProviderSheet] = useState(false);
+	const [pendingVirtualProvider, setPendingVirtualProvider] = useState<string>();
 	const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 	const [provider, setProvider] = useQueryState("provider");
 	const { dismissed: dismissedCollisions, dismiss: dismissCollision, hydrated: collisionsHydrated } = useDismissedProviderCollisions();
@@ -95,6 +97,7 @@ export default function Providers() {
 	const virtualProviders = (virtualProvidersData?.providers ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
 	const virtualProviderNamesKey = JSON.stringify(virtualProviders.map((v) => v.name));
 	const selectedVirtual = provider ? virtualProviders.find((v) => v.name === provider) : undefined;
+	const createdVirtualProvider = virtualProviders.find((v) => v.name === pendingVirtualProvider)?.name;
 
 	const configuredProviders = (savedProviders ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
 	const configuredProviderNamesArr = configuredProviders.map((p) => p.name);
@@ -199,6 +202,13 @@ export default function Providers() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [provider, configuredProviderNamesKey, virtualProviderNamesKey, isLoadingVirtualProviders, migrationSession]);
 
+	useEffect(() => {
+		// Select the new provider once the refreshed list includes it so the fallback can resolve it.
+		if (!createdVirtualProvider) return;
+		void setProvider(createdVirtualProvider);
+		setPendingVirtualProvider(undefined);
+	}, [createdVirtualProvider, setProvider]);
+
 	if (!hasProvidersAccess && hasSettingsOnly) {
 		return <FullPageLoader />;
 	}
@@ -236,6 +246,11 @@ export default function Providers() {
 	const handleVirtualProviderDeleted = () => {
 		const next = [...configuredProviders, ...virtualProviders].find((p) => p.name !== provider);
 		setProvider(next?.name ?? null);
+	};
+
+	const handleVirtualProviderCreated = (created: VirtualProvider) => {
+		setShowVirtualProviderSheet(false);
+		setPendingVirtualProvider(created.name);
 	};
 
 	const handleCollisionProceed = () => {
@@ -277,10 +292,7 @@ export default function Providers() {
 				<AddVirtualProviderSheet
 					open={showVirtualProviderSheet}
 					onClose={() => setShowVirtualProviderSheet(false)}
-					onCreated={(created) => {
-						setShowVirtualProviderSheet(false);
-						setProvider(created.name);
-					}}
+					onCreated={handleVirtualProviderCreated}
 				/>
 			</div>
 		);
@@ -343,11 +355,7 @@ export default function Providers() {
 			<AddVirtualProviderSheet
 				open={showVirtualProviderSheet}
 				onClose={() => setShowVirtualProviderSheet(false)}
-				onCreated={(created) => {
-					setShowVirtualProviderSheet(false);
-					setProvider(created.name);
-					if (isMobile) setMobileDetailOpen(true);
-				}}
+				onCreated={handleVirtualProviderCreated}
 			/>
 			<div
 				className={cn(

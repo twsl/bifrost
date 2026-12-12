@@ -11,7 +11,7 @@ The thin edition layer over the OSS Bifrost server.
   registrars), the Go counterpart of `ui/app/twsl/lib/registrations/*`.
 
 Pure plugins live in the sibling [`twsl-plugins`](../twsl-plugins) module.
-`twsl-plugins/plugins/modelsdevpricing` is a background sync that writes
+`twsl-plugins/modelsdevpricing` is a background sync that writes
 datasheet pricing overrides from the models.dev catalog; `boot` registers it,
 and the OSS server's catalog-changed hook asks it to re-sync after an admin
 changes the live model catalog. A feature that needs the edition server, a

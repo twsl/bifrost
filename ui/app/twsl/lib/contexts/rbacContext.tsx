@@ -80,14 +80,29 @@ type RbacRules = Partial<Record<RbacResource, readonly (RbacOperation | "*")[]>>
 // `enabled` re-enables one (e.g. an exception to a disabled "*" rule). A key
 // listed in neither stays enabled, so one entry never hides the other pages.
 const enabled: RbacRules = {
-	// [RbacResource.VirtualKeys]: [RbacOperation.View],
 	[RbacResource.CircuitBreaker]: ["*"],
 };
 
+// OSS edition disables resources reserved for enterprise pages. Login has no
+// RBAC resource, and CircuitBreaker is explicitly enabled above.
 const disabled: RbacRules = {
-	// [RbacResource.RBAC]: ["*"],
+	[RbacResource.AccessProfiles]: ["*"],
+	[RbacResource.AdaptiveRouter]: ["*"],
+	[RbacResource.APIKeys]: ["*"],
 	[RbacResource.Alerting]: ["*"],
+	[RbacResource.AuditLogs]: ["*"],
+	[RbacResource.BusinessUnits]: ["*"],
+	[RbacResource.Cluster]: ["*"],
+	[RbacResource.Devices]: ["*"],
 	[RbacResource.EdgeConfig]: ["*"],
+	[RbacResource.FinOps]: ["*"],
+	[RbacResource.GuardrailsConfig]: ["*"],
+	[RbacResource.GuardrailsProviders]: ["*"],
+	[RbacResource.Inventory]: ["*"],
+	[RbacResource.Projects]: ["*"],
+	[RbacResource.RBAC]: ["*"],
+	[RbacResource.UserProvisioning]: ["*"],
+	[RbacResource.Users]: ["*"],
 };
 
 const matches = (rules: RbacRules, resource: RbacResource, operation: RbacOperation): boolean =>
