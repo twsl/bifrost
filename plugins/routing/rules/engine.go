@@ -278,7 +278,14 @@ func (re *Engine) EvaluateRoutingRules(ctx *schemas.BifrostContext, routingCtx *
 					continue
 				}
 
-				if rule.TargetRotation != "" && routingCtx.DisableTargetRotation {
+				rotation := validTargetRotation(rule.TargetRotation)
+				if rule.TargetRotation != "" && rotation == "" {
+					re.logger.Warn("[Engine] Rule %s has invalid target_rotation %q, treating it as no rotation", rule.Name, rule.TargetRotation)
+					ctx.AppendRoutingEngineLog(schemas.RoutingEngineRoutingRule, schemas.LogLevelWarn, fmt.Sprintf("Rule '%s' has invalid target_rotation %q, treating it as no rotation", rule.Name, rule.TargetRotation))
+				}
+				if rotation != "" && routingCtx.DisableTargetRotation {
+					re.logger.Warn("[Engine] target rotation disabled for %s, rule %s skipped", routingCtx.RequestType, rule.Name)
+					ctx.AppendRoutingEngineLog(schemas.RoutingEngineRoutingRule, schemas.LogLevelWarn, fmt.Sprintf("target rotation disabled for %s, rule %s skipped", routingCtx.RequestType, rule.Name))
 					continue
 				}
 				target, fallbacks, ok := selectRuleTargets(rule)
@@ -308,7 +315,7 @@ func (re *Engine) EvaluateRoutingRules(ctx *schemas.BifrostContext, routingCtx *
 					Model:           model,
 					KeyID:           keyID,
 					Fallbacks:       fallbacks,
-					TargetRotation:  rule.TargetRotation != "",
+					TargetRotation:  rotation != "",
 					TTFTTimeout:     targetTTFTTimeout(target),
 					MatchedRuleID:   rule.ID,
 					MatchedRuleName: rule.Name,
@@ -359,10 +366,23 @@ func (re *Engine) EvaluateRoutingRules(ctx *schemas.BifrostContext, routingCtx *
 	return finalDecision, nil
 }
 
+// validTargetRotation returns the rotation mode a rule names, or "" when it
+// names none. An unknown non-empty value is not a mode: callers treat it as
+// no rotation, mirroring the unrotated path.
+func validTargetRotation(rotation string) string {
+	switch rotation {
+	case configstoreTables.RoutingRotationWeighted, configstoreTables.RoutingRotationOrdered:
+		return rotation
+	default:
+		return ""
+	}
+}
+
 // selectRuleTargets leaves ordinary rules on a single weighted pick. Rotation
 // offers each remaining target to the core fallback and session affinity paths.
 func selectRuleTargets(rule *configstoreTables.TableRoutingRule) (configstoreTables.TableRoutingTarget, []configstoreTables.RoutingFallback, bool) {
-	if rule.TargetRotation == "" {
+	rotation := validTargetRotation(rule.TargetRotation)
+	if rotation == "" {
 		target, ok := selectWeightedTarget(rule.Targets)
 		return target, rule.ParsedFallbacks, ok
 	}
@@ -376,7 +396,7 @@ func selectRuleTargets(rule *configstoreTables.TableRoutingRule) (configstoreTab
 			cmp.Compare(targetValue(a.Model), targetValue(b.Model)),
 			cmp.Compare(targetValue(a.KeyID), targetValue(b.KeyID)))
 	})
-	if rule.TargetRotation == configstoreTables.RoutingRotationWeighted {
+	if rotation == configstoreTables.RoutingRotationWeighted {
 		primary, ok := selectWeightedTarget(targets)
 		if !ok {
 			return configstoreTables.TableRoutingTarget{}, nil, false
@@ -387,6 +407,11 @@ func selectRuleTargets(rule *configstoreTables.TableRoutingRule) (configstoreTab
 	}
 	fallbacks := make([]configstoreTables.RoutingFallback, 0, len(targets)-1+len(rule.ParsedFallbacks))
 	for _, target := range targets[1:] {
+		// Weighted rotation offers no non-positive member as a fallback.
+		// Ordered rotation keeps every member.
+		if rotation == configstoreTables.RoutingRotationWeighted && target.Weight <= 0 {
+			continue
+		}
 		fallbacks = append(fallbacks, configstoreTables.RoutingFallback{Fallback: schemas.Fallback{
 			Provider: schemas.ModelProvider(targetValue(target.Provider)),
 			Model:    targetValue(target.Model), KeyID: targetValue(target.KeyID),

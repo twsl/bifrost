@@ -10,9 +10,12 @@ The thin edition layer over the OSS Bifrost server.
 - `boot` holds the load-time registrations (plugin factories, route
   registrars), the Go counterpart of `ui/app/twsl/lib/registrations/*`.
 
-Pure plugins live in the sibling [`twsl-plugins`](../twsl-plugins) module. A
-feature that needs the edition server, a private route, a table, a migration
-or auth wiring lives here. `plugins/cliproxyapi` is one such feature: it serves
+Pure plugins live in the sibling [`twsl-plugins`](../twsl-plugins) module.
+`twsl-plugins/plugins/modelsdevpricing` is a background sync that writes
+datasheet pricing overrides from the models.dev catalog; `boot` registers it,
+and the OSS server's catalog-changed hook asks it to re-sync after an admin
+changes the live model catalog. A feature that needs the edition server, a
+private route, a table, a migration or auth wiring lives here. `plugins/cliproxyapi` is one such feature: it serves
 CLIProxyAPI management routes from governance state: `boot.New` registers its
 plugin factory and `boot.Edition.RegisterRoutes` installs its endpoints.
 `plugins/circuitbreaker` watches provider response headers and reroutes a
@@ -25,9 +28,15 @@ built-in `opencode-go` and `opencode-zen` providers, including requests that
 fall back to them. Bifrost's OpenCode provider turns that identity into the
 upstream `x-opencode-session` header. Clients that do not send a stable session
 header (for example VS Code GitHub Copilot Chat) get an identity derived from
-the first user message, sorted tool names and model; later turns, history
-trimming and tool ordering leave it unchanged. An explicit `x-bf-session-id`,
-harness session header or client-sent `x-opencode-session` always wins.
+the first system prompt, the first user message, the sorted tool definitions
+(name, description and parameters) and model; later turns, history trimming
+and tool ordering leave it unchanged. The derived identity is not a request
+session ID, so it never activates session affinity (provider/key pinning); it
+is only used for the upstream `x-opencode-session` header. An explicit
+`x-bf-session-id`, harness session header or client-sent `x-opencode-session`
+always wins. Two requests identical in system prompt, first user message,
+tools and model derive the same session by design — with no conversation
+identifier there is nothing to tell them apart.
 
 The plugin is enabled by default and appears in the dashboard's Plugins page.
 Boot seeds an enabled plugin row when none exists, so the toggle shows on;
@@ -307,6 +316,12 @@ virtual-providers endpoints are its only management surface.
 
 Names match `^[A-Za-z0-9_-]+$`. Entry IDs are generated when omitted and must be
 unique within their provider.
+
+The document is one row, written with a versioned compare-and-swap: two nodes
+editing at once cannot silently lose an update (the loser gets `409`). A write
+reloads the plugin on the node that took it; peer nodes pick the change up on
+their next restart, as there is no cluster gossip for this document in the OSS
+build.
 
 ### Tests
 

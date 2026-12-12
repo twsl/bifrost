@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/fasthttp/router"
 	"github.com/maximhq/bifrost/core/schemas"
@@ -29,6 +30,9 @@ type VirtualProvidersManager interface {
 type VirtualProvidersHandler struct {
 	configStore configstore.ConfigStore
 	manager     VirtualProvidersManager
+	// mu serializes this node's whole-document writes; the store's
+	// compare-and-swap catches writers on other nodes.
+	mu sync.Mutex
 }
 
 // NewVirtualProvidersHandler refuses a missing store or manager: every route
@@ -93,6 +97,21 @@ func (h *VirtualProvidersHandler) reload(ctx *fasthttp.RequestCtx, settings *rot
 	return true
 }
 
+// sendCASConflict answers a failed compare-and-swap write. A concurrent
+// writer (another node) changed the document after this handler read it:
+// nothing was written, and the caller retries against the new document.
+func sendCASConflict(ctx *fasthttp.RequestCtx, err error, action string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, editionstore.ErrRotationGroupsConflict) {
+		ossHandlers.SendError(ctx, fasthttp.StatusConflict, "virtual providers changed concurrently; retry the request")
+		return true
+	}
+	ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("%s: %v", action, err))
+	return true
+}
+
 // sendInvalidProvider answers a rejected virtual provider. Taking a real
 // provider's name is a conflict, not a malformed request.
 func sendInvalidProvider(ctx *fasthttp.RequestCtx, err error) {
@@ -143,23 +162,28 @@ func (h *VirtualProvidersHandler) create(ctx *fasthttp.RequestCtx) {
 		sendInvalidProvider(ctx, err)
 		return
 	}
-	settings, err := editionstore.GetRotationGroups(ctx, h.configStore)
+	h.mu.Lock()
+	settings, version, err := editionstore.GetRotationGroupsAndVersion(ctx, h.configStore)
 	if err != nil {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to read virtual providers: %v", err))
 		return
 	}
 	taken, err := h.nameTakenBy(ctx, provider.Name, settings)
 	if err != nil {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to check provider names: %v", err))
 		return
 	}
 	if taken != "" {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusConflict, fmt.Sprintf("name %q is already used by %s", provider.Name, taken))
 		return
 	}
 	settings.Providers = append(settings.Providers, provider)
-	if err := editionstore.SetRotationGroups(ctx, h.configStore, settings); err != nil {
-		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to create virtual provider: %v", err))
+	err = editionstore.SetRotationGroupsCAS(ctx, h.configStore, settings, version)
+	h.mu.Unlock()
+	if sendCASConflict(ctx, err, "failed to create virtual provider") {
 		return
 	}
 	rec := lib.RecordAuditChange(ctx, "virtual_provider.created", "virtual_provider", provider.Name, provider.Name, nil, &provider)
@@ -185,13 +209,16 @@ func (h *VirtualProvidersHandler) update(ctx *fasthttp.RequestCtx) {
 	if !decodeStrictJSON(ctx, &body) {
 		return
 	}
-	settings, err := editionstore.GetRotationGroups(ctx, h.configStore)
+	h.mu.Lock()
+	settings, version, err := editionstore.GetRotationGroupsAndVersion(ctx, h.configStore)
 	if err != nil {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to read virtual providers: %v", err))
 		return
 	}
 	stored, index := findProvider(settings, name)
 	if index < 0 {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("virtual provider %q not found", name))
 		return
 	}
@@ -199,17 +226,20 @@ func (h *VirtualProvidersHandler) update(ctx *fasthttp.RequestCtx) {
 	before := *stored
 	// The name is the identifier: the body must repeat it, it cannot rename.
 	if body.Name != name {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, "virtual provider name in the body must match the URL")
 		return
 	}
 	provider, err := validateProvider(body)
 	if err != nil {
+		h.mu.Unlock()
 		sendInvalidProvider(ctx, err)
 		return
 	}
 	settings.Providers[index] = provider
-	if err := editionstore.SetRotationGroups(ctx, h.configStore, settings); err != nil {
-		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to update virtual provider: %v", err))
+	err = editionstore.SetRotationGroupsCAS(ctx, h.configStore, settings, version)
+	h.mu.Unlock()
+	if sendCASConflict(ctx, err, "failed to update virtual provider") {
 		return
 	}
 	rec := lib.RecordAuditChange(ctx, "virtual_provider.updated", "virtual_provider", name, name, &before, &provider)
@@ -231,20 +261,24 @@ func (h *VirtualProvidersHandler) update(ctx *fasthttp.RequestCtx) {
 
 func (h *VirtualProvidersHandler) delete(ctx *fasthttp.RequestCtx) {
 	name := pathID(ctx, "name")
-	settings, err := editionstore.GetRotationGroups(ctx, h.configStore)
+	h.mu.Lock()
+	settings, version, err := editionstore.GetRotationGroupsAndVersion(ctx, h.configStore)
 	if err != nil {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to read virtual providers: %v", err))
 		return
 	}
 	stored, index := findProvider(settings, name)
 	if index < 0 {
+		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("virtual provider %q not found", name))
 		return
 	}
 	before := *stored
 	settings.Providers = append(settings.Providers[:index], settings.Providers[index+1:]...)
-	if err := editionstore.SetRotationGroups(ctx, h.configStore, settings); err != nil {
-		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to delete virtual provider: %v", err))
+	err = editionstore.SetRotationGroupsCAS(ctx, h.configStore, settings, version)
+	h.mu.Unlock()
+	if sendCASConflict(ctx, err, "failed to delete virtual provider") {
 		return
 	}
 	lib.RecordAuditChange(ctx, "virtual_provider.deleted", "virtual_provider", name, name, &before, nil)

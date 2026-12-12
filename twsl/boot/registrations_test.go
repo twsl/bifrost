@@ -16,10 +16,12 @@ import (
 	"github.com/maximhq/bifrost/framework/configstore"
 	configstoreTables "github.com/maximhq/bifrost/framework/configstore/tables"
 	"github.com/maximhq/bifrost/framework/livestore/livestoretest"
+	"github.com/maximhq/bifrost/framework/modelcatalog"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
+	modelsdevpricing "github.com/twsl/bifrost/twsl-plugins/plugins/modelsdevpricing"
 	"github.com/twsl/bifrost/twsl/migrations"
 	"github.com/twsl/bifrost/twsl/pluginlogs"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
@@ -84,23 +86,21 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 
 func TestNewRegistersEditionPlugins(t *testing.T) {
 	e := New()
-	if len(e.plugins) != 5 {
-		t.Fatalf("plugins = %+v, want rotation groups, the cliproxyapi adapter, circuit breaker, usage budget, and opencode session", e.plugins)
+	if len(e.plugins) != 6 {
+		t.Fatalf("plugins = %+v, want rotation groups, the cliproxyapi adapter, models.dev pricing, circuit breaker, usage budget, and opencode session", e.plugins)
 	}
-	if e.plugins[0].name != rotation.PluginName {
-		t.Fatalf("first plugin = %s, want %s", e.plugins[0].name, rotation.PluginName)
+	want := []string{
+		rotation.PluginName,
+		cliproxyapi.PluginName,
+		modelsdevpricing.PluginName,
+		circuitbreaker.PluginName,
+		usagebudget.PluginName,
+		opencodesession.PluginName,
 	}
-	if e.plugins[1].name != cliproxyapi.PluginName {
-		t.Fatalf("second plugin = %s, want %s", e.plugins[1].name, cliproxyapi.PluginName)
-	}
-	if e.plugins[2].name != circuitbreaker.PluginName {
-		t.Fatalf("third plugin = %s, want %s", e.plugins[2].name, circuitbreaker.PluginName)
-	}
-	if e.plugins[3].name != usagebudget.PluginName {
-		t.Fatalf("fourth plugin = %s, want %s", e.plugins[3].name, usagebudget.PluginName)
-	}
-	if e.plugins[4].name != opencodesession.PluginName {
-		t.Fatalf("fifth plugin = %s, want %s", e.plugins[4].name, opencodesession.PluginName)
+	for i, name := range want {
+		if e.plugins[i].name != name {
+			t.Fatalf("plugin %d = %s, want %s", i, e.plugins[i].name, name)
+		}
 	}
 }
 
@@ -109,6 +109,7 @@ func TestPluginNamesExposesEditionPluginsAsCustom(t *testing.T) {
 	want := []string{
 		rotation.PluginName,
 		cliproxyapi.PluginName,
+		modelsdevpricing.PluginName,
 		circuitbreaker.PluginName,
 		usagebudget.PluginName,
 		opencodesession.PluginName,
@@ -282,6 +283,69 @@ func TestRotationFactorySkipsDisabledAndMissingEntries(t *testing.T) {
 	}
 }
 
+// TestRotationFactoryDropsShadowedVirtualProviderAtBoot pins the boot
+// degrade: a stored virtual provider whose name a real provider has since
+// taken is dropped (and logged) instead of failing boot, while the remaining
+// virtual providers still load.
+func TestRotationFactoryDropsShadowedVirtualProviderAtBoot(t *testing.T) {
+	ctx := context.Background()
+	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
+		Enabled: true,
+		Type:    configstore.ConfigStoreTypeSQLite,
+		Config:  &configstore.SQLiteConfig{Path: filepath.Join(t.TempDir(), "config.db")},
+	}, migrations.NoopLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close(context.Background()) })
+	if err := migrations.RegisterRotationGroupsTable(ctx, store.DB(), migrations.NoopLogger()); err != nil {
+		t.Fatal(err)
+	}
+	// A real provider created under the name the stored document already uses.
+	if err := store.AddProvider(ctx, "realone", configstore.ProviderConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(id string) rotation.Entry {
+		return rotation.Entry{
+			ID: id, Type: rotation.EntryTypeGroup, Name: "g", Strategy: rotation.StrategyOrdered, Weight: 1,
+			Members: []rotation.Member{{Provider: "openai", Model: "gpt-4o", Weight: 1}},
+		}
+	}
+	if err := editionstore.SetRotationGroups(ctx, store, &rotation.Settings{Providers: []rotation.VirtualProvider{
+		{Name: "realone", Strategy: rotation.StrategyOrdered, Entries: []rotation.Entry{entry("e1")}},
+		{Name: "team", Strategy: rotation.StrategyOrdered, Entries: []rotation.Entry{entry("e2")}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := modelcatalog.NewTestCatalog(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = catalog.Cleanup() })
+	cfg := &lib.Config{
+		LiveStore:    livestoretest.New(t),
+		ConfigStore:  store,
+		ModelCatalog: catalog,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name: rotation.PluginName, Enabled: true,
+		}},
+	}
+	plugin, err := newRotationGroups(ctx, cfg)
+	if err != nil {
+		t.Fatalf("shadowed virtual provider must degrade, not fail boot: %v", err)
+	}
+	if plugin == nil {
+		t.Fatal("plugin must still load for the unshadowed virtual providers")
+	}
+	virtuals := catalog.VirtualProviders()
+	if slices.Contains(virtuals, schemas.ModelProvider("realone")) {
+		t.Fatalf("shadowed virtual provider published: %v", virtuals)
+	}
+	if !slices.Contains(virtuals, schemas.ModelProvider("team")) {
+		t.Fatalf("unshadowed virtual provider missing: %v", virtuals)
+	}
+}
+
 func TestCircuitBreakerFactorySkipsDisabledPlugin(t *testing.T) {
 	cfg := configWithPlugin(t, circuitbreaker.PluginName, false, nil)
 	plugin, err := newCircuitBreaker(context.Background(), cfg)
@@ -301,6 +365,85 @@ func TestCircuitBreakerFactoryWithoutConfigEntry(t *testing.T) {
 	}
 	if plugin == nil || plugin.GetName() != circuitbreaker.PluginName {
 		t.Fatalf("plugin = %v, want the circuit breaker with default policies", plugin)
+	}
+}
+
+func circuitBreakerSeedConfig(name string) *twsltypes.CircuitBreakerConfig {
+	return &twsltypes.CircuitBreakerConfig{Policies: []twsltypes.CircuitBreakerPolicy{{
+		Name:             name,
+		Enabled:          true,
+		PrimaryProvider:  "azure",
+		PrimaryModel:     "gpt-4o-ptu",
+		FallbackProvider: "azure",
+		FallbackModel:    "gpt-4o-paygo",
+		Condition: twsltypes.CircuitBreakerCondition{
+			Operator: "OR",
+			Signals: []twsltypes.CircuitBreakerSignal{
+				{Source: "response_header", HeaderName: "X-Spill", HeaderValue: "true"},
+			},
+		},
+	}}}
+}
+
+func circuitBreakerConfigWithStore(t *testing.T, store configstore.ConfigStore, seed *twsltypes.CircuitBreakerConfig) *lib.Config {
+	t.Helper()
+	return &lib.Config{
+		LiveStore:   livestoretest.New(t),
+		ConfigStore: store,
+		PluginConfigs: []*schemas.PluginConfig{{
+			Name:    circuitbreaker.PluginName,
+			Enabled: true,
+			Config:  seed,
+		}},
+	}
+}
+
+func TestCircuitBreakerFactorySeedsOnlyWhenNoStoredConfig(t *testing.T) {
+	ctx := context.Background()
+	store := newBootConfigStore(t)
+
+	cfg := circuitBreakerConfigWithStore(t, store, circuitBreakerSeedConfig("seed-policy"))
+	if _, err := newCircuitBreaker(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := editionstore.Get(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Policies) != 1 || stored.Policies[0].Name != "seed-policy" {
+		t.Fatalf("stored policies = %+v, want the seed policy on a fresh store", stored.Policies)
+	}
+}
+
+func TestCircuitBreakerFactoryLeavesStoredPoliciesAlone(t *testing.T) {
+	ctx := context.Background()
+	store := newBootConfigStore(t)
+	if err := migrations.RegisterCircuitBreakerTable(ctx, store.DB(), migrations.NoopLogger()); err != nil {
+		t.Fatal(err)
+	}
+	if err := editionstore.Set(ctx, store, circuitBreakerSeedConfig("admin-policy")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := circuitBreakerConfigWithStore(t, store, circuitBreakerSeedConfig("seed-policy"))
+	plugin, err := newCircuitBreaker(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := editionstore.Get(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Policies) != 1 || stored.Policies[0].Name != "admin-policy" {
+		t.Fatalf("stored policies = %+v, want the API-managed policy to survive the seed", stored.Policies)
+	}
+	breaker, ok := plugin.(*circuitbreaker.Plugin)
+	if !ok {
+		t.Fatalf("plugin = %T, want the circuit breaker", plugin)
+	}
+	snapshot := breaker.Store().Snapshot()
+	if snapshot == nil || len(snapshot.Policies) != 1 || snapshot.Policies[0].Name != "admin-policy" {
+		t.Fatalf("plugin policies = %+v, want the stored policy", snapshot)
 	}
 }
 
@@ -337,6 +480,30 @@ func TestOpencodeSessionFactoryWithoutConfigEntry(t *testing.T) {
 	}
 	if plugin == nil || plugin.GetName() != opencodesession.PluginName {
 		t.Fatalf("plugin = %v, want %s with defaults", plugin, opencodesession.PluginName)
+	}
+}
+
+func TestModelsDevPricingFactorySkipsDisabledPlugin(t *testing.T) {
+	cfg := configWithPlugin(t, modelsdevpricing.PluginName, false, nil)
+	plugin, err := newModelsDevPricing(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin != nil {
+		t.Fatalf("plugin = %v, want nil for a disabled config entry", plugin)
+	}
+}
+
+func TestModelsDevPricingFactoryNeedsCatalogAndStore(t *testing.T) {
+	// Default-on with no entry, but the plugin cannot run without the catalog it
+	// prices and the store it persists overrides through.
+	cfg := &lib.Config{LiveStore: livestoretest.New(t)}
+	plugin, err := newModelsDevPricing(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin != nil {
+		t.Fatalf("plugin = %v, want nil without a catalog and store", plugin)
 	}
 }
 

@@ -24,7 +24,11 @@ const attemptRouteKey schemas.BifrostContextKey = "bifrost-circuit-breaker-attem
 
 const (
 	defaultCooldown = 30 * time.Second
-	maxChainDepth   = 16
+	// maxHeaderCooldown bounds a header-driven cooldown. A provider hint
+	// beyond a day is not trusted to park a route, and clamping before the
+	// millisecond multiplication keeps the conversion from overflowing.
+	maxHeaderCooldown = 24 * time.Hour
+	maxChainDepth     = 16
 )
 
 // LimitObserver answers whether one kind of budget or limit is exhausted for
@@ -113,6 +117,10 @@ func (p *Plugin) Cleanup() error { return nil }
 
 // PreRequestHook redirects a request whose primary circuit is open. It runs
 // once per top-level request and its mutations are committed to the request.
+// Core stamps BifrostContextKeySelectedKeyID only when its worker selects a
+// key, after this hook, so a key-scoped circuit follows its shared circuit
+// here (opened once every key it names has tripped); a single tripped key is
+// enforced per attempt in PreLLMHook instead.
 func (p *Plugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) error {
 	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); rotating {
 		// Health gates each member in PreLLMHook. Keep the chain intact for session affinity.
@@ -176,7 +184,16 @@ func (p *Plugin) follow(ctx *schemas.BifrostContext, route *attemptRoute, snapsh
 }
 
 // PreLLMHook records the route of this attempt so the post-hook can tell a
-// primary response from a fallback one. It does not change the request.
+// primary response from a fallback one. It also enforces latched circuits
+// for the attempt: core stamps BifrostContextKeySelectedKeyID in its worker
+// (executeRequestWithRetries) when it selects a key, which is after these
+// hooks have run, so a key-scoped circuit cannot wait for that stamp. It is
+// enforced against the keys this attempt can actually use — a direct or
+// pinned key, the provider key pool narrowed through
+// BifrostContextKeyGovernanceIncludeOnlyKeys (the key selection the worker
+// then performs), or a SelectedKeyID a caller already stamped. When no
+// candidate remains, the attempt short-circuits with fallbacks allowed, so
+// core tries the configured fallbacks.
 func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) (*schemas.BifrostRequest, *schemas.LLMPluginShortCircuit, error) {
 	provider, model, _ := req.GetRequestFields()
 	route := attemptRoute{provider: string(provider), model: model}
@@ -191,9 +208,103 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 				IsBifrostError: true, StatusCode: &status, Error: &schemas.ErrorField{Message: message},
 			}}, nil
 		}
+	} else if p.latchedCircuitBlocksAttempt(ctx, route, time.Now()) {
+		ctx.ClearValue(attemptRouteKey)
+		status := 503
+		message := fmt.Sprintf("Circuit breaker for %s/%s is open", provider, model)
+		schemas.AppendToContextList(ctx, schemas.BifrostContextKeyRoutingEnginesUsed, schemas.RoutingEngineCircuitBreaker)
+		ctx.AppendRoutingEngineLog(schemas.RoutingEngineCircuitBreaker, schemas.LogLevelInfo, message)
+		return req, &schemas.LLMPluginShortCircuit{Error: &schemas.BifrostError{
+			IsBifrostError: true, StatusCode: &status, AllowFallbacks: schemas.Ptr(true), Error: &schemas.ErrorField{Message: message},
+		}}, nil
 	}
 	ctx.SetValue(attemptRouteKey, route)
 	return req, nil, nil
+}
+
+// latchedCircuitBlocksAttempt reports whether a latched circuit blocks this
+// attempt, narrowing the eligible key pool in place when a healthy key
+// remains. Limit-source circuits are not latched here: they follow their
+// gate in PreRequestHook and in Limited.
+func (p *Plugin) latchedCircuitBlocksAttempt(ctx *schemas.BifrostContext, route attemptRoute, now time.Time) bool {
+	snapshot := p.store.Snapshot()
+	if snapshot == nil || len(snapshot.Policies) == 0 {
+		return false
+	}
+	policy := findPolicy(snapshot, route.provider, route.model)
+	if policy == nil || !policy.Enabled {
+		return false
+	}
+	if p.store.IsOpen(circuitKey(policy.Name, ""), now) {
+		return true
+	}
+	if len(policy.PrimaryKeyIDs) == 0 {
+		return false
+	}
+	if direct, ok := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); ok {
+		return direct.ID != "" && p.storedCircuitOpen(policy, direct.ID, now)
+	}
+	pinID, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyID).(string)
+	pinName, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyName).(string)
+	pinID, pinName = strings.TrimSpace(pinID), strings.TrimSpace(pinName)
+	if p.store.live != nil {
+		if keys, ok := p.store.live.Views.ProviderKeyLists.Get(route.provider); ok && keys != nil {
+			allowed, restricted := ctx.Value(schemas.BifrostContextKeyGovernanceIncludeOnlyKeys).([]string)
+			eligible := func(key schemas.Key) bool {
+				if key.Enabled != nil && !*key.Enabled {
+					return false
+				}
+				if restricted && !contains(allowed, key.ID) {
+					return false
+				}
+				if pinID != "" {
+					return pinID == key.ID
+				}
+				return pinName == "" || pinName == key.Name
+			}
+			eligibleCount := 0
+			var filtered []string
+			for i, key := range *keys {
+				if !eligible(key) {
+					continue
+				}
+				eligibleCount++
+				if p.storedCircuitOpen(policy, key.ID, now) {
+					if filtered == nil {
+						filtered = make([]string, 0, eligibleCount-1)
+						for _, previous := range (*keys)[:i] {
+							if eligible(previous) {
+								filtered = append(filtered, previous.ID)
+							}
+						}
+					}
+					continue
+				}
+				if filtered != nil {
+					filtered = append(filtered, key.ID)
+				}
+			}
+			if eligibleCount > 0 {
+				if filtered == nil {
+					return false
+				}
+				if len(filtered) == 0 {
+					return true
+				}
+				ctx.SetValue(schemas.BifrostContextKeyGovernanceIncludeOnlyKeys, filtered)
+				return false
+			}
+		}
+	}
+	id := pinID
+	if id == "" {
+		// A SelectedKeyID from a previous attempt names that attempt's key,
+		// so only a primary attempt may fall back to a stamp already present.
+		if fallbackIndex, _ := ctx.Value(schemas.BifrostContextKeyFallbackIndex).(int); fallbackIndex == 0 {
+			id = selectedKeyID(ctx)
+		}
+	}
+	return id != "" && p.storedCircuitOpen(policy, id, now)
 }
 
 // rotationCircuitKey identifies an automatic cooldown independently of named policies.
@@ -426,9 +537,14 @@ func selectedKeyID(ctx *schemas.BifrostContext) string {
 }
 
 // storedCircuitOpen reports whether a latched circuit holds back this request.
+// A key-scoped policy also holds back every key once all its keys have
+// tripped and its shared circuit is open, whatever key this request carries.
 func (p *Plugin) storedCircuitOpen(policy *types.CircuitBreakerPolicy, keyID string, now time.Time) bool {
 	if len(policy.PrimaryKeyIDs) == 0 {
 		return p.store.IsOpen(circuitKey(policy.Name, ""), now)
+	}
+	if p.store.IsOpen(circuitKey(policy.Name, ""), now) {
+		return true
 	}
 	if keyID != "" && contains(policy.PrimaryKeyIDs, keyID) {
 		return p.store.IsOpen(circuitKey(policy.Name, keyID), now)
@@ -642,11 +758,16 @@ func signalMatches(signal *types.CircuitBreakerSignal, headers map[string]string
 }
 
 // cooldownFor reads the optional header-driven cooldown (in milliseconds) and
-// falls back to the policy's default.
+// falls back to the policy's default. A header hint is clamped to
+// maxHeaderCooldown before it becomes a duration, so a huge value can
+// neither overflow the multiplication nor park the route for years.
 func cooldownFor(policy *types.CircuitBreakerPolicy, headers map[string]string) time.Duration {
 	if policy.CooldownHeader != "" {
 		if value, ok := headerValue(headers, policy.CooldownHeader); ok {
-			if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 && ms <= int64((1<<63-1)/time.Millisecond) {
+			if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 {
+				if ms >= int64(maxHeaderCooldown/time.Millisecond) {
+					return maxHeaderCooldown
+				}
 				return time.Duration(ms) * time.Millisecond
 			}
 		}

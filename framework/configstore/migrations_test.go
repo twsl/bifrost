@@ -7833,6 +7833,24 @@ func TestKeepVirtualKeyOtelMetricLabelsMigration(t *testing.T) {
 			require.Equal(t, "file-hash", plugins[0].ConfigHash, "the config.json baseline is kept")
 		})
 	}
+// TestMigrationAddRoutingRuleTargetRotation pins the column migration for
+// routing-rule target rotation: it adds the column to a pre-existing table
+// and is idempotent when the chain runs it again.
+func TestMigrationAddRoutingRuleTargetRotation(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	// A routing_rules table as it exists before the migration.
+	require.NoError(t, db.Exec(`CREATE TABLE routing_rules (id integer PRIMARY KEY)`).Error)
+	require.False(t, db.Migrator().HasColumn(&tables.TableRoutingRule{}, "target_rotation"))
+
+	ctx := context.Background()
+	require.NoError(t, migrationAddRoutingRuleTargetRotation(ctx, db, testMigrationLogger))
+	require.True(t, db.Migrator().HasColumn(&tables.TableRoutingRule{}, "target_rotation"),
+		"migration must add target_rotation")
+
+	// Running it again (migration already recorded) is a no-op success.
+	require.NoError(t, migrationAddRoutingRuleTargetRotation(ctx, db, testMigrationLogger))
+	require.True(t, db.Migrator().HasColumn(&tables.TableRoutingRule{}, "target_rotation"))
 }
 
 func TestMigrationAddCoreWeaveForgeKeyConfigColumn(t *testing.T) {

@@ -2734,3 +2734,204 @@ func BenchmarkRuleTargetRotation(b *testing.B) {
 		})
 	}
 }
+
+func rotationTestTarget(provider, model, key string, weight float64) configstoreTables.TableRoutingTarget {
+	return configstoreTables.TableRoutingTarget{Provider: &provider, Model: &model, KeyID: &key, Weight: weight}
+}
+
+func rotationTestParsedFallback() configstoreTables.RoutingFallback {
+	return configstoreTables.RoutingFallback{Fallback: schemas.Fallback{Provider: "vertex", Model: "gemini-2.5-pro", KeyID: "parsed-key"}}
+}
+
+// TestSelectRuleTargets_InvalidRotationIsNoRotation pins that an unknown
+// target_rotation value selects exactly like an unrotated rule: a single
+// weighted pick and the rule's own fallbacks, never the remaining targets
+// offered as rotation fallbacks.
+func TestSelectRuleTargets_InvalidRotationIsNoRotation(t *testing.T) {
+	primaryTarget := rotationTestTarget("openai", "gpt-4o", "key-a", 1)
+	other := rotationTestTarget("anthropic", "claude-sonnet", "key-b", 0)
+	rule := &configstoreTables.TableRoutingRule{
+		TargetRotation:  "bogus",
+		Targets:         []configstoreTables.TableRoutingTarget{primaryTarget, other},
+		ParsedFallbacks: []configstoreTables.RoutingFallback{rotationTestParsedFallback()},
+	}
+	target, fallbacks, ok := selectRuleTargets(rule)
+	require.True(t, ok)
+	assert.Equal(t, primaryTarget, target)
+	require.Len(t, fallbacks, 1)
+	assert.Equal(t, "parsed-key", fallbacks[0].KeyID)
+}
+
+// TestSelectRuleTargets_ZeroTargetsNeverPanics pins that a rule with no
+// targets reports no selection in every rotation mode, valid or not.
+func TestSelectRuleTargets_ZeroTargetsNeverPanics(t *testing.T) {
+	for _, mode := range []string{"", configstoreTables.RoutingRotationWeighted, configstoreTables.RoutingRotationOrdered, "bogus"} {
+		rule := &configstoreTables.TableRoutingRule{TargetRotation: mode}
+		_, _, ok := selectRuleTargets(rule)
+		assert.False(t, ok, "mode %q with no targets must not select", mode)
+	}
+}
+
+// TestSelectRuleTargets_WeightedRotationExcludesNonPositiveFallbacks pins
+// that weighted rotation offers no zero- or negative-weight member as a
+// fallback, while ordered rotation keeps every member.
+func TestSelectRuleTargets_WeightedRotationExcludesNonPositiveFallbacks(t *testing.T) {
+	pos := rotationTestTarget("openai", "gpt-4o", "key-pos", 1)
+	zero := rotationTestTarget("anthropic", "claude-sonnet", "key-zero", 0)
+	neg := rotationTestTarget("azure", "gpt-4o", "key-neg", -1)
+	rule := &configstoreTables.TableRoutingRule{
+		TargetRotation:  configstoreTables.RoutingRotationWeighted,
+		Targets:         []configstoreTables.TableRoutingTarget{pos, zero, neg},
+		ParsedFallbacks: []configstoreTables.RoutingFallback{rotationTestParsedFallback()},
+	}
+
+	// pos is the only positive weight, so the weighted draw always lands on it.
+	target, fallbacks, ok := selectRuleTargets(rule)
+	require.True(t, ok)
+	assert.Equal(t, pos, target)
+	require.Len(t, fallbacks, 1, "zero and negative members must not be offered as weighted fallbacks")
+	assert.Equal(t, "parsed-key", fallbacks[0].KeyID)
+
+	rule.TargetRotation = configstoreTables.RoutingRotationOrdered
+	target, fallbacks, ok = selectRuleTargets(rule)
+	require.True(t, ok)
+	assert.Equal(t, pos, target)
+	require.Len(t, fallbacks, 3, "ordered rotation keeps every member")
+	assert.Equal(t, "key-zero", fallbacks[0].KeyID)
+	assert.Equal(t, "key-neg", fallbacks[1].KeyID)
+	assert.Equal(t, "parsed-key", fallbacks[2].KeyID)
+}
+
+// TestSelectRuleTargets_SingleTargetRotation pins that a one-target rotation
+// rule selects that target and offers only the rule's own fallbacks, never
+// the target itself again.
+func TestSelectRuleTargets_SingleTargetRotation(t *testing.T) {
+	only := rotationTestTarget("openai", "gpt-4o", "key-only", 1)
+	for _, mode := range []string{configstoreTables.RoutingRotationWeighted, configstoreTables.RoutingRotationOrdered} {
+		rule := &configstoreTables.TableRoutingRule{
+			TargetRotation:  mode,
+			Targets:         []configstoreTables.TableRoutingTarget{only},
+			ParsedFallbacks: []configstoreTables.RoutingFallback{rotationTestParsedFallback()},
+		}
+		target, fallbacks, ok := selectRuleTargets(rule)
+		require.True(t, ok, "mode %s", mode)
+		assert.Equal(t, only, target)
+		require.Len(t, fallbacks, 1, "mode %s: a single target is never its own fallback", mode)
+		assert.Equal(t, "parsed-key", fallbacks[0].KeyID)
+	}
+}
+
+// TestEvaluateRoutingRules_InvalidTargetRotationIsNoRotationAndLogged pins
+// the engine-level outcome for an unknown target_rotation on a stored rule:
+// a normal unrotated decision, a warning on the routing trail, and no skip
+// when target rotation is disabled for the request.
+func TestEvaluateRoutingRules_InvalidTargetRotationIsNoRotationAndLogged(t *testing.T) {
+	store, engine, err := newTestEngine(t)
+	require.NoError(t, err)
+	require.NoError(t, store.Put(context.Background(), &configstoreTables.TableRoutingRule{
+		ID: "invalid-rotation", Name: "Invalid Rotation", Scope: "global", Priority: 0, Enabled: bifrost.Ptr(true),
+		CelExpression:   "model == 'gpt-4o'",
+		TargetRotation:  "bogus",
+		Targets:         []configstoreTables.TableRoutingTarget{rotationTestTarget("openai", "gpt-4o-mini", "key-a", 1), rotationTestTarget("anthropic", "claude-sonnet", "key-b", 0)},
+		ParsedFallbacks: []configstoreTables.RoutingFallback{rotationTestParsedFallback()},
+	}))
+
+	for _, disable := range []bool{false, true} {
+		ctx := schemas.NewBifrostContext(context.Background(), time.Now())
+		decision, err := engine.EvaluateRoutingRules(ctx, &EvaluationContext{
+			DisableTargetRotation: disable,
+			Provider:              schemas.OpenAI,
+			Model:                 "gpt-4o",
+			RequestType:           "chat_completion",
+			Headers:               map[string]string{},
+			QueryParams:           map[string]string{},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, decision, "disable=%v: an invalid rotation value must not skip the rule", disable)
+		assert.False(t, decision.TargetRotation)
+		assert.Equal(t, "openai", decision.Provider)
+		assert.Equal(t, "gpt-4o-mini", decision.Model)
+		require.Len(t, decision.Fallbacks, 1)
+		assert.Equal(t, "parsed-key", decision.Fallbacks[0].KeyID)
+
+		warned := false
+		for _, entry := range ctx.GetRoutingEngineLogs() {
+			if entry.Level == schemas.LogLevelWarn && strings.Contains(entry.Message, "invalid target_rotation") && strings.Contains(entry.Message, "Invalid Rotation") {
+				warned = true
+			}
+			assert.NotContains(t, entry.Message, "target rotation disabled", "disable=%v: an unrotated rule is never skipped as disabled", disable)
+		}
+		assert.True(t, warned, "disable=%v: the trail must warn about the invalid value: %v", disable, ctx.GetRoutingEngineLogs())
+	}
+}
+
+// TestEvaluateRoutingRules_DisabledTargetRotationIsLoggedAndSkipped pins that
+// a matched rotation rule skipped because the request cannot rotate is
+// reported on the routing trail, and evaluation moves on to the next rule.
+func TestEvaluateRoutingRules_DisabledTargetRotationIsLoggedAndSkipped(t *testing.T) {
+	store, engine, err := newTestEngine(t)
+	require.NoError(t, err)
+	require.NoError(t, store.Put(context.Background(), &configstoreTables.TableRoutingRule{
+		ID: "rotating", Name: "Rotating Rule", Scope: "global", Priority: 0, Enabled: bifrost.Ptr(true),
+		CelExpression:  "model == 'gpt-4o'",
+		TargetRotation: configstoreTables.RoutingRotationOrdered,
+		Targets:        []configstoreTables.TableRoutingTarget{rotationTestTarget("openai", "gpt-4o-mini", "key-a", 1), rotationTestTarget("anthropic", "claude-sonnet", "key-b", 0.5)},
+	}))
+	require.NoError(t, store.Put(context.Background(), &configstoreTables.TableRoutingRule{
+		ID: "plain", Name: "Plain Rule", Scope: "global", Priority: 1, Enabled: bifrost.Ptr(true),
+		CelExpression: "model == 'gpt-4o'",
+		Targets:       []configstoreTables.TableRoutingTarget{{Provider: bifrost.Ptr("azure"), Model: bifrost.Ptr("gpt-4o"), Weight: 1}},
+	}))
+
+	ctx := schemas.NewBifrostContext(context.Background(), time.Now())
+	decision, err := engine.EvaluateRoutingRules(ctx, &EvaluationContext{
+		DisableTargetRotation: true,
+		Provider:              schemas.OpenAI,
+		Model:                 "gpt-4o",
+		RequestType:           "realtime",
+		Headers:               map[string]string{},
+		QueryParams:           map[string]string{},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, decision)
+	assert.Equal(t, "plain", decision.MatchedRuleID, "the next rule must decide once the rotation rule is skipped")
+	assert.False(t, decision.TargetRotation)
+
+	logged := false
+	for _, entry := range ctx.GetRoutingEngineLogs() {
+		if entry.Level == schemas.LogLevelWarn && strings.Contains(entry.Message, "target rotation disabled for realtime, rule Rotating Rule skipped") {
+			logged = true
+		}
+	}
+	assert.True(t, logged, "the trail must say the rotation rule was skipped and why: %v", ctx.GetRoutingEngineLogs())
+}
+
+// TestEvaluateRoutingRules_RotationRuleWithNoTargetsIsSkipped pins that a
+// rotation rule holding no targets never panics the engine: it is skipped
+// like any other rule with no valid targets and the next rule decides.
+func TestEvaluateRoutingRules_RotationRuleWithNoTargetsIsSkipped(t *testing.T) {
+	store, engine, err := newTestEngine(t)
+	require.NoError(t, err)
+	require.NoError(t, store.Put(context.Background(), &configstoreTables.TableRoutingRule{
+		ID: "empty-rotation", Name: "Empty Rotation", Scope: "global", Priority: 0, Enabled: bifrost.Ptr(true),
+		CelExpression:  "model == 'gpt-4o'",
+		TargetRotation: configstoreTables.RoutingRotationOrdered,
+	}))
+	require.NoError(t, store.Put(context.Background(), &configstoreTables.TableRoutingRule{
+		ID: "plain", Name: "Plain Rule", Scope: "global", Priority: 1, Enabled: bifrost.Ptr(true),
+		CelExpression: "model == 'gpt-4o'",
+		Targets:       []configstoreTables.TableRoutingTarget{{Provider: bifrost.Ptr("azure"), Model: bifrost.Ptr("gpt-4o"), Weight: 1}},
+	}))
+
+	ctx := schemas.NewBifrostContext(context.Background(), time.Now())
+	decision, err := engine.EvaluateRoutingRules(ctx, &EvaluationContext{
+		Provider:    schemas.OpenAI,
+		Model:       "gpt-4o",
+		RequestType: "chat_completion",
+		Headers:     map[string]string{},
+		QueryParams: map[string]string{},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, decision)
+	assert.Equal(t, "plain", decision.MatchedRuleID)
+}

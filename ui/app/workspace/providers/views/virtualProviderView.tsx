@@ -14,6 +14,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdownMenu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { getLocale } from "@/lib/i18n";
 import { useVirtualProviderList, useVirtualProviderUpdate } from "@/lib/registries/virtualProviders";
 import { getErrorMessage } from "@/lib/store";
 import type {
@@ -27,7 +28,7 @@ import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { DragDropProvider } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { EllipsisIcon, GripVertical, PencilIcon, PlusIcon, SettingsIcon, Trash2Icon, Waypoints } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { VirtualProviderEntrySheet } from "../dialogs/virtualProviderEntrySheet";
@@ -35,6 +36,7 @@ import { VirtualProviderSettingsSheet } from "../dialogs/virtualProviderSettings
 import {
 	buildProviderUpdate,
 	deploymentCount,
+	deploymentsTitle,
 	entryLabel,
 	groupMemberCount,
 	isEntryReorderable,
@@ -217,34 +219,38 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 					</div>
 
 					{entries.length === 0 ? (
-						<p className="text-muted-foreground text-sm" data-testid="virtual-provider-entries-empty">
-							{t("virtualProviders.emptyEntries")}
-						</p>
-					) : (
-						<div className="overflow-auto rounded-sm border">
-							<DragDropProvider
-								onDragOver={(event) => {
-									const { source, target } = event.operation;
-									if (!reorderable || !source || !target) return;
-									handleDragOver(source.id, target.id);
-								}}
-								onDragEnd={(event) => void handleDragEnd(event.canceled)}
-							>
-								<Table data-testid="virtual-provider-entries-table">
-									<TableHeader className="bg-muted sticky top-0 z-10">
-										<TableRow>
-											{reorderable && <TableHead className="w-8" aria-label={t("virtualProviders.dragHandleAria")} />}
-											<TableHead>{t("virtualProviders.columns.type")}</TableHead>
-											<TableHead>{t("virtualProviders.columns.target")}</TableHead>
-											{showWeight && <TableHead>{t("virtualProviders.columns.weight")}</TableHead>}
-											<TableHead>{t("virtualProviders.columns.deployments")}</TableHead>
-											<TableHead className="text-right">{tCommon("actions")}</TableHead>
-										</TableRow>
-									</TableHeader>
-									<TableBody>{entries.map((entry, index) => renderRow(entry, index))}</TableBody>
-								</Table>
-							</DragDropProvider>
+						<div
+							className="flex flex-col items-center justify-center gap-2 rounded-sm border border-dashed px-4 py-8 text-center"
+							data-testid="virtual-provider-entries-empty"
+						>
+							<Waypoints className="text-muted-foreground h-8 w-8" strokeWidth={1} />
+							<p className="text-muted-foreground text-sm">{t("virtualProviders.emptyEntries")}</p>
 						</div>
+					) : (
+						<DragDropProvider
+							onDragOver={(event) => {
+								const { source, target } = event.operation;
+								if (!reorderable || !source || !target) return;
+								handleDragOver(source.id, target.id);
+							}}
+							onDragEnd={(event) => void handleDragEnd(event.canceled)}
+						>
+							<Table data-testid="virtual-provider-entries-table" containerClassName="max-h-[60vh] overflow-auto rounded-sm border">
+								<TableHeader>
+									<TableRow>
+										{reorderable && (
+											<TableHead className="bg-muted sticky top-0 z-10 w-8" aria-label={t("virtualProviders.dragHandleAria")} />
+										)}
+										<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.type")}</TableHead>
+										<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.target")}</TableHead>
+										{showWeight && <TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.weight")}</TableHead>}
+										<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.deployments")}</TableHead>
+										<TableHead className="bg-muted sticky top-0 z-10 text-right">{tCommon("actions")}</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>{entries.map((entry, index) => renderRow(entry, index))}</TableBody>
+							</Table>
+						</DragDropProvider>
 					)}
 				</CardContent>
 			</Card>
@@ -331,11 +337,20 @@ function EntryRowCells({
 	const { t: tCommon } = useTranslation("common");
 	const [menuOpen, setMenuOpen] = useState(false);
 	const isGroup = entry.type === "group";
+	const weightFormatter = useMemo(() => new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 4 }), []);
+	const deployments = deploymentsTitle(entry);
 	return (
 		<>
 			{handleRef && (
 				<TableCell className="w-8">
-					<div ref={handleRef} className="cursor-grab active:cursor-grabbing" data-testid={`virtual-provider-entry-handle-${entry.id}`}>
+					<div
+						ref={handleRef}
+						className="cursor-grab active:cursor-grabbing"
+						role="button"
+						tabIndex={0}
+						aria-label={t("virtualProviders.dragHandleAria")}
+						data-testid={`virtual-provider-entry-handle-${entry.id}`}
+					>
 						<GripVertical className="text-muted-foreground h-4 w-4" />
 					</div>
 				</TableCell>
@@ -362,8 +377,10 @@ function EntryRowCells({
 					</Badge>
 				)}
 			</TableCell>
-			{showWeight && <TableCell>{entry.weight}</TableCell>}
-			<TableCell>{deploymentCount(entry)}</TableCell>
+			{showWeight && <TableCell>{weightFormatter.format(entry.weight)}</TableCell>}
+			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-deployments-${entry.id}`}>
+				{deploymentCount(entry)}
+			</TableCell>
 			<TableCell className="text-right">
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 					<DropdownMenuTrigger asChild>

@@ -19,6 +19,17 @@ import (
 
 const circuitBreakerConfigRowID = 1
 
+// CircuitBreakerConfigExists reports whether the row has ever been written. An
+// intentionally emptied policy set must not be re-seeded from config.json.
+func CircuitBreakerConfigExists(ctx context.Context, s configstore.ConfigStore) (bool, error) {
+	var row tables.TableCircuitBreakerConfig
+	err := s.DB().WithContext(ctx).First(&row, "id = ?", circuitBreakerConfigRowID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Get reads the single stored policy document. A gateway with no row yet
 // returns an empty config; a row this version cannot read is unreadable.
 func Get(ctx context.Context, s configstore.ConfigStore) (*types.CircuitBreakerConfig, error) {

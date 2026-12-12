@@ -1019,11 +1019,15 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 	}
 	pageToken := string(ctx.QueryArgs().Peek("page_token"))
 
-	// Virtual-provider entries are local to the gateway. When they can be part
-	// of the answer, take the whole upstream list and paginate the merged page
-	// here, so a small page_size never hides or over-runs them.
+	// Virtual-provider entries are local to the gateway. When any exist they
+	// can be part of the answer, so take the whole upstream list and paginate
+	// the merged page here, so a small page_size never hides or over-runs
+	// them. Without virtual providers the upstream keeps paginating, as
+	// before: fetching the full catalog for every paged request would fan
+	// out a ListAllModels across all providers on the common path.
 	listPageSize, listPageToken := pageSize, pageToken
-	if provider == "" {
+	mergeVirtualModels := provider == "" && h.config != nil && h.config.ModelCatalog != nil && len(h.config.ModelCatalog.VirtualProviders()) > 0
+	if mergeVirtualModels {
 		listPageSize, listPageToken = 0, ""
 	}
 	bifrostListModelsReq := &schemas.BifrostListModelsRequest{
@@ -1070,8 +1074,10 @@ func (h *CompletionHandler) listModels(ctx *fasthttp.RequestCtx) {
 	h.config.ModelCatalog.EnrichListModelsResponse(resp)
 	// The unfiltered list also carries the virtual providers' models, after the
 	// enrichment: they are the catalog's own deployment names, not provider
-	// models to look up. Pagination is applied to the merged list above.
-	if resp != nil && provider == "" {
+	// models to look up. Pagination is applied to the merged list only when
+	// the whole upstream list was taken above; otherwise the upstream already
+	// returned the requested page.
+	if resp != nil && mergeVirtualModels {
 		resp.Data = append(resp.Data, h.virtualModelEntries(bifrostCtx, "")...)
 		if pageSize > 0 {
 			resp = resp.ApplyPagination(pageSize, pageToken)

@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getErrorMessage } from "@/lib/store";
 import { useVirtualProviderCreate } from "@/lib/registries/virtualProviders";
@@ -22,28 +23,28 @@ interface AddVirtualProviderSheetProps {
 	onCreated: (provider: VirtualProvider) => void;
 }
 
-/** Asks only for a name. The provider starts with no entries; they are added from its own view. */
+/** Asks for a name and a strategy. The provider starts with no entries; they are added from its own view. */
 export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtualProviderSheetProps) {
 	const { t } = useTranslation("models");
 	const { t: tCommon } = useTranslation("common");
 	const [createVirtualProvider, { isLoading }] = useVirtualProviderCreate();
 	const form = useForm<FormData>({
 		resolver: zodResolver(virtualProviderFormSchema),
-		defaultValues: { name: "" },
+		defaultValues: { name: "", strategy: "ordered" },
 	});
 
 	useEffect(() => {
 		if (open) {
-			form.reset({ name: "" });
+			form.reset({ name: "", strategy: "ordered" });
 		}
 	}, [open]);
 
 	const onSubmit = async (data: FormData) => {
 		try {
-			const created = await createVirtualProvider({ name: data.name, strategy: "ordered", entries: [] }).unwrap();
+			const created = await createVirtualProvider({ name: data.name, strategy: data.strategy, entries: [] }).unwrap();
 			onCreated(created);
-		} catch (err: any) {
-			if (err?.status === 409) {
+		} catch (err) {
+			if ((err as { status?: number })?.status === 409) {
 				form.setError("name", { message: t("virtualProviders.nameTaken") });
 				return;
 			}
@@ -71,9 +72,34 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 											placeholder={t("virtualProviders.namePlaceholder")}
 											data-testid="virtual-provider-name-input"
 											autoComplete="off"
+											autoFocus
 											{...field}
 										/>
 									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<FormField
+							control={form.control}
+							name="strategy"
+							render={({ field }) => (
+								<FormItem className="flex flex-col gap-3">
+									<FormLabel>{t("virtualProviders.strategy")}</FormLabel>
+									<Select value={field.value} onValueChange={field.onChange}>
+										<FormControl>
+											<SelectTrigger className="w-full" data-testid="virtual-provider-create-strategy">
+												<SelectValue />
+											</SelectTrigger>
+										</FormControl>
+										<SelectContent>
+											<SelectItem value="ordered">{t("virtualProviders.strategyOrdered")}</SelectItem>
+											<SelectItem value="weighted">{t("virtualProviders.strategyWeighted")}</SelectItem>
+										</SelectContent>
+									</Select>
+									<FormDescription>
+										{field.value === "weighted" ? t("virtualProviders.strategyWeightedHint") : t("virtualProviders.strategyOrderedHint")}
+									</FormDescription>
 									<FormMessage />
 								</FormItem>
 							)}

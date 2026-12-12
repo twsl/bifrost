@@ -183,6 +183,66 @@ func TestResolveOpencodeSessionFallbackChain(t *testing.T) {
 	})
 }
 
+// TestResolveOpencodeSessionDerivedValue verifies the plugin-derived session
+// step: it is used (namespaced per virtual key) only when neither the client
+// header nor the request session ID is present, and an unusable derived value
+// is treated as absent.
+func TestResolveOpencodeSessionDerivedValue(t *testing.T) {
+	t.Run("derived session used when no explicit signal", func(t *testing.T) {
+		ctx := newTestOpencodeCtx(t, nil)
+		ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, "ses_derived123")
+		if got := ResolveOpencodeSession(ctx); got != "ses_derived123" {
+			t.Errorf("ResolveOpencodeSession() = %q, want the derived session", got)
+		}
+	})
+
+	t.Run("derived session namespaced per virtual key", func(t *testing.T) {
+		ctx := newTestOpencodeCtx(t, nil)
+		ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, "ses_derived123")
+		setOpencodeVirtualKey(ctx, "vk-1")
+		if got := ResolveOpencodeSession(ctx); got != "vk-1:ses_derived123" {
+			t.Errorf("ResolveOpencodeSession() = %q, want %q", got, "vk-1:ses_derived123")
+		}
+	})
+
+	t.Run("explicit session id wins over derived", func(t *testing.T) {
+		ctx := newTestOpencodeCtx(t, nil)
+		ctx.SetValue(schemas.BifrostContextKeySessionID, "bf-sess-123")
+		ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, "ses_derived123")
+		if got := ResolveOpencodeSession(ctx); got != "bf-sess-123" {
+			t.Errorf("ResolveOpencodeSession() = %q, want the explicit session id to win over the derived session", got)
+		}
+	})
+
+	t.Run("client header wins over derived", func(t *testing.T) {
+		ctx := newTestOpencodeCtx(t, map[string]string{OpencodeSessionHeader: "client-sess-abc"})
+		ctx.SetValue(schemas.BifrostContextKeySessionID, "bf-sess-123")
+		ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, "ses_derived123")
+		if got := ResolveOpencodeSession(ctx); got != "client-sess-abc" {
+			t.Errorf("ResolveOpencodeSession() = %q, want the client header to win over the derived session", got)
+		}
+	})
+
+	t.Run("poisoned derived session falls back to synthesized UUID", func(t *testing.T) {
+		ctx := newTestOpencodeCtx(t, nil)
+		ctx.SetValue(schemas.BifrostContextKeySessionID, "abc\x01def")
+		ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, "evil\r\nInjected: x")
+		got := ResolveOpencodeSession(ctx)
+		if !uuidValueRe.MatchString(got) {
+			t.Errorf("ResolveOpencodeSession() = %q, want synthesized UUID for poisoned derived session", got)
+		}
+	})
+
+	t.Run("over-long derived session falls back to synthesized UUID", func(t *testing.T) {
+		ctx := newTestOpencodeCtx(t, nil)
+		ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, strings.Repeat("a", schemas.MaxSessionIDLength+1))
+		got := ResolveOpencodeSession(ctx)
+		if !uuidValueRe.MatchString(got) {
+			t.Errorf("ResolveOpencodeSession() = %q, want synthesized UUID for over-long derived session", got)
+		}
+	})
+}
+
 // TestResolveOpencodeSessionSynthesizesUUID verifies that with no session signal
 // at all a fresh, per-request UUID is produced and still survives namespacing.
 func TestResolveOpencodeSessionSynthesizesUUID(t *testing.T) {

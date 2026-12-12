@@ -248,3 +248,27 @@ func TestGenerateRoutingRuleHash_IDDigestIsPinned(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "f21939c285b4db30a64394e8b15816065a3ffd685ed8d1976ebcaf4a205cbf1c", withoutID)
 }
+
+// TestGenerateRoutingRuleHash_TargetRotationIsPinned pins that target_rotation
+// participates in the routing rule hash only when set: an unset value keeps
+// the legacy digest, and each rotation mode hashes differently. The literal
+// is hardcoded so a change to the hash input fails here instead of silently
+// resyncing every rotating rule on first boot.
+func TestGenerateRoutingRuleHash_TargetRotationIsPinned(t *testing.T) {
+	base := ruleWithFallbacks(t, `["openai/gpt-4o"]`)
+	withoutRotation, err := GenerateRoutingRuleHash(base)
+	require.NoError(t, err)
+
+	ordered := base
+	ordered.TargetRotation = tables.RoutingRotationOrdered
+	withOrdered, err := GenerateRoutingRuleHash(ordered)
+	require.NoError(t, err)
+	assert.NotEqual(t, withoutRotation, withOrdered, "setting target_rotation must change the rule hash")
+	assert.Equal(t, "90bafd390eb24e4814a7c6bc873619dec2c669654cacc3534c8705a2e8e8a6d2", withOrdered)
+
+	weighted := base
+	weighted.TargetRotation = tables.RoutingRotationWeighted
+	withWeighted, err := GenerateRoutingRuleHash(weighted)
+	require.NoError(t, err)
+	assert.NotEqual(t, withOrdered, withWeighted, "weighted and ordered must hash differently")
+}

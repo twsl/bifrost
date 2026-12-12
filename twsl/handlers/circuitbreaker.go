@@ -168,11 +168,15 @@ func (h *CircuitBreakerHandler) updatePolicy(ctx *fasthttp.RequestCtx) {
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to read circuit breaker policies: %v", err))
 		return
 	}
-	index, before := findPolicy(config, name)
+	index, found := findPolicy(config, name)
 	if index < 0 {
 		ossHandlers.SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("circuit breaker policy %q not found", name))
 		return
 	}
+	// Snapshot before the slice element is overwritten below:
+	// findPolicy points into config.Policies, so the audit before must be a
+	// copy, not the element the update replaces.
+	before := copyPolicy(found)
 	// The name is the identifier: a body may repeat it but may not rename it.
 	if strings.TrimSpace(policy.Name) != "" && !strings.EqualFold(strings.TrimSpace(policy.Name), name) {
 		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, "policy name in the body must match the URL")
@@ -212,11 +216,15 @@ func (h *CircuitBreakerHandler) deletePolicy(ctx *fasthttp.RequestCtx) {
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to read circuit breaker policies: %v", err))
 		return
 	}
-	index, before := findPolicy(config, name)
+	index, found := findPolicy(config, name)
 	if index < 0 {
 		ossHandlers.SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("circuit breaker policy %q not found", name))
 		return
 	}
+	// Snapshot before the slice is shifted below: findPolicy points into
+	// config.Policies, and removing the element would leave it holding the
+	// policy that followed the deleted one.
+	before := copyPolicy(found)
 	config.Policies = append(config.Policies[:index], config.Policies[index+1:]...)
 	if err := editionstore.Set(ctx, h.configStore, config); err != nil {
 		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to delete circuit breaker policy: %v", err))
@@ -260,6 +268,18 @@ func decodeStrictJSON(ctx *fasthttp.RequestCtx, payload any) bool {
 		return false
 	}
 	return true
+}
+
+// copyPolicy snapshots a policy, slices included, so an audit before state
+// cannot be rewritten by the mutation that follows it.
+func copyPolicy(policy *types.CircuitBreakerPolicy) *types.CircuitBreakerPolicy {
+	if policy == nil {
+		return nil
+	}
+	copied := *policy
+	copied.PrimaryKeyIDs = append([]string(nil), policy.PrimaryKeyIDs...)
+	copied.Condition.Signals = append([]types.CircuitBreakerSignal(nil), policy.Condition.Signals...)
+	return &copied
 }
 
 func findPolicy(config *types.CircuitBreakerConfig, name string) (int, *types.CircuitBreakerPolicy) {

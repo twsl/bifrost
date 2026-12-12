@@ -395,7 +395,7 @@ function WeightField({
 				<FormItem>
 					<FormLabel>{t("virtualProviders.form.weight")}</FormLabel>
 					<FormControl>
-						<Input type="number" min={0} step="any" disabled={disabled} data-testid={testId} {...field} />
+						<Input type="number" min={0} step="any" inputMode="decimal" disabled={disabled} data-testid={testId} {...field} />
 					</FormControl>
 					{disabled && <FormDescription>{hint}</FormDescription>}
 					<FormMessage />
@@ -530,6 +530,8 @@ function MemberRow({
 					<div
 						ref={handleRef}
 						className="cursor-grab active:cursor-grabbing"
+						role="button"
+						tabIndex={0}
 						aria-label={t("virtualProviders.dragHandleAria")}
 						data-testid={`vp-member-handle-${index}`}
 					>
