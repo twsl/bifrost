@@ -15,6 +15,7 @@ import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	bifrostServer "github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
+	modelsdevpricing "github.com/twsl/bifrost/twsl-plugins/plugins/modelsdevpricing"
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
 	"github.com/twsl/bifrost/twsl/migrations"
 	"github.com/twsl/bifrost/twsl/pluginlogs"
@@ -94,8 +95,17 @@ func newCircuitBreaker(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin
 			return nil, fmt.Errorf("failed to migrate circuit breaker table: %w", err)
 		}
 		if seed != nil {
-			if err := editionstore.Set(ctx, cfg.ConfigStore, seed); err != nil {
-				return nil, fmt.Errorf("failed to sync circuit breaker policies: %w", err)
+			// The admin API owns the document after its first write: seed
+			// config.json's policies only when no stored row exists yet, so
+			// a boot never overwrites API-managed policies.
+			exists, err := editionstore.CircuitBreakerConfigExists(ctx, cfg.ConfigStore)
+			if err != nil {
+				return nil, fmt.Errorf("failed to check circuit breaker policies: %w", err)
+			}
+			if !exists {
+				if err := editionstore.Set(ctx, cfg.ConfigStore, seed); err != nil {
+					return nil, fmt.Errorf("failed to sync circuit breaker policies: %w", err)
+				}
 			}
 		}
 	}
@@ -104,6 +114,40 @@ func newCircuitBreaker(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin
 			UsageBudget: usageBudgetLimit{cfg: cfg},
 			Governance:  governanceLimit{cfg: cfg},
 		})
+}
+
+// newModelsDevPricing adapts the transport config to the pricing plugin. It is
+// default-on, like telemetry: an absent config.json entry enables it and only
+// an explicit enabled=false turns it off. The plugin needs the config store it
+// persists its overrides through and the live model catalog it prices, so it
+// opts out when either is missing.
+func newModelsDevPricing(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	var settings any
+	for _, entry := range cfg.PluginConfigs {
+		if entry == nil || entry.Name != modelsdevpricing.PluginName {
+			continue
+		}
+		if !entry.Enabled {
+			return nil, nil
+		}
+		settings = entry.Config
+		break
+	}
+	if cfg.ModelCatalog == nil || cfg.ConfigStore == nil {
+		return nil, nil
+	}
+	var pluginConfig *modelsdevpricing.Config
+	if settings != nil {
+		parsed, err := bifrostServer.MarshalPluginConfig[modelsdevpricing.Config](settings)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s plugin config: %w", modelsdevpricing.PluginName, err)
+		}
+		pluginConfig = parsed
+	}
+	return modelsdevpricing.Init(ctx, pluginConfig, pluginlogs.Wrap(modelsdevpricing.PluginName, logger), cfg.ModelCatalog, cfg.ConfigStore)
 }
 
 var logger = bifrost.NewDefaultLogger(schemas.LogLevelInfo)
@@ -128,6 +172,7 @@ type Edition struct {
 	cliproxy    *cliproxyapi.Plugin
 	usageBudget *usagebudget.Plugin
 	rotation    *rotation.Plugin
+	modelsDev   *modelsdevpricing.Plugin
 	server      *bifrostServer.BifrostHTTPServer
 	logs        *pluginlogs.Store
 	// suppressed holds entries hidden from the OSS loader during boot, keyed by
@@ -156,6 +201,10 @@ func New() *Edition {
 	e.register(cliproxyapi.PluginName, func(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
 		return cliproxyapi.NewWithLogger(ctx, cfg, pluginlogs.Wrap(cliproxyapi.PluginName, logger))
 	}, schemas.PluginPlacementPostBuiltin, 10)
+	// Models.dev pricing: a background sync that writes datasheet pricing
+	// overrides. Default-on; its settings come from its config.json entry, and
+	// the server asks it to re-sync through the catalog-changed hook.
+	e.register(modelsdevpricing.PluginName, newModelsDevPricing, schemas.PluginPlacementPostBuiltin, 10)
 	// Circuit breaker: compiled in, post-builtin like the other edition plugin.
 	// Its seed policies come from its config.json plugin entry.
 	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
@@ -185,6 +234,21 @@ func (e *Edition) BeforePlugins(ctx context.Context, s *bifrostServer.BifrostHTT
 			continue
 		}
 		e.ssoSeedEnabled = entry.Enabled
+		entry.Enabled = false
+		break
+	}
+	// The models-dev-pricing plugin is compiled into this edition too, so keep
+	// the OSS loader from treating its config.json entry as a custom
+	// shared-object plugin. Remember whether the operator enabled it: a
+	// disabled entry stays disabled and its factory opts out.
+	for _, entry := range s.Config.PluginConfigs {
+		if entry == nil || entry.Name != modelsdevpricing.PluginName {
+			continue
+		}
+		if e.suppressed == nil {
+			e.suppressed = make(map[string]bool)
+		}
+		e.suppressed[modelsdevpricing.PluginName] = entry.Enabled
 		entry.Enabled = false
 		break
 	}
@@ -243,6 +307,15 @@ func (e *Edition) register(name string, factory PluginFactory, placement schemas
 	e.plugins = append(e.plugins, pluginRegistration{name: name, factory: factory, placement: placement, order: order})
 }
 
+// TriggerCatalogChanged asks the pricing sync to run now, after an admin action
+// changed the live model catalog. It is the server's catalog-changed hook; it
+// does nothing when the plugin is disabled or not built.
+func (e *Edition) TriggerCatalogChanged() {
+	if e.modelsDev != nil {
+		e.modelsDev.Trigger()
+	}
+}
+
 // PluginNames lists the compiled-in edition plugins. They have no config-store
 // row, so the plugin log viewer uses this list to mark their lines as custom.
 func (e *Edition) PluginNames() []string {
@@ -295,6 +368,9 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 		}
 		if groups, ok := plugin.(*rotation.Plugin); ok {
 			e.rotation = groups
+		}
+		if pricing, ok := plugin.(*modelsdevpricing.Plugin); ok {
+			e.modelsDev = pricing
 		}
 		if err := s.Config.ReloadPlugin(plugin); err != nil {
 			return fmt.Errorf("edition plugin %s: %w", reg.name, err)

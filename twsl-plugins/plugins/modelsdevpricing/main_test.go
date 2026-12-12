@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,6 +77,35 @@ func TestFetchCatalogFromFile(t *testing.T) {
 	}
 	if len(payload["openai"].Models) != 2 {
 		t.Fatalf("expected 2 openai models, got %d", len(payload["openai"].Models))
+	}
+}
+
+// TestFetchCatalogFromFileExceedsLimit pins that a file:// catalog is bounded
+// by maxCatalogBytes exactly like the HTTP download, and that a file at the
+// bound still loads.
+func TestFetchCatalogFromFileExceedsLimit(t *testing.T) {
+	original := maxCatalogBytes
+	maxCatalogBytes = 16
+	t.Cleanup(func() { maxCatalogBytes = original })
+
+	write := func(name, content string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return "file://" + filepath.ToSlash(path)
+	}
+
+	atLimit := "{\"openai\":{}}   " // exactly 16 bytes, at the lowered bound
+	if _, err := fetchCatalog(context.Background(), write("at-limit.json", atLimit)); err != nil {
+		t.Fatalf("catalog at the size bound must load: %v", err)
+	}
+
+	overLimit := `{"openai":{"models":{}}}` // 24 bytes, over the lowered bound
+	if _, err := fetchCatalog(context.Background(), write("over-limit.json", overLimit)); err == nil {
+		t.Fatal("oversize file:// catalog must be rejected")
+	} else if !strings.Contains(err.Error(), "catalog exceeds 16 bytes") {
+		t.Fatalf("oversize error = %v, want the size-bound error", err)
 	}
 }
 
@@ -160,6 +190,77 @@ func TestPricingPatchMatchesBifrostPerTokenScale(t *testing.T) {
 				t.Errorf("%s = %v still looks like a per-million rate", key, rate)
 			}
 		}
+	}
+}
+
+// TestPricingPatchSkipsNegativeRates pins that a negative per-million rate is
+// dropped field by field, leaving the model's other rates intact.
+func TestPricingPatchSkipsNegativeRates(t *testing.T) {
+	negative, positive := -1.0, 5.0
+	negativeCache, aboveNegative, abovePositive := -0.5, -2.0, 20.0
+	m := modelsDevModel{Cost: modelsDevCost{
+		Input:     &negative,
+		Output:    &positive,
+		CacheRead: &negativeCache,
+		ContextOver200k: &modelsDevRates{
+			Input:  &aboveNegative,
+			Output: &abovePositive,
+		},
+	}}
+	patch := pricingPatch(m)
+
+	for _, key := range []string{
+		"input_cost_per_token",
+		"cache_read_input_token_cost",
+		"input_cost_per_token_above_200k_tokens",
+	} {
+		if _, ok := patch[key]; ok {
+			t.Errorf("negative rate leaked into patch as %s=%v", key, patch[key])
+		}
+	}
+	if got := patch["output_cost_per_token"]; got != 5e-6 {
+		t.Errorf("output_cost_per_token = %v, want 5e-6", got)
+	}
+	if got := patch["output_cost_per_token_above_200k_tokens"]; got != 20e-6 {
+		t.Errorf("output_cost_per_token_above_200k_tokens = %v, want 20e-6", got)
+	}
+}
+
+// TestPricingPatchIgnoresTiers pins the current tier behaviour: the fetcher
+// parses tier thresholds and rates, but pricingPatch converts only the
+// context_over_200k scalar, so a model carrying tiers alone gets no above_*
+// fields. See modelsDevCost for why tiers are not mapped.
+func TestPricingPatchIgnoresTiers(t *testing.T) {
+	var m modelsDevModel
+	err := json.Unmarshal([]byte(`{
+		"id": "tiered",
+		"cost": {
+			"input": 2.5,
+			"output": 10,
+			"tiers": [
+				{"input": 5, "output": 20, "cache_read": 2.5, "tier": {"type": "context", "size": 272000}},
+				{"input": 4, "output": 16, "cache_read": 2, "tier": {"type": "context", "size": 200000}}
+			]
+		}
+	}`), &m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Cost.Tiers) != 2 || m.Cost.Tiers[0].Tier.Size != 272000 || m.Cost.Tiers[1].Tier.Size != 200000 {
+		t.Fatalf("tiers did not parse as expected: %+v", m.Cost.Tiers)
+	}
+	if m.Cost.Tiers[0].Rates.Input == nil || *m.Cost.Tiers[0].Rates.Input != 5 {
+		t.Fatalf("tier rates did not parse as expected: %+v", m.Cost.Tiers[0].Rates)
+	}
+
+	patch := pricingPatch(m)
+	for key := range patch {
+		if strings.Contains(key, "above_") {
+			t.Errorf("tier rate leaked into patch as %s=%v", key, patch[key])
+		}
+	}
+	if got := patch["input_cost_per_token"]; got != 2.5e-6 {
+		t.Errorf("input_cost_per_token = %v, want 2.5e-6", got)
 	}
 }
 
@@ -294,12 +395,52 @@ func TestApplyOverridesSkipsUnchangedOwnedRow(t *testing.T) {
 	}
 }
 
-// recordingLogger captures the plugin's log lines. Only Info and Debug are used by
-// the sync; the embedded logger supplies the rest of schemas.Logger.
+// TestApplyOverridesEmptyDesiredPreservesStoredOverrides pins the empty-desired
+// guard: with no desired rows (catalog not ready, empty upstream payload, no
+// configured provider with models) applyOverrides must not prune the plugin's
+// stored overrides or save anything. Provider removal is unaffected — it is
+// handled earlier by pruneRemovedProviders (see
+// TestSyncOncePrunesRemovedProvidersWhenFetchFails).
+func TestApplyOverridesEmptyDesiredPreservesStoredOverrides(t *testing.T) {
+	patch, err := marshalPatch(map[string]any{"input_cost_per_token": 2.5e-6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := []configstoreTables.TableDatasheetOverride{
+		{ID: overrideID("openai", "gpt-4o", "chat"), Provider: "openai", Model: "gpt-4o", Mode: "chat", PricingPatch: patch},
+		{ID: overrideID("anthropic", "claude", "chat"), Provider: "anthropic", Model: "claude", Mode: "chat", PricingPatch: patch},
+		{ID: "user-uuid", Provider: "openai", Model: "gpt-4o-mini", Mode: "chat", PricingPatch: patch},
+	}
+
+	catalog := &fakeCatalog{}
+	logger := &recordingLogger{Logger: bifrost.NewNoOpLogger()}
+	p := testPlugin(catalog)
+	p.logger = logger
+	created, updated, deleted, failures := p.applyOverrides(context.Background(),
+		map[string]configstoreTables.TableDatasheetOverride{}, stored)
+
+	if created+updated+deleted+failures != 0 {
+		t.Fatalf("empty desired set changed something: created=%d updated=%d deleted=%d failures=%d", created, updated, deleted, failures)
+	}
+	if len(catalog.deleted) != 0 || len(catalog.saved) != 0 {
+		t.Fatalf("stored overrides were not preserved: deleted=%v saved=%v", catalog.deleted, catalog.saved)
+	}
+	if !hasLog(logger.warns, "desired override set is empty") {
+		t.Errorf("missing empty-desired warning; got %v", logger.warns)
+	}
+}
+
+// recordingLogger captures the plugin's log lines. Only Info, Debug and Warn
+// are used by the sync; the embedded logger supplies the rest of schemas.Logger.
 type recordingLogger struct {
 	schemas.Logger
 	infos  []string
 	debugs []string
+	warns  []string
+}
+
+func (l *recordingLogger) Warn(format string, args ...any) {
+	l.warns = append(l.warns, fmt.Sprintf(format, args...))
 }
 
 func (l *recordingLogger) Info(format string, args ...any) {

@@ -345,7 +345,7 @@ func TestExtraRoutingFallbacksAreKept(t *testing.T) {
 
 // liveWithKeys loads providers with their named keys into a live store. The
 // outer map is keyed by provider name, the inner one by key name.
-func liveWithKeys(t *testing.T, providers map[string]map[string]string) *livestore.Store {
+func liveWithKeys(t testing.TB, providers map[string]map[string]string) *livestore.Store {
 	t.Helper()
 	live, err := livestore.New()
 	if err != nil {
@@ -851,6 +851,44 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// BenchmarkVirtualProviderPlanKeyNames pins the key-name resolution cost when
+// many members pin keys of one provider by name.
+func BenchmarkVirtualProviderPlanKeyNames(b *testing.B) {
+	keys := map[string]string{}
+	for i := range 8 {
+		keys["sub-"+string(rune('1'+i))] = "uuid-sub"
+	}
+	live := liveWithKeys(b, map[string]map[string]string{"opencode-go": keys})
+	members := make([]Member, 0, 24)
+	for i := range 24 {
+		members = append(members, Member{
+			Provider: "opencode-go", Model: "flash",
+			KeyName: "sub-" + string(rune('1'+i%8)), Weight: 1,
+		})
+	}
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "named-team", Strategy: StrategyOrdered,
+		Entries: []Entry{{
+			ID: "group", Type: EntryTypeGroup, Name: "opencode", Strategy: StrategyOrdered, Members: members,
+		}},
+	}}}
+	p, err := New(settings, live, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { schemas.UnregisterKnownProvider("named-team") })
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{}}
+	b.ReportAllocs()
+	for b.Loop() {
+		req.ChatRequest.Provider, req.ChatRequest.Model, req.ChatRequest.Fallbacks = "named-team", "flash", nil
+		if err := p.PreRequestHook(ctx, req); err != nil {
+			b.Fatal(err)
+		}
+		ctx.ClearValue(schemas.BifrostContextKeyRoutingEngineLogs)
+	}
 }
 
 func BenchmarkVirtualProviderPlan(b *testing.B) {

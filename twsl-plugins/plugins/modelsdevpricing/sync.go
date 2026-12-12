@@ -222,7 +222,19 @@ func (p *Plugin) desiredOverrides(payload modelsDevPayload) (map[string]configst
 
 // applyOverrides writes desired rows, overwriting a user-owned row on the same
 // target (the configured policy), and prunes only rows this plugin owns.
+//
+// An empty desired set skips pruning (and saving) entirely. Desired is derived
+// from the upstream payload and the live catalog, so it comes back empty when
+// the catalog is not ready yet, the payload carries no usable models, or no
+// configured provider has models — none of which means the stored overrides
+// should be deleted. Removing a provider outright is different: that is
+// decided from the configured providers alone, so pruneRemovedProviders still
+// deletes its rows before the fetch, even when this guard then fires.
 func (p *Plugin) applyOverrides(ctx context.Context, desired map[string]configstoreTables.TableDatasheetOverride, stored []configstoreTables.TableDatasheetOverride) (created, updated, deleted, failures int) {
+	if len(desired) == 0 {
+		p.logger.Warn("models.dev pricing sync: desired override set is empty; leaving %d stored override(s) untouched", len(stored))
+		return 0, 0, 0, 0
+	}
 	byTarget := make(map[string]configstoreTables.TableDatasheetOverride, len(stored))
 	for _, row := range stored {
 		byTarget[targetKey(row)] = row

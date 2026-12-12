@@ -1019,3 +1019,17 @@ func TestRoutingRuleTargetRotationRoundTrip(t *testing.T) {
 	require.NotContains(t, string(cleared.Response.Body()), `"target_rotation"`)
 	require.Equal(t, []string{created.Rule.ID, created.Rule.ID, created.Rule.ID}, manager.reloaded)
 }
+
+// TestRoutingRuleInvalidTargetRotationRejected pins that a target_rotation
+// value other than weighted or ordered is refused at write time, so only a
+// malformed stored row can reach the engine with one.
+func TestRoutingRuleInvalidTargetRotationRejected(t *testing.T) {
+	SetLogger(&mockLogger{})
+	store := setupPricingOverrideHandlerStore(t)
+	handler := &RoutingHandler{configStore: store, manager: &reloadRecordingRoutingManager{}}
+
+	create := newTestRequestCtx(`{"name":"bogus-rotation","target_rotation":"bogus","targets":[{"provider":"openai","model":"gpt-4o-mini","weight":1}]}`)
+	handler.createRoutingRule(create)
+	require.Equal(t, fasthttp.StatusBadRequest, create.Response.StatusCode(), "%s", create.Response.Body())
+	require.Contains(t, string(create.Response.Body()), "target_rotation must be weighted or ordered")
+}

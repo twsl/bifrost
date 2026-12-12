@@ -753,3 +753,68 @@ func TestV1ModelsVirtualProviderFilteredByAccess(t *testing.T) {
 		t.Fatalf("virtual provider models listed to a caller not granted it: %s", ctx.Response.Body())
 	}
 }
+
+// TestV1ModelsPaginatesUpstreamWhenNoVirtualProviders pins the common path:
+// with no virtual providers registered, a paged /v1/models request paginates
+// upstream (the handler passes page_size/page_token through instead of taking
+// the whole catalog and re-paginating the merged list locally).
+func TestV1ModelsPaginatesUpstreamWhenNoVirtualProviders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"object":"list","data":[
+			{"id":"m1","object":"model","owned_by":"openai"},
+			{"id":"m2","object":"model","owned_by":"openai"},
+			{"id":"m3","object":"model","owned_by":"openai"}
+		]}`)
+	}))
+	defer upstream.Close()
+	log := bifrost.NewNoOpLogger()
+	SetLogger(log)
+	config := libtest.FileOnlyGovernance(t, &lib.Config{},
+		map[schemas.ModelProvider]configstore.ProviderConfig{
+			schemas.OpenAI: {
+				NetworkConfig:            &schemas.NetworkConfig{BaseURL: upstream.URL, AllowPrivateNetwork: true},
+				ConcurrencyAndBufferSize: &schemas.ConcurrencyAndBufferSize{Concurrency: 1, BufferSize: 10},
+			},
+		},
+		map[schemas.ModelProvider][]schemas.Key{
+			schemas.OpenAI: {{ID: "openai-key", Models: schemas.WhiteList{"*"}, Value: *schemas.NewSecretVar("k"), Weight: 1}},
+		},
+		nil,
+	)
+	require.Empty(t, config.ModelCatalog.VirtualProviders(), "test setup must have no virtual providers")
+	client, err := bifrost.Init(t.Context(), schemas.BifrostConfig{Account: lib.NewBaseAccount(config), Logger: log})
+	require.NoError(t, err)
+	defer client.Shutdown()
+	h, err := NewInferenceHandler(nil, client, config)
+	require.NoError(t, err)
+
+	list := func(uri string) (ids []string, next string) {
+		t.Helper()
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI(uri)
+		h.listModels(ctx)
+		require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		var resp struct {
+			Data          []schemas.Model `json:"data"`
+			NextPageToken string          `json:"next_page_token"`
+		}
+		require.NoError(t, json.Unmarshal(ctx.Response.Body(), &resp))
+		for _, m := range resp.Data {
+			ids = append(ids, m.ID)
+		}
+		return ids, resp.NextPageToken
+	}
+
+	// The upstream ids are bare model names; the gateway prefixes the provider.
+	first, tok := list("/v1/models?page_size=2")
+	require.Len(t, first, 2, "first page: %v", first)
+	require.NotEmpty(t, tok, "first page must carry a next_page_token")
+
+	second, tok2 := list("/v1/models?page_size=2&page_token=" + tok)
+	require.Len(t, second, 1, "second page must resume, not restart: %v", second)
+	require.Empty(t, tok2)
+	require.NotContains(t, second, first[0])
+	require.NotContains(t, second, first[1])
+}

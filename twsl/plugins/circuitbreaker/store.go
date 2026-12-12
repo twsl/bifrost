@@ -175,8 +175,10 @@ func circuitKey(policyName, keyID string) string {
 	return policyName + "\x00" + keyID
 }
 
-// IsOpen reports whether the named circuit is open right now. The table owns
-// expiry so a concurrent observation cannot delete a freshly opened circuit.
+// IsOpen reports whether the named circuit is open right now. Open stores
+// entries with PutWithTTL, so the table expires them at cooldown end and Get
+// reports them gone; the ExpiresAt check reads the stored state itself, so a
+// concurrent observation cannot delete a freshly opened circuit either way.
 func (s *Store) IsOpen(key string, now time.Time) bool {
 	state, ok := s.circuits.Get(key)
 	if !ok || state == nil {

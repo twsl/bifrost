@@ -15,10 +15,11 @@ import (
 	"github.com/maximhq/bifrost/framework/modelcatalog/datasheet"
 )
 
-const (
-	fetchTimeout    = 60 * time.Second
-	maxCatalogBytes = 50 << 20 // 50 MiB, same bound as the MCP library feed
-)
+const fetchTimeout = 60 * time.Second
+
+// maxCatalogBytes bounds both the HTTP download and the file:// read. It is a
+// var so tests can lower it instead of writing a 50 MiB fixture.
+var maxCatalogBytes = 50 << 20 // 50 MiB, same bound as the MCP library feed
 
 var newHTTPClient = network.NewPrivateNetworkHTTPClient
 
@@ -59,12 +60,23 @@ type modelsDevLimit struct {
 }
 
 type modelsDevCost struct {
-	Input           *float64        `json:"input"`
-	Output          *float64        `json:"output"`
-	CacheRead       *float64        `json:"cache_read"`
-	CacheWrite      *float64        `json:"cache_write"`
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
+
+	// ContextOver200k is the only tiered pricing pricingPatch converts, into
+	// the *_above_200k_tokens fields.
 	ContextOver200k *modelsDevRates `json:"context_over_200k"`
-	Tiers           []modelsDevTier `json:"tiers"`
+
+	// Tiers is parsed but deliberately not converted. Upstream tier sizes span
+	// 32k..512k (with +1 variants) and many have no Bifrost above_* field
+	// (128k has no cache fields, the rest have none at all); a 200k tier merely
+	// duplicates ContextOver200k; and the tier rates may carry cache_write,
+	// which modelsDevRates does not model. Mapping the sizes that do have
+	// fields would need a precedence rule against ContextOver200k that the
+	// payload does not define, so tiers stay unused until that is settled.
+	Tiers []modelsDevTier `json:"tiers"`
 }
 
 type modelsDevRates struct {
@@ -111,9 +123,19 @@ func fetchCatalog(ctx context.Context, rawURL string) (modelsDevPayload, error) 
 
 	var data []byte
 	if parsed.Scheme == "file" {
-		data, err = os.ReadFile(datasheet.FilePathFromURL(parsed))
+		// Same size bound as the HTTP path: a local catalog file is operator
+		// supplied, but an unbounded read would still OOM the gateway.
+		f, err := os.Open(datasheet.FilePathFromURL(parsed))
 		if err != nil {
 			return nil, fmt.Errorf("models.dev: read catalog file: %w", err)
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, int64(maxCatalogBytes)+1))
+		if err != nil {
+			return nil, fmt.Errorf("models.dev: read catalog file: %w", err)
+		}
+		if len(data) > maxCatalogBytes {
+			return nil, fmt.Errorf("models.dev: catalog exceeds %d bytes", maxCatalogBytes)
 		}
 	} else {
 		if err := bifrost.ValidateExternalURL(rawURL, true); err != nil {
@@ -132,7 +154,7 @@ func fetchCatalog(ctx context.Context, rawURL string) (modelsDevPayload, error) 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("models.dev: HTTP %d", resp.StatusCode)
 		}
-		data, err = io.ReadAll(io.LimitReader(resp.Body, maxCatalogBytes+1))
+		data, err = io.ReadAll(io.LimitReader(resp.Body, int64(maxCatalogBytes)+1))
 		if err != nil {
 			return nil, fmt.Errorf("models.dev: read response: %w", err)
 		}

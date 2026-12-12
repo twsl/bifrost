@@ -256,6 +256,86 @@ func TestCircuitBreakerLimitSignalPolicies(t *testing.T) {
 	require.Len(t, manager.configs[0].Policies[0].Condition.Signals, 2)
 }
 
+func auditChangesOf(t *testing.T, ctx *fasthttp.RequestCtx) []configstore.AuditChange {
+	t.Helper()
+	changes, _ := ctx.UserValue(configstore.AuditChangesUserValueKey).([]configstore.AuditChange)
+	require.Len(t, changes, 1)
+	return changes
+}
+
+func TestCircuitBreakerUpdateAuditBeforeDiffersFromAfter(t *testing.T) {
+	h, _, _ := newCircuitBreakerTestHandler(t)
+
+	create := circuitBreakerCtx(testPolicyJSON, "")
+	h.createPolicy(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), string(create.Response.Body()))
+
+	updateBody := `{
+		"name": "azure-spillover",
+		"enabled": false,
+		"primary_provider": "azure",
+		"primary_model": "gpt-4o-ptu",
+		"fallback_provider": "azure",
+		"fallback_model": "gpt-4o-paygo",
+		"condition": {"operator": "AND", "signals": [
+			{"source": "response_header", "header_name": "X-Spill"},
+			{"source": "response_header", "header_name": "X-Region", "header_contains": "east"}
+		]},
+		"default_cooldown": "5m"
+	}`
+	update := circuitBreakerCtx(updateBody, "azure-spillover")
+	h.updatePolicy(update)
+	require.Equal(t, fasthttp.StatusOK, update.Response.StatusCode(), string(update.Response.Body()))
+
+	change := auditChangesOf(t, update)[0]
+	require.Equal(t, "circuit_breaker_policy.updated", change.EventName)
+	require.NotEmpty(t, change.Before)
+	require.NotEmpty(t, change.After)
+	require.NotEqual(t, string(change.Before), string(change.After))
+	var before, after types.CircuitBreakerPolicy
+	require.NoError(t, json.Unmarshal(change.Before, &before))
+	require.NoError(t, json.Unmarshal(change.After, &after))
+	require.True(t, before.Enabled)
+	require.Equal(t, "OR", before.Condition.Operator)
+	require.Len(t, before.Condition.Signals, 1)
+	require.False(t, after.Enabled)
+	require.Equal(t, "AND", after.Condition.Operator)
+	require.Len(t, after.Condition.Signals, 2)
+}
+
+func TestCircuitBreakerDeleteAuditBeforeIsTheDeletedPolicy(t *testing.T) {
+	h, _, _ := newCircuitBreakerTestHandler(t)
+
+	create := circuitBreakerCtx(testPolicyJSON, "")
+	h.createPolicy(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), string(create.Response.Body()))
+
+	second := `{
+		"name": "second-policy",
+		"enabled": true,
+		"primary_provider": "openai",
+		"primary_model": "gpt-4o",
+		"fallback_provider": "openai",
+		"fallback_model": "gpt-4o-mini",
+		"condition": {"operator": "OR", "signals": [{"source": "response_status", "status_min": 500}]},
+		"default_cooldown": "30s"
+	}`
+	createSecond := circuitBreakerCtx(second, "")
+	h.createPolicy(createSecond)
+	require.Equal(t, fasthttp.StatusOK, createSecond.Response.StatusCode(), string(createSecond.Response.Body()))
+
+	deleteCtx := circuitBreakerCtx("", "azure-spillover")
+	h.deletePolicy(deleteCtx)
+	require.Equal(t, fasthttp.StatusOK, deleteCtx.Response.StatusCode(), string(deleteCtx.Response.Body()))
+
+	change := auditChangesOf(t, deleteCtx)[0]
+	require.Equal(t, "circuit_breaker_policy.deleted", change.EventName)
+	require.Empty(t, change.After)
+	var before types.CircuitBreakerPolicy
+	require.NoError(t, json.Unmarshal(change.Before, &before))
+	require.Equal(t, "azure-spillover", before.Name)
+}
+
 func TestCircuitBreakerReloadFailureIsSavedNotApplied(t *testing.T) {
 	h, manager, _ := newCircuitBreakerTestHandler(t)
 	manager.err = errors.New("memory reload failed")

@@ -6960,3 +6960,23 @@ func TestMigrationAddAgentPushConfigSecretStorageColumnBoundsLockWait(t *testing
 	require.Error(t, err)
 	assert.True(t, postgresconn.IsLockNotAvailableError(err), "expected lock_not_available, got: %v", err)
 }
+
+// TestMigrationAddRoutingRuleTargetRotation pins the column migration for
+// routing-rule target rotation: it adds the column to a pre-existing table
+// and is idempotent when the chain runs it again.
+func TestMigrationAddRoutingRuleTargetRotation(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	// A routing_rules table as it exists before the migration.
+	require.NoError(t, db.Exec(`CREATE TABLE routing_rules (id integer PRIMARY KEY)`).Error)
+	require.False(t, db.Migrator().HasColumn(&tables.TableRoutingRule{}, "target_rotation"))
+
+	ctx := context.Background()
+	require.NoError(t, migrationAddRoutingRuleTargetRotation(ctx, db, testMigrationLogger))
+	require.True(t, db.Migrator().HasColumn(&tables.TableRoutingRule{}, "target_rotation"),
+		"migration must add target_rotation")
+
+	// Running it again (migration already recorded) is a no-op success.
+	require.NoError(t, migrationAddRoutingRuleTargetRotation(ctx, db, testMigrationLogger))
+	require.True(t, db.Migrator().HasColumn(&tables.TableRoutingRule{}, "target_rotation"))
+}

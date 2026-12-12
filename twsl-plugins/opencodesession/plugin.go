@@ -3,15 +3,28 @@
 // do not send a conversation identifier, so the plugin derives one from the
 // conversation itself and lets Bifrost's built-in OpenCode provider turn it
 // into the x-opencode-session header on every inference call.
+//
+// The derived value is stored under schemas.BifrostContextKeyOpencodeDerivedSession,
+// never under schemas.BifrostContextKeySessionID: a request session ID activates
+// core session affinity (pinning provider and key), and a merely derived
+// identity must not do that. The OpenCode provider reads the derived key only
+// after the client-sent x-opencode-session header and any explicit request
+// session ID, so caller-supplied identities always win.
+//
+// The derivation anchor is the first system prompt, the first user message,
+// the tool definitions (name, description and parameters, sorted by name) and
+// the model. Two requests that are identical in all of those still derive the
+// same session, by design: without a conversation identifier there is nothing
+// to tell them apart, so they are treated as one conversation.
 package opencodesession
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"hash/fnv"
-	"io"
 	"sort"
-	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/maximhq/bifrost/core/schemas"
 )
@@ -33,7 +46,8 @@ type Config struct {
 	// DisableDerivation stops the plugin from deriving an identity when the
 	// caller sent none. Use this when every client supplies its own session.
 	DisableDerivation bool `json:"disable_derivation,omitempty"`
-	// MaxAnchorLen bounds the first-message text that feeds the hash.
+	// MaxAnchorLen bounds each anchor text (system prompt, first user
+	// message, tool parameters) that feeds the hash.
 	MaxAnchorLen int `json:"max_anchor_len,omitempty"`
 }
 
@@ -54,8 +68,8 @@ func Init(config *Config) (*Plugin, error) {
 	if cfg.Prefix == "" {
 		cfg.Prefix = defaultPrefix
 	}
-	if strings.ContainsAny(cfg.Prefix, "\r\n") {
-		return nil, errors.New("opencode-session: prefix must not contain line breaks")
+	if strings.ContainsFunc(cfg.Prefix, unicode.IsControl) {
+		return nil, errors.New("opencode-session: prefix must not contain control characters")
 	}
 	if cfg.MaxAnchorLen <= 0 {
 		cfg.MaxAnchorLen = defaultMaxAnchorLen
@@ -97,7 +111,9 @@ func (p *Plugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas.Bifros
 	if !ok {
 		return nil
 	}
-	ctx.SetValue(schemas.BifrostContextKeySessionID, session)
+	// Deliberately not BifrostContextKeySessionID: that key activates core
+	// session affinity, and a derived identity must never pin provider or key.
+	ctx.SetValue(schemas.BifrostContextKeyOpencodeDerivedSession, session)
 	return nil
 }
 
@@ -125,10 +141,17 @@ func hasOpencodeFallback(fallbacks []schemas.Fallback) bool {
 	return false
 }
 
-// deriveSession hashes a trim-stable conversation anchor: the first user
-// message, the sorted tool names and the model. Later turns, context trimming
-// and history order do not change the anchor, so a conversation keeps one
-// identity from its first request to its last.
+// deriveSession hashes a trim-stable conversation anchor: the first system
+// prompt, the first user message, the sorted tool definitions and the model.
+// Later turns, context trimming and history order do not change the anchor, so
+// a conversation keeps one identity from its first request to its last. A
+// request with no system or user text still derives from its tools and model.
+//
+// The hash is the first 128 bits of the anchor's SHA-256, hex-encoded: ample
+// collision resistance for a session label, and with the prefix the result
+// stays far below schemas.MaxSessionIDLength. Requests identical in system
+// prompt, first user message, tools and model collide by design — no
+// conversation identifier exists to tell them apart.
 func (p *Plugin) deriveSession(req *schemas.BifrostRequest, model string) (string, bool) {
 	var anchor string
 	switch {
@@ -139,69 +162,140 @@ func (p *Plugin) deriveSession(req *schemas.BifrostRequest, model string) (strin
 	default:
 		return "", false
 	}
-	hash := fnv.New64a()
-	_, _ = io.WriteString(hash, anchor)
-	return p.config.Prefix + strconv.FormatUint(hash.Sum64(), 16), true
+	sum := sha256.Sum256([]byte(anchor))
+	return p.config.Prefix + hex.EncodeToString(sum[:16]), true
 }
 
 func chatAnchor(req *schemas.BifrostChatRequest, model string, maxLen int) string {
-	var builder strings.Builder
+	system := ""
+	for _, message := range req.Input {
+		if message.Role == schemas.ChatMessageRoleSystem || message.Role == schemas.ChatMessageRoleDeveloper {
+			system = string(message.Role) + ":" + truncate(chatMessageText(message), maxLen)
+			break
+		}
+	}
+	firstUser := ""
 	for _, message := range req.Input {
 		if message.Role != schemas.ChatMessageRoleUser {
 			continue
 		}
-		builder.WriteString(string(message.Role))
-		builder.WriteByte(':')
-		builder.WriteString(truncate(chatMessageText(message), maxLen))
+		firstUser = string(message.Role) + ":" + truncate(chatMessageText(message), maxLen)
 		break
 	}
 	var tools []string
 	if req.Params != nil {
 		for _, tool := range req.Params.Tools {
-			switch {
-			case tool.Function != nil && tool.Function.Name != "":
-				tools = append(tools, tool.Function.Name)
-			case tool.Custom != nil && tool.Custom.Name != "":
-				tools = append(tools, tool.Custom.Name)
-			case tool.Name != "":
-				tools = append(tools, tool.Name)
+			if entry, ok := chatToolEntry(tool, maxLen); ok {
+				tools = append(tools, entry)
 			}
 		}
 	}
-	return finishAnchor(builder.String(), tools, model)
+	return finishAnchor(system, firstUser, tools, model)
+}
+
+// chatToolEntry renders one chat tool definition as name, description and
+// parameters JSON, so a change to a description or a parameter schema derives
+// a different session even when the tool names stay the same.
+func chatToolEntry(tool schemas.ChatTool, maxLen int) (string, bool) {
+	switch {
+	case tool.Function != nil && tool.Function.Name != "":
+		entry := tool.Function.Name + "\x00" + stringValue(tool.Function.Description) + "\x00"
+		if tool.Function.Parameters != nil {
+			entry += truncate(string(marshalSorted(tool.Function.Parameters)), maxLen)
+		}
+		return entry, true
+	case tool.Custom != nil && tool.Custom.Name != "":
+		entry := tool.Custom.Name + "\x00" + stringValue(tool.Custom.Description) + "\x00"
+		if tool.Custom.Format != nil {
+			entry += truncate(string(marshalSorted(tool.Custom.Format)), maxLen)
+		}
+		return entry, true
+	case tool.Name != "":
+		return tool.Name + "\x00\x00" + truncate(string(marshalSorted(tool)), maxLen), true
+	default:
+		return "", false
+	}
 }
 
 func responsesAnchor(req *schemas.BifrostResponsesRequest, model string, maxLen int) string {
-	var builder strings.Builder
+	system := ""
+	for _, message := range req.Input {
+		if message.Role == nil {
+			continue
+		}
+		if *message.Role == schemas.ResponsesInputMessageRoleSystem || *message.Role == schemas.ResponsesInputMessageRoleDeveloper {
+			system = string(*message.Role) + ":" + truncate(responsesMessageText(message), maxLen)
+			break
+		}
+	}
+	if system == "" && req.Params != nil && req.Params.Instructions != nil {
+		system = string(schemas.ResponsesInputMessageRoleSystem) + ":" + truncate(*req.Params.Instructions, maxLen)
+	}
+	firstUser := ""
 	for _, message := range req.Input {
 		if message.Role == nil || *message.Role != schemas.ResponsesInputMessageRoleUser {
 			continue
 		}
-		builder.WriteString(string(*message.Role))
-		builder.WriteByte(':')
-		builder.WriteString(truncate(responsesMessageText(message), maxLen))
+		firstUser = string(*message.Role) + ":" + truncate(responsesMessageText(message), maxLen)
 		break
 	}
 	var tools []string
 	if req.Params != nil {
 		for _, tool := range req.Params.Tools {
-			if tool.Name != nil && *tool.Name != "" {
-				tools = append(tools, *tool.Name)
+			if entry, ok := responsesToolEntry(tool, maxLen); ok {
+				tools = append(tools, entry)
 			}
 		}
 	}
-	return finishAnchor(builder.String(), tools, model)
+	return finishAnchor(system, firstUser, tools, model)
 }
 
-func finishAnchor(first string, tools []string, model string) string {
+// responsesToolEntry renders one Responses tool definition as name,
+// description and parameters JSON (or custom format JSON), like chatToolEntry.
+func responsesToolEntry(tool schemas.ResponsesTool, maxLen int) (string, bool) {
+	if tool.Name == nil || *tool.Name == "" {
+		return "", false
+	}
+	entry := *tool.Name + "\x00" + stringValue(tool.Description) + "\x00"
+	switch {
+	case tool.ResponsesToolFunction != nil && tool.ResponsesToolFunction.Parameters != nil:
+		entry += truncate(string(marshalSorted(tool.ResponsesToolFunction.Parameters)), maxLen)
+	case tool.ResponsesToolCustom != nil && tool.ResponsesToolCustom.Format != nil:
+		entry += truncate(string(marshalSorted(tool.ResponsesToolCustom.Format)), maxLen)
+	}
+	return entry, true
+}
+
+func finishAnchor(system string, firstUser string, tools []string, model string) string {
 	sort.Strings(tools)
 	var builder strings.Builder
-	builder.WriteString(first)
+	builder.WriteString("system:")
+	builder.WriteString(system)
+	builder.WriteString("\nuser:")
+	builder.WriteString(firstUser)
 	builder.WriteString("\ntools:")
-	builder.WriteString(strings.Join(tools, ","))
+	builder.WriteString(strings.Join(tools, "\n"))
 	builder.WriteString("\nmodel:")
 	builder.WriteString(model)
 	return builder.String()
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+// marshalSorted renders a tool definition fragment for hashing. A value that
+// fails to marshal contributes nothing rather than failing the derivation; the
+// tool name and description still anchor the entry.
+func marshalSorted(value any) []byte {
+	encoded, err := schemas.MarshalSorted(value)
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 func chatMessageText(message schemas.ChatMessage) string {

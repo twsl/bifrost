@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -241,9 +242,12 @@ func TestLocalRedirect(t *testing.T) {
 // fakeOIDCIssuer serves discovery, JWKS and a token endpoint that returns an
 // ID token for the nonce the login request asked for.
 type fakeOIDCIssuer struct {
-	server *httptest.Server
-	key    *rsa.PrivateKey
-	nonce  string
+	server    *httptest.Server
+	key       *rsa.PrivateKey
+	nonce     string
+	challenge string
+	verifier  string
+	secret    string
 }
 
 func newFakeOIDCIssuer(t *testing.T) *fakeOIDCIssuer {
@@ -271,6 +275,19 @@ func newFakeOIDCIssuer(t *testing.T) *fakeOIDCIssuer {
 		})
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		// The exchange must prove possession of the PKCE verifier whose S256
+		// hash was the challenge, and present the client secret. A mismatch is
+		// a 400 here, which surfaces as a failed login in the test below.
+		if err := r.ParseForm(); err == nil {
+			issuer.verifier = r.Form.Get("code_verifier")
+			issuer.secret = r.Form.Get("client_secret")
+		}
+		sum := sha256.Sum256([]byte(issuer.verifier))
+		if issuer.verifier == "" || base64.RawURLEncoding.EncodeToString(sum[:]) != issuer.challenge || issuer.secret != "secret" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+			return
+		}
 		claims := jwt.MapClaims{
 			"iss": issuer.server.URL, "aud": "client", "sub": "user-1",
 			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
@@ -315,7 +332,9 @@ func TestSSOLoginCallbackFlow(t *testing.T) {
 	state := location.Query().Get("state")
 	require.NotEmpty(t, state)
 	require.Equal(t, "S256", location.Query().Get("code_challenge_method"))
+	require.NotEmpty(t, location.Query().Get("code_challenge"))
 	issuer.nonce = location.Query().Get("nonce")
+	issuer.challenge = location.Query().Get("code_challenge")
 
 	// A state that does not match the cookie is refused before any exchange.
 	bad := ssoCtx("GET", "/api/sso/callback?state=other&code=code-1", "")
@@ -346,11 +365,59 @@ func TestSSOLoginCallbackFlow(t *testing.T) {
 	require.Equal(t, types.RoleAdmin, user.Role)
 	require.Equal(t, "refresh", link.RefreshToken)
 
+	// The token exchange presented the PKCE verifier for the advertised
+	// challenge and the client secret (enforced by the fake issuer above;
+	// asserted here so a silent skip of the check cannot pass).
+	require.Equal(t, "secret", issuer.secret)
+	verifierSum := sha256.Sum256([]byte(issuer.verifier))
+	require.Equal(t, issuer.challenge, base64.RawURLEncoding.EncodeToString(verifierSum[:]))
+
 	// The state is single use.
 	replay := ssoCtx("GET", "/api/sso/callback?state="+state+"&code=code-1", "")
 	replay.Request.Header.SetCookie("bifrost_sso_state", state)
 	h.callback(replay)
 	require.Contains(t, string(replay.Response.Header.Peek("Location")), "sso_error=")
+}
+
+// TestSSOLoginCallbackRefusesDeactivatedUser pins that a deactivated
+// provisioned user gets no dashboard session from a callback, even with a
+// valid IdP response.
+func TestSSOLoginCallbackRefusesDeactivatedUser(t *testing.T) {
+	h, store := newSSOHandlerTest(t)
+	issuer := newFakeOIDCIssuer(t)
+	ctx := context.Background()
+	allowed := true
+	require.NoError(t, editionstore.SetSSOConfig(ctx, store, &types.SSOConfig{
+		Enabled:            true,
+		IssuerURL:          issuer.server.URL,
+		ClientID:           "client",
+		ClientSecret:       "secret",
+		TrustedNetworks:    []string{"127.0.0.1/32"},
+		AutoProvision:      true,
+		AllowPasswordLogin: &allowed,
+	}))
+	user, err := editionstore.UpsertUser(ctx, store, &tables.TableSSOUser{
+		Issuer: issuer.server.URL, Subject: "user-1", Email: "user@example.com", Role: types.RoleMember, Active: true,
+	})
+	require.NoError(t, err)
+	_, err = editionstore.UpdateUser(ctx, store, user.ID, map[string]any{"active": false})
+	require.NoError(t, err)
+
+	start := ssoCtx("GET", "/api/sso/login", "")
+	h.startLogin(start)
+	location, err := url.Parse(string(start.Response.Header.Peek("Location")))
+	require.NoError(t, err)
+	state := location.Query().Get("state")
+	issuer.nonce = location.Query().Get("nonce")
+	issuer.challenge = location.Query().Get("code_challenge")
+
+	callback := ssoCtx("GET", "/api/sso/callback?state="+state+"&code=code-1", "")
+	callback.Request.Header.SetCookie("bifrost_sso_state", state)
+	h.callback(callback)
+	require.Equal(t, fasthttp.StatusFound, callback.Response.StatusCode(), string(callback.Response.Body()))
+	require.Contains(t, string(callback.Response.Header.Peek("Location")), "sso_error=")
+	require.Contains(t, ssoErrorMessage(t, callback), "deactivated")
+	require.Empty(t, string(callback.Response.Header.PeekCookie("token")), "no dashboard session may be issued")
 }
 
 // fakeOAuth2Provider is a plain OAuth 2.0 provider: an authorization endpoint,
