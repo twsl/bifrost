@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "../../core/fixtures/base.fixture";
 
 /** An entry as GET /api/virtual-providers returns it. */
@@ -34,6 +34,15 @@ async function findVirtualProvider(request: APIRequestContext, name: string): Pr
 	return (await listVirtualProviders(request)).find((provider) => provider.name === name);
 }
 
+/** The detail column's header, shared by virtual and regular provider views. */
+async function detailHeaderBox(page: Page) {
+	const header = page.locator('[data-slot="card-header"]:visible');
+	await expect(header).toHaveCount(1);
+	const box = await header.boundingBox();
+	if (!box) throw new Error("detail header has no bounding box");
+	return box;
+}
+
 async function createVirtualProviderViaApi(request: APIRequestContext, name: string): Promise<void> {
 	const response = await request.post("/api/virtual-providers", {
 		data: { name, strategy: "ordered", entries: [] },
@@ -63,6 +72,20 @@ test.describe("Virtual providers", () => {
 		await expect(page.getByTestId(`virtual-provider-item-${name}`)).toBeVisible();
 		await expect(page.getByTestId("virtual-provider-name")).toHaveText(name);
 		await expect(page.getByTestId("virtual-provider-entries-empty")).toBeVisible();
+	});
+
+	test("aligns its detail header with the header other providers use", async ({ page, request }) => {
+		const name = uniqueName("align");
+		await createVirtualProviderViaApi(request, name);
+		await page.goto(`/workspace/providers?provider=${encodeURIComponent(name)}`);
+		const virtualBox = await detailHeaderBox(page);
+
+		await page.getByTestId("provider-item-openai").click();
+		await expect(page.getByTestId("add-key-btn")).toBeVisible();
+		const providerBox = await detailHeaderBox(page);
+
+		expect(Math.abs(virtualBox.x - providerBox.x), "header left edge").toBeLessThanOrEqual(1);
+		expect(Math.abs(virtualBox.y - providerBox.y), "header top edge").toBeLessThanOrEqual(1);
 	});
 
 	test.describe("entries and settings", () => {
