@@ -198,6 +198,45 @@ func TestAddProvider_ReloadsRuntimeEvenWhenModelDiscoveryIsSkipped(t *testing.T)
 	}
 }
 
+// TestAddProvider_RejectsVirtualProviderName pins the reverse shadow guard: a
+// real provider cannot be created under a name a virtual provider already
+// publishes (the virtual-provider API already refuses the forward direction).
+func TestAddProvider_RejectsVirtualProviderName(t *testing.T) {
+	SetLogger(&mockLogger{})
+	lib.SetLogger(&mockLogger{})
+
+	providerManager := &mockProviderManager{}
+	h := &ProviderHandler{
+		config:  libtest.Config(t, map[schemas.ModelProvider]configstore.ProviderConfig{}, nil),
+		manager: providerManager,
+	}
+	catalog, err := modelcatalog.NewTestCatalog(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = catalog.Cleanup() })
+	h.config.ModelCatalog = catalog
+	h.config.ModelCatalog.SetVirtualProviderModels("team", []string{"gpt-4o"})
+
+	body, err := sonic.Marshal(providerCreatePayload{Provider: "team"})
+	if err != nil {
+		t.Fatalf("failed to marshal request body: %v", err)
+	}
+	ctx := newBareRequestCtx()
+	ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+	ctx.Request.SetRequestURI("/api/providers")
+	ctx.Request.SetBody(body)
+
+	h.addProvider(ctx)
+
+	if ctx.Response.StatusCode() != fasthttp.StatusConflict {
+		t.Fatalf("expected 409 for a virtual provider name, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	}
+	if len(providerManager.reloadCalls) != 0 {
+		t.Fatalf("refused provider must not reach the runtime: reloads %v", providerManager.reloadCalls)
+	}
+}
+
 // A custom provider created with no keys (direct-key callers bring their own) must resolve
 // by its "name/model" prefix from creation, and stop resolving once deleted.
 func TestAddProvider_ZeroKeyCustomProviderResolvesByPrefix(t *testing.T) {

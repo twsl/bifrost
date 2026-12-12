@@ -456,6 +456,10 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 		SendError(ctx, fasthttp.StatusBadRequest, "Missing provider")
 		return
 	}
+	if h.providerNameIsVirtual(string(payload.Provider)) {
+		SendError(ctx, fasthttp.StatusConflict, fmt.Sprintf("provider name %q is already used by a virtual provider", payload.Provider))
+		return
+	}
 	if payload.RawRequestResponseMode != nil && !payload.RawRequestResponseMode.IsValid() {
 		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid raw_request_response_mode %q: must be \"all\" or \"errors_only\"", *payload.RawRequestResponseMode))
 		return
@@ -645,11 +649,31 @@ func (h *ProviderHandler) addProvider(ctx *fasthttp.RequestCtx) {
 // including both edited and non-edited fields. Partial updates are not supported.
 // The frontend should send the complete provider configuration.
 // This flow upserts the config
+// providerNameIsVirtual reports whether name is already taken by a virtual
+// provider the model catalog publishes. A real provider created under that
+// name would shadow the virtual one (and the reverse is already refused), so
+// both directions are conflicts.
+func (h *ProviderHandler) providerNameIsVirtual(name string) bool {
+	if h.config == nil || h.config.ModelCatalog == nil {
+		return false
+	}
+	for _, virtual := range h.config.ModelCatalog.VirtualProviders() {
+		if strings.EqualFold(string(virtual), name) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *ProviderHandler) updateProvider(ctx *fasthttp.RequestCtx) {
 	provider, err := getProviderFromCtx(ctx)
 	if err != nil {
 		// If not found, then first we create and then update
 		SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("Invalid provider: %v", err))
+		return
+	}
+	if h.providerNameIsVirtual(string(provider)) {
+		SendError(ctx, fasthttp.StatusConflict, fmt.Sprintf("provider name %q is already used by a virtual provider", string(provider)))
 		return
 	}
 	defer h.lockProvider(provider)() // the upsert path below can create the provider

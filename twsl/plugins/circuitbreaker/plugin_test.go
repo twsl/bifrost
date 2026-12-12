@@ -234,31 +234,160 @@ func TestOpenCircuitRedirectsAndExpires(t *testing.T) {
 	}
 }
 
-func TestSubCircuitOnlyRedirectsTheTrippedKey(t *testing.T) {
+// TestSubCircuitBlocksOnlyTheTrippedKey drives the sequence core runs: the
+// PreRequestHook sees no selected key (core stamps it later, when its worker
+// selects a key), so a single-key sub-circuit cannot redirect there. The
+// stamp comes next, as core would write it, and the per-attempt PreLLMHook
+// is what refuses the tripped key while a healthy key still goes through.
+func TestSubCircuitBlocksOnlyTheTrippedKey(t *testing.T) {
 	policy := testPolicy()
 	policy.PrimaryKeyIDs = []string{"key-a", "key-b"}
 	plugin, store := newTestPlugin(t, policy)
 
-	subKey := circuitKey(policy.Name, "key-a")
-	store.Open(subKey, time.Minute, time.Now())
+	store.Open(circuitKey(policy.Name, "key-a"), time.Minute, time.Now())
 
 	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "azure", Model: "gpt-4o-ptu"}}
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatalf("PreRequestHook: %v", err)
+	}
+	if req.ChatRequest.Model != "gpt-4o-ptu" {
+		t.Fatalf("with no key selected and the shared circuit closed, the primary route should stand, got %s", req.ChatRequest.Model)
+	}
+
+	// Core's worker stamps the key it selected, then the attempt's PreLLMHook runs.
 	ctx.SetValue(schemas.BifrostContextKeySelectedKeyID, "key-a")
+	if _, short, err := plugin.PreLLMHook(ctx, req); err != nil || short == nil || short.Error == nil {
+		t.Fatalf("the tripped key should be refused at PreLLMHook: short=%v err=%v", short, err)
+	} else if short.Error.AllowFallbacks == nil || !*short.Error.AllowFallbacks {
+		t.Fatalf("the refusal should allow core fallbacks: %+v", short.Error)
+	}
+
+	healthyCtx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	healthyCtx.SetValue(schemas.BifrostContextKeySelectedKeyID, "key-b")
+	if _, short, err := plugin.PreLLMHook(healthyCtx, req); err != nil || short != nil {
+		t.Fatalf("the healthy key should pass PreLLMHook: short=%v err=%v", short, err)
+	}
+}
+
+// TestSharedCircuitRedirectsWithoutSelectedKey covers a key-scoped policy
+// whose every key has tripped: PostLLMHook opened the shared circuit, so the
+// PreRequestHook redirects even though no key has been selected yet, and the
+// rotation gate reports the route as cooling for any key.
+func TestSharedCircuitRedirectsWithoutSelectedKey(t *testing.T) {
+	policy := testPolicy()
+	policy.PrimaryKeyIDs = []string{"key-a", "key-b"}
+	plugin, store := newTestPlugin(t, policy)
+
+	trip := func(keyID string) {
+		t.Helper()
+		ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+		ctx.SetValue(attemptRouteKey, attemptRoute{provider: "azure", model: "gpt-4o-ptu"})
+		ctx.SetValue(schemas.BifrostContextKeySelectedKeyID, keyID)
+		ctx.SetValue(schemas.BifrostContextKeyProviderResponseHeaders, map[string]string{"x-ms-is-spilled-over": "true"})
+		if _, _, err := plugin.PostLLMHook(ctx, nil, nil); err != nil {
+			t.Fatalf("PostLLMHook(%s): %v", keyID, err)
+		}
+	}
+	trip("key-a")
+	if store.IsOpen(circuitKey(policy.Name, ""), time.Now()) {
+		t.Fatal("one tripped key must not open the shared circuit")
+	}
+	trip("key-b")
+	if !store.IsOpen(circuitKey(policy.Name, ""), time.Now()) {
+		t.Fatal("every key tripped should open the shared circuit")
+	}
+
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
 	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "azure", Model: "gpt-4o-ptu"}}
 	if err := plugin.PreRequestHook(ctx, req); err != nil {
 		t.Fatalf("PreRequestHook: %v", err)
 	}
 	if req.ChatRequest.Model != "gpt-4o-paygo" {
-		t.Fatalf("key-a should be redirected, got %s", req.ChatRequest.Model)
+		t.Fatalf("the shared circuit should redirect with no key selected, got %s", req.ChatRequest.Model)
 	}
+	primaryReq := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "azure", Model: "gpt-4o-ptu"}}
+	if _, short, err := plugin.PreLLMHook(ctx, primaryReq); err != nil || short == nil || short.Error == nil {
+		t.Fatalf("the shared circuit should refuse the attempt on the primary: short=%v err=%v", short, err)
+	}
+	if got := plugin.Limited(ctx, "azure", "gpt-4o-ptu", "key-a"); got != rotation.LimitCooldown {
+		t.Fatalf("Limited(key-a) = %q, want cooldown from the shared circuit", got)
+	}
+}
 
-	ctx.SetValue(schemas.BifrostContextKeySelectedKeyID, "key-b")
-	req = &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "azure", Model: "gpt-4o-ptu"}}
+// TestPreLLMPoolExcludesTheTrippedKey covers the unpinned pool core actually
+// selects from: at PreLLMHook time no key is stamped yet, so the tripped key
+// is excluded from the request's eligible keys and the attempt goes ahead on
+// a healthy key. When every candidate is tripped, or the only candidate is
+// pinned to the tripped key, the attempt is refused with fallbacks allowed.
+func TestPreLLMPoolExcludesTheTrippedKey(t *testing.T) {
+	policy := testPolicy()
+	policy.PrimaryKeyIDs = []string{"key-a", "key-b"}
+	plugin, store := newTestPlugin(t, policy)
+	if err := plugin.store.live.LoadRecords(t.Context(), []livestore.Record{
+		livestore.Rec(plugin.store.live.Collections.Providers, &registry.Provider{Name: "azure"}),
+		livestore.Rec(plugin.store.live.Collections.ProviderKeys, &registry.ProviderKey{Provider: "azure", Order: 1, Key: schemas.Key{ID: "key-a"}}),
+		livestore.Rec(plugin.store.live.Collections.ProviderKeys, &registry.ProviderKey{Provider: "azure", Order: 2, Key: schemas.Key{ID: "key-b"}}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.Open(circuitKey(policy.Name, "key-a"), time.Minute, time.Now())
+
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: "azure", Model: "gpt-4o-ptu"}}
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
 	if err := plugin.PreRequestHook(ctx, req); err != nil {
 		t.Fatalf("PreRequestHook: %v", err)
 	}
-	if req.ChatRequest.Model != "gpt-4o-ptu" {
-		t.Fatalf("healthy key should stay on the primary, got %s", req.ChatRequest.Model)
+	if _, short, err := plugin.PreLLMHook(ctx, req); err != nil || short != nil {
+		t.Fatalf("a healthy key remains, so the attempt should proceed: short=%v err=%v", short, err)
+	}
+	allowed, restricted := ctx.Value(schemas.BifrostContextKeyGovernanceIncludeOnlyKeys).([]string)
+	if !restricted || len(allowed) != 1 || allowed[0] != "key-b" {
+		t.Fatalf("eligible keys = %v (restricted=%v), want only key-b", allowed, restricted)
+	}
+
+	pinnedCtx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	pinnedCtx.SetFallbackPinnedAPIKeyID("key-a")
+	if _, short, err := plugin.PreLLMHook(pinnedCtx, req); err != nil || short == nil || short.Error == nil {
+		t.Fatalf("a request pinned to the tripped key should be refused: short=%v err=%v", short, err)
+	} else if short.Error.AllowFallbacks == nil || !*short.Error.AllowFallbacks {
+		t.Fatalf("the refusal should allow core fallbacks: %+v", short.Error)
+	}
+
+	store.Open(circuitKey(policy.Name, "key-b"), time.Minute, time.Now())
+	ctx = schemas.NewBifrostContext(context.Background(), time.Time{})
+	if _, short, err := plugin.PreLLMHook(ctx, req); err != nil || short == nil || short.Error == nil {
+		t.Fatalf("with every candidate tripped the attempt should be refused: short=%v err=%v", short, err)
+	}
+}
+
+func TestCooldownForClampsHeaderCooldown(t *testing.T) {
+	policy := testPolicy()
+	policy.CooldownHeader = "Retry-After-Ms"
+	policy.DefaultCooldown = types.CircuitBreakerDuration{Duration: time.Minute}
+
+	cases := []struct {
+		name   string
+		header string
+		want   time.Duration
+	}{
+		{"within the bound", "1000", time.Second},
+		{"exactly at the bound", "86400000", maxHeaderCooldown},
+		{"just over the bound", "86400001", maxHeaderCooldown},
+		{"a hint that would overflow a duration", "9223372036854775807", maxHeaderCooldown},
+		{"not a number", "soon", time.Minute},
+		{"zero", "0", time.Minute},
+		{"negative", "-1000", time.Minute},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cooldownFor(&policy, map[string]string{"retry-after-ms": tc.header}); got != tc.want {
+				t.Fatalf("cooldownFor(%q) = %v, want %v", tc.header, got, tc.want)
+			}
+		})
+	}
+	if got := cooldownFor(&policy, nil); got != time.Minute {
+		t.Fatalf("a missing header should use the policy default, got %v", got)
 	}
 }
 
@@ -301,6 +430,34 @@ func BenchmarkCircuitBreakerLimitSourceClosed(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = plugin.PreRequestHook(ctx, req)
+	}
+}
+
+func BenchmarkCircuitBreakerPreLLMHookKeyScoped(b *testing.B) {
+	policy := testPolicy()
+	policy.PrimaryKeyIDs = []string{"key-a", "key-b"}
+	plugin, store := newTestPlugin(b, policy)
+	store.Open(circuitKey(policy.Name, "key-a"), time.Hour, time.Now())
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{
+		Provider: "azure", Model: "gpt-4o-ptu",
+	}}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		ctx.ClearValue(schemas.BifrostContextKeyGovernanceIncludeOnlyKeys)
+		_, _, _ = plugin.PreLLMHook(ctx, req)
+	}
+}
+
+func BenchmarkCircuitBreakerPreLLMHookNoPolicy(b *testing.B) {
+	plugin, _ := newTestPlugin(b, testPolicy())
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{
+		Provider: "openai", Model: "gpt-4o",
+	}}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = plugin.PreLLMHook(ctx, req)
 	}
 }
 

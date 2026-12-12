@@ -6,7 +6,7 @@ icon: "circle-dollar-to-slot"
 
 ## Overview
 
-The `models-dev-pricing` built-in plugin fetches [models.dev](https://models.dev)'s public model catalog and writes **datasheet entry overrides** for every enabled model it can match. An override replaces the upstream base price for a `(provider, model, mode)` entry; because overrides are re-applied after every datasheet sync, your models.dev prices stay in effect.
+The `models-dev-pricing` plugin (built into the twsl edition) fetches [models.dev](https://models.dev)'s public model catalog and writes **datasheet entry overrides** for every enabled model it can match. An override replaces the upstream base price for a `(provider, model, mode)` entry; because overrides are re-applied after every datasheet sync, your models.dev prices stay in effect. OSS builds do not include the plugin.
 
 The plugin only considers:
 
@@ -15,7 +15,7 @@ The plugin only considers:
 
 Both OpenCode providers are supported: Bifrost's `opencode-zen` matches models.dev's `opencode` catalog, and Bifrost's `opencode-go` matches models.dev's `opencode-go`. Other OpenCode-specific aggregator IDs that have no Bifrost provider are skipped. Image-, audio- and video-only models are skipped because a chat token rate would misprice them.
 
-The plugin is **enabled by default** in every build. To turn it off, add a plugin entry with `"enabled": false`; no entry at all means it runs with the defaults below. It performs no request-path work: its hooks are no-ops and all fetching and writing happens in a background goroutine.
+The plugin is **enabled by default** in every twsl edition build. To turn it off, add a plugin entry with `"enabled": false`; no entry at all means it runs with the defaults below. It performs no request-path work: its hooks are no-ops and all fetching and writing happens in a background goroutine.
 
 Besides the boot sync and the periodic refresh, the plugin re-syncs on demand as soon as the live model catalog changes from an admin action: adding, updating or deleting a provider key, refreshing models for a key or a provider, reloading a provider, and removing a provider all trigger a sync. Newly discovered models are therefore priced right away instead of waiting for the next interval; removing a provider prunes the overrides the plugin created for it, and that pruning runs before the catalog fetch so it still happens when models.dev is unreachable. Repeated changes collapse into one pending sync.
 

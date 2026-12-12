@@ -209,26 +209,33 @@ func (p *Plugin) PreRequestHook(ctx *schemas.BifrostContext, req *schemas.Bifros
 	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
 	ordered := p.plan(ctx, provider, requested)
 	if len(ordered) == 0 {
+		// Nothing rotates: a matched-but-unservable request must not carry
+		// rotating semantics into session affinity or the circuit breaker.
+		ctx.ClearValue(schemas.BifrostContextKeyRoutingTargetRotation)
 		return nil
 	}
 
 	// Keep fallbacks the OSS routing added that the plan does not already name.
+	// The dedupe set is built only when there are existing fallbacks to dedupe
+	// against; the common path (rotation alone) allocates no map.
 	_, _, existing := req.GetRequestFields()
-	seen := make(map[target]struct{}, len(ordered))
-	for _, t := range ordered {
-		seen[t] = struct{}{}
-	}
 	fallbacks := make([]schemas.Fallback, 0, len(ordered)-1+len(existing))
 	for _, t := range ordered[1:] {
 		fallbacks = append(fallbacks, t.fallback())
 	}
-	for _, f := range existing {
-		t := target{provider: f.Provider, model: f.Model, keyID: f.KeyID}
-		if _, duplicate := seen[t]; duplicate {
-			continue
+	if len(existing) > 0 {
+		seen := make(map[target]struct{}, len(ordered)+len(existing))
+		for _, t := range ordered {
+			seen[t] = struct{}{}
 		}
-		seen[t] = struct{}{}
-		fallbacks = append(fallbacks, f)
+		for _, f := range existing {
+			t := target{provider: f.Provider, model: f.Model, keyID: f.KeyID}
+			if _, duplicate := seen[t]; duplicate {
+				continue
+			}
+			seen[t] = struct{}{}
+			fallbacks = append(fallbacks, f)
+		}
 	}
 
 	primary := ordered[0]

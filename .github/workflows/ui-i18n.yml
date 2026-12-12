@@ -41,3 +41,9 @@ jobs:
       - name: Run i18n check
         working-directory: ./ui
         run: bun run i18n:check
+
+      # The deep-equal helper decides whether the governance sheets offer to
+      # save; keep its suite in CI even though this workflow is i18n-scoped.
+      - name: Run deep-equal unit test
+        working-directory: ./ui
+        run: bunx vitest run lib/utils/deepEqual.test.ts

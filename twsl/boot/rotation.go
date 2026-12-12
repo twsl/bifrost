@@ -3,6 +3,7 @@ package boot
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/maximhq/bifrost/core/schemas"
 	"github.com/maximhq/bifrost/plugins/governance"
@@ -68,16 +69,31 @@ func newRotationGroups(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin
 	// A virtual provider must never take the name of a configured provider:
 	// the dashboard API checks this on writes, and config.json seeds need the
 	// same guard so a stored document cannot shadow a real provider either.
+	// A shadowed entry (a real provider created after the virtual one, which
+	// the providers API now also refuses) is dropped with an error log rather
+	// than failing boot: the remaining virtual providers keep working, and
+	// the operator resolves the clash by renaming one side.
 	if cfg.ConfigStore != nil && seed != nil {
 		configured, err := cfg.ConfigStore.GetProvidersConfig(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read provider names: %w", err)
 		}
+		kept := seed.Providers[:0]
 		for _, provider := range seed.Providers {
-			if _, exists := configured[schemas.ModelProvider(provider.Name)]; exists {
-				return nil, fmt.Errorf("virtual provider %q: name is a configured provider", provider.Name)
+			shadowed := false
+			for name := range configured {
+				if strings.EqualFold(string(name), provider.Name) {
+					shadowed = true
+					break
+				}
 			}
+			if shadowed {
+				logger.Error("virtual provider %q: name is a configured provider; dropping it at boot", provider.Name)
+				continue
+			}
+			kept = append(kept, provider)
 		}
+		seed.Providers = kept
 	}
 	if seed == nil {
 		if cfg.ConfigStore == nil {

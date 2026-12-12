@@ -4208,22 +4208,10 @@ func TestRemoveProviderWithoutGovernanceOrCatalog(t *testing.T) {
 	}
 }
 
-// modelsDevPricingCountingPlugin stands in for the models-dev-pricing plugin and counts the
-// on-demand syncs the server asks for.
-type modelsDevPricingCountingPlugin struct {
-	triggers atomic.Int32
-}
-
-func (*modelsDevPricingCountingPlugin) GetName() string { return "models-dev-pricing" }
-
-func (*modelsDevPricingCountingPlugin) Cleanup() error { return nil }
-
-func (p *modelsDevPricingCountingPlugin) Trigger() { p.triggers.Add(1) }
-
-// TestRemoveProviderTriggersModelsDevPricing pins that provider deletion also asks the
-// models-dev-pricing plugin to re-sync, so the overrides it created for that provider are
-// pruned without waiting for the background interval.
-func TestRemoveProviderTriggersModelsDevPricing(t *testing.T) {
+// TestRemoveProviderRunsTheCatalogChangedHook pins that provider deletion runs the edition's
+// catalog-changed hook, so data derived from the catalog, such as pricing overrides, can be
+// pruned without waiting for the next background pass.
+func TestRemoveProviderRunsTheCatalogChangedHook(t *testing.T) {
 	prevLogger := logger
 	logger = noopTestLogger{}
 	defer func() { logger = prevLogger }()
@@ -4246,13 +4234,16 @@ func TestRemoveProviderTriggersModelsDevPricing(t *testing.T) {
 	require.NoError(t, err)
 	defer client.Shutdown()
 
-	plugin := &modelsDevPricingCountingPlugin{}
-	plugins := []schemas.BasePlugin{plugin}
-	cfg.BasePlugins.Store(&plugins)
-	server := &BifrostHTTPServer{Config: cfg, Client: client, Ctx: schemas.NewBifrostContext(context.Background(), time.Time{})}
+	var calls atomic.Int32
+	server := &BifrostHTTPServer{
+		Config:             cfg,
+		Client:             client,
+		Ctx:                schemas.NewBifrostContext(context.Background(), time.Time{}),
+		CatalogChangedHook: func() { calls.Add(1) },
+	}
 	require.NoError(t, cfg.ConfigStore.DeleteProvider(context.Background(), provider))
 	require.NoError(t, server.RemoveProvider(context.Background(), provider))
-	require.Equal(t, int32(1), plugin.triggers.Load(), "expected exactly one models-dev-pricing sync")
+	require.Equal(t, int32(1), calls.Load(), "expected exactly one catalog-changed hook")
 }
 
 // The app directory holds the config and log databases, so a directory Bootstrap

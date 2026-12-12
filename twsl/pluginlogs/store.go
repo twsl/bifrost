@@ -2,6 +2,13 @@
 // by plugins. Built-in plugins receive the transport logger, so lines are
 // attributed by prefix; edition plugins hand their logger to Wrap and every
 // line is attributed to them.
+//
+// Bounds: each plugin keeps at most DefaultLimit (500) lines in a fixed-size
+// ring buffer, and each captured message is truncated to at most
+// MaxMessageBytes (4096) bytes on a rune boundary. One plugin therefore
+// retains at most ~500*4096 bytes of message text plus fixed per-entry
+// overhead, and the plugin count is bounded by the prefixes and plugin names
+// registered with the store. Capture is in-memory only and never persisted.
 package pluginlogs
 
 import (
@@ -10,12 +17,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
 // DefaultLimit is the number of most recent lines kept per plugin.
 const DefaultLimit = 500
+
+// MaxMessageBytes is the maximum number of bytes of a captured message that
+// are retained. Longer messages are truncated on a rune boundary, so a stored
+// message is never longer than this and never ends mid-rune.
+const MaxMessageBytes = 4096
 
 // Entry is one captured log line.
 type Entry struct {
@@ -34,9 +47,68 @@ type prefixRule struct {
 // the lines and the attribution rules, so a read sees a consistent snapshot.
 type Store struct {
 	mu       sync.RWMutex
-	entries  map[string][]Entry
+	entries  map[string]*ringBuffer
 	prefixes []prefixRule
 	limit    int
+}
+
+// ringBuffer is a fixed-size circular buffer of entries. Adding a line at
+// steady state (buffer full) overwrites the oldest entry in O(1); the buffer
+// never grows past its capacity.
+type ringBuffer struct {
+	buf   []Entry
+	head  int // index of the oldest entry when count > 0
+	count int
+}
+
+func newRingBuffer(limit int) *ringBuffer {
+	return &ringBuffer{buf: make([]Entry, limit)}
+}
+
+// add records entry, overwriting the oldest entry when the buffer is full.
+func (r *ringBuffer) add(entry Entry) {
+	if r.count < len(r.buf) {
+		r.buf[(r.head+r.count)%len(r.buf)] = entry
+		r.count++
+		return
+	}
+	r.buf[r.head] = entry
+	r.head++
+	if r.head == len(r.buf) {
+		r.head = 0
+	}
+}
+
+// snapshot returns the entries oldest first. The caller must hold the store
+// lock (read or write).
+func (r *ringBuffer) snapshot() []Entry {
+	out := make([]Entry, r.count)
+	if r.head+r.count <= len(r.buf) {
+		copy(out, r.buf[r.head:r.head+r.count])
+		return out
+	}
+	n := copy(out, r.buf[r.head:])
+	copy(out[n:], r.buf[:r.count-n])
+	return out
+}
+
+// truncateMessage cuts msg to at most MaxMessageBytes bytes, backing off to a
+// rune boundary so the result stays valid UTF-8.
+func truncateMessage(msg string) string {
+	if len(msg) <= MaxMessageBytes {
+		return msg
+	}
+	cut := msg[:MaxMessageBytes]
+	for len(cut) > 0 {
+		r, size := utf8.DecodeLastRuneInString(cut)
+		if r != utf8.RuneError || size > 1 {
+			break
+		}
+		// The cut landed inside a rune (or on an invalid byte): drop the
+		// partial trailing bytes and re-check the new last rune.
+		cut = cut[:len(cut)-size]
+	}
+	return cut
 }
 
 var (
@@ -49,7 +121,7 @@ func New(limit int) *Store {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
-	return &Store{entries: make(map[string][]Entry), limit: limit}
+	return &Store{entries: make(map[string]*ringBuffer), limit: limit}
 }
 
 // Default returns the process-wide store. Configure installs it once at boot.
@@ -79,18 +151,25 @@ func (s *Store) RegisterPrefix(prefix, plugin string) {
 }
 
 // Add records one line for plugin, dropping the oldest lines past the limit.
+// The message is truncated to MaxMessageBytes. At steady state (the plugin's
+// ring buffer is full) the add overwrites the oldest entry in place, so it
+// does not copy the retained lines.
 func (s *Store) Add(plugin, level, message string) {
 	if s == nil || plugin == "" {
 		return
 	}
+	message = truncateMessage(message)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry := Entry{Plugin: plugin, Level: level, Message: message, Timestamp: time.Now()}
-	lines := s.entries[plugin]
-	if len(lines) >= s.limit {
-		lines = append([]Entry(nil), lines[len(lines)-s.limit+1:]...)
+	if s.limit <= 0 {
+		s.limit = DefaultLimit
 	}
-	s.entries[plugin] = append(lines, entry)
+	ring := s.entries[plugin]
+	if ring == nil {
+		ring = newRingBuffer(s.limit)
+		s.entries[plugin] = ring
+	}
+	ring.add(Entry{Plugin: plugin, Level: level, Message: message, Timestamp: time.Now()})
 }
 
 // Snapshot returns a deep copy of the captured lines, oldest first per plugin.
@@ -101,8 +180,8 @@ func (s *Store) Snapshot() map[string][]Entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string][]Entry, len(s.entries))
-	for plugin, lines := range s.entries {
-		out[plugin] = append([]Entry(nil), lines...)
+	for plugin, ring := range s.entries {
+		out[plugin] = ring.snapshot()
 	}
 	return out
 }
@@ -115,8 +194,10 @@ func (s *Store) Plugins() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	names := make([]string, 0, len(s.entries))
-	for name := range s.entries {
-		names = append(names, name)
+	for name, ring := range s.entries {
+		if ring.count > 0 {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	return names
@@ -139,12 +220,37 @@ type captureLogger struct {
 	base   schemas.Logger
 	store  *Store
 	plugin string
+	// lazyStore is set by Wrap when no default store existed at wrap time:
+	// the logger then resolves Default() on each record, so wrapping before
+	// Configure still captures once Configure installs the store. Until
+	// then lines are forwarded but not captured.
+	lazyStore bool
+}
+
+// resolvedStore returns the store this logger captures into, resolving the
+// process-wide default at record time for a lazily wrapped logger.
+func (l *captureLogger) resolvedStore() *Store {
+	if l.store != nil {
+		return l.store
+	}
+	if l.lazyStore {
+		return Default()
+	}
+	return nil
 }
 
 // Wrap returns a logger that forwards to base and captures every line for
 // plugin. Use it for an edition plugin whose logger the edition controls.
+//
+// The process-wide store is bound at wrap time when one is already
+// configured. When Wrap runs before Configure, the logger instead resolves
+// the default store lazily on each record, so it starts capturing as soon as
+// Configure installs one; lines logged before that are forwarded only.
 func Wrap(plugin string, base schemas.Logger) schemas.Logger {
-	return &captureLogger{base: base, store: defaultStore, plugin: plugin}
+	if defaultStore != nil {
+		return &captureLogger{base: base, store: defaultStore, plugin: plugin}
+	}
+	return &captureLogger{base: base, plugin: plugin, lazyStore: true}
 }
 
 // WrapWith returns a logger that captures into the given store. It is the
@@ -160,19 +266,44 @@ func PrefixLogger(base schemas.Logger, store *Store) schemas.Logger {
 	return &captureLogger{base: base, store: store}
 }
 
+// logLevelFatal is the level captured for Fatal calls. schemas defines no
+// fatal constant, and Fatal lines must not be recorded as "error".
+const logLevelFatal schemas.LogLevel = "fatal"
+
+// record captures the line when it is attributable to a plugin.
+//
+// Fast path: with no format args the raw msg is used as-is — attribution is a
+// prefix check on msg itself and the stored message is msg, with no Sprintf
+// at all. That keeps the global transport logger (PrefixLogger) cheap for
+// the overwhelmingly common no-args line that matches no prefix: one prefix
+// scan and no formatting. With args the line must be formatted before its
+// prefix can be checked, because a directive may itself produce the matched
+// prefix; that Sprintf cost is accepted and documented here rather than
+// pre-checked against the raw format string, which could both miss matches
+// and invent them.
 func (l *captureLogger) record(level schemas.LogLevel, msg string, args ...any) {
-	if l.store == nil {
+	store := l.resolvedStore()
+	if store == nil {
+		return
+	}
+	if l.plugin != "" {
+		message := msg
+		if len(args) > 0 {
+			message = fmt.Sprintf(msg, args...)
+		}
+		store.Add(l.plugin, string(level), message)
+		return
+	}
+	if len(args) == 0 {
+		if plugin := store.pluginForMessage(msg); plugin != "" {
+			store.Add(plugin, string(level), msg)
+		}
 		return
 	}
 	message := fmt.Sprintf(msg, args...)
-	plugin := l.plugin
-	if plugin == "" {
-		plugin = l.store.pluginForMessage(message)
+	if plugin := store.pluginForMessage(message); plugin != "" {
+		store.Add(plugin, string(level), message)
 	}
-	if plugin == "" {
-		return
-	}
-	l.store.Add(plugin, string(level), message)
 }
 
 func (l *captureLogger) Debug(msg string, args ...any) {
@@ -204,7 +335,7 @@ func (l *captureLogger) Error(msg string, args ...any) {
 }
 
 func (l *captureLogger) Fatal(msg string, args ...any) {
-	l.record(schemas.LogLevelError, msg, args...)
+	l.record(logLevelFatal, msg, args...)
 	if l.base != nil {
 		l.base.Fatal(msg, args...)
 	}

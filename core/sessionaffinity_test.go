@@ -2598,3 +2598,62 @@ func TestSessionAffinityKeepsThePinnedRotationMember(t *testing.T) {
 		t.Fatalf("rotation chain = %+v, want the previously successful key first", got)
 	}
 }
+
+// With target rotation off, the key a session last used must not be pinned
+// ahead of the route routing proposed: the chain stands exactly as offered.
+func TestSessionAffinityRotationOffDoesNotPinTheBoundKey(t *testing.T) {
+	affinity := testAffinity(newMockKVStore())
+	ctx := sessionCtx("rotation-off-session")
+	// BifrostContextKeyRoutingTargetRotation is deliberately left unset.
+	requested := routeOf("", "virtual-chat")
+	route := routeOf(schemas.OpenAI, "gpt-4o-mini")
+	affinity.Observe(ctx, requested, servedBy(route, "healthy", true))
+
+	first, second := route, route
+	first.KeyID, second.KeyID = "recovered", "healthy"
+	got := affinity.ResolveRoute(ctx, requested, []schemas.Route{first, second})
+	if !slices.Equal(got, []schemas.Route{first, second}) {
+		t.Fatalf("rotation-off chain = %+v, want the offered chain unchanged", got)
+	}
+}
+
+// With target rotation on, a bound key the chain no longer offers is not
+// pinned: the session still follows its bound route member, the first one
+// routing offered for that provider and model.
+func TestSessionAffinityRotationBoundKeyNotInChainDoesNotPin(t *testing.T) {
+	affinity := testAffinity(newMockKVStore())
+	ctx := sessionCtx("rotation-missing-key-session")
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	requested := routeOf("", "virtual-chat")
+	route := routeOf(schemas.OpenAI, "gpt-4o-mini")
+	affinity.Observe(ctx, requested, servedBy(route, "missing-key", true))
+
+	other := routeOf(schemas.Anthropic, "claude-sonnet")
+	first, second := route, route
+	first.KeyID, second.KeyID = "recovered", "healthy"
+	got := affinity.ResolveRoute(ctx, requested, []schemas.Route{other, first, second})
+	if !slices.Equal(got, []schemas.Route{first, other, second}) {
+		t.Fatalf("rotation chain with an absent bound key = %+v, want the bound route member first and no key pin", got)
+	}
+}
+
+// A request that named its provider is never reordered, rotation flag or
+// not: neither the bound route nor the bound key is promoted ahead of the
+// offered chain.
+func TestSessionAffinityNamedProviderSkipsRotationKeyPin(t *testing.T) {
+	affinity := testAffinity(newMockKVStore())
+	ctx := sessionCtx("rotation-named-provider-session")
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	// Bindings are written by a turn that left the provider to routing.
+	bound := routeOf(schemas.OpenAI, "gpt-4o-mini")
+	affinity.Observe(ctx, routeOf("", "virtual-chat"), servedBy(bound, "healthy", true))
+
+	other := routeOf(schemas.Anthropic, "claude-sonnet")
+	first, second := bound, bound
+	first.KeyID, second.KeyID = "recovered", "healthy"
+	chain := []schemas.Route{other, first, second}
+	got := affinity.ResolveRoute(ctx, routeOf(schemas.OpenAI, "virtual-chat"), chain)
+	if !slices.Equal(got, chain) {
+		t.Fatalf("named-provider chain = %+v, want the offered chain unchanged", got)
+	}
+}

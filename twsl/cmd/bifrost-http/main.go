@@ -16,6 +16,7 @@ import (
 
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/handlers"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/profiling"
@@ -77,6 +78,19 @@ func main() {
 		bifrostServer.WithBeforePlugins(edition.BeforePlugins),
 		bifrostServer.WithAfterPlugins(edition.AfterPlugins),
 		bifrostServer.WithRouteRegistrar(edition.RegisterRoutes),
+		// Re-sync the models.dev pricing overrides as soon as an admin action
+		// changes the live catalog, instead of waiting for the background
+		// interval.
+		bifrostServer.WithCatalogChangedHook(edition.TriggerCatalogChanged),
+		// SSO-provisioned sessions are local admins only when their user
+		// holds the admin role; members and viewers are refused the
+		// management API instead of inheriting the password admin's rights.
+		bifrostServer.WithSessionAdminGate(boot.SessionAdminGate(func() configstore.ConfigStore {
+			if server.Config == nil {
+				return nil
+			}
+			return server.Config.ConfigStore
+		})),
 	)
 	if err != nil {
 		logger.Error("failed to bootstrap server: %v", err)

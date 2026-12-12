@@ -46,7 +46,6 @@ import (
 	"github.com/maximhq/bifrost/plugins/compat"
 	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/plugins/logging"
-	"github.com/maximhq/bifrost/plugins/modelsdevpricing"
 	"github.com/maximhq/bifrost/plugins/otel"
 	"github.com/maximhq/bifrost/plugins/routing"
 	"github.com/maximhq/bifrost/plugins/routing/complexity"
@@ -220,6 +219,10 @@ type BifrostHTTPServer struct {
 	// request's own query scope is the only one; set by the enterprise wrapper
 	// before RegisterAPIRoutes, like the reader above.
 	WarpCallerRestrictionResolver warp.CallerRestrictionResolver
+	// CatalogChangedHook runs after an admin action changed the live model
+	// catalog, so an edition can re-sync data derived from it. Nil on OSS.
+	// Set through WithCatalogChangedHook before Bootstrap.
+	CatalogChangedHook func()
 
 	SidekiqRunner *sidekiq.Runner
 	// GovernanceHandler is kept so the expired-key cleanup scheduler can be started and stopped.
@@ -543,24 +546,12 @@ func (s *BifrostHTTPServer) ReloadUserAgentMappings(ctx context.Context) error {
 	return reloader.ReloadUserAgentMappings(ctx)
 }
 
-// modelsDevPricingTrigger is the on-demand sync entrypoint of the models-dev-pricing plugin.
-type modelsDevPricingTrigger interface {
-	Trigger()
-}
-
-// triggerModelsDevPricing asks the models-dev-pricing plugin to re-sync after the live model
-// catalog changed, so a key add or a models refresh prices the models it revealed, and a provider
-// removal prunes the overrides it created for that provider, without waiting for the background
-// interval. It is a no-op when the plugin is disabled.
-func (s *BifrostHTTPServer) triggerModelsDevPricing() {
-	if s.Config == nil {
-		return
+// notifyCatalogChanged tells the edition that the live model catalog changed, so it can re-sync
+// whatever it derives from it. It is a no-op without a hook, as in OSS.
+func (s *BifrostHTTPServer) notifyCatalogChanged() {
+	if s.CatalogChangedHook != nil {
+		s.CatalogChangedHook()
 	}
-	plugin, err := lib.FindPluginAs[modelsDevPricingTrigger](s.Config, modelsdevpricing.PluginName)
-	if err != nil || plugin == nil {
-		return
-	}
-	plugin.Trigger()
 }
 
 // RefreshPrompts brings the named prompts, with their versions, into memory after a write, or drops
@@ -1158,7 +1149,7 @@ func (s *BifrostHTTPServer) ReloadProvider(ctx context.Context, provider schemas
 		s.Config.ModelCatalog.RetainLiveKeys(provider, keep)
 		s.RefreshLiveModelsForProvider(ctx, provider, inMemoryKeys)
 	}
-	s.triggerModelsDevPricing()
+	s.notifyCatalogChanged()
 	return updatedProvider, nil
 }
 
@@ -1177,9 +1168,9 @@ func (s *BifrostHTTPServer) syncIgnoreProviderCost(provider schemas.ModelProvide
 // keys granted it are re-read (see removeRecord). The runtime then stops serving the provider
 // whatever the refresh returned; a failure there is returned as a *lib.SavedNotAppliedError,
 // joined with the refresh's. The catalog's live models, key configs and cost setting for the
-// provider are evicted on every exit, and the models-dev-pricing plugin is asked to re-sync so
-// the overrides it created for the removed provider are pruned. Without the governance plugin
-// the removal stands and its absence is returned.
+// provider are evicted on every exit, and the catalog-changed hook runs so an edition can prune
+// the data it derived from the removed provider. Without the governance plugin the removal stands
+// and its absence is returned.
 func (s *BifrostHTTPServer) RemoveProvider(ctx context.Context, provider schemas.ModelProvider) error {
 	defer func() {
 		if s.Config.ModelCatalog != nil {
@@ -1187,9 +1178,9 @@ func (s *BifrostHTTPServer) RemoveProvider(ctx context.Context, provider schemas
 			s.Config.ModelCatalog.RemoveKeyConfigForProvider(provider)
 			s.Config.ModelCatalog.SetIgnoreProviderCost(provider, false)
 		}
-		// Once the catalog no longer lists the provider, the pricing plugin's sync
-		// prunes its overrides; asking now avoids waiting for the background interval.
-		s.triggerModelsDevPricing()
+		// Once the catalog no longer lists the provider, the edition's hook prunes
+		// what it derived from it; asking now avoids waiting for its next pass.
+		s.notifyCatalogChanged()
 	}()
 	err := s.removeRecord(ctx, livestore.KindProvider, string(provider))
 	if stopErr := s.Client.RemoveProvider(provider); stopErr != nil && !strings.Contains(stopErr.Error(), "not found") {
@@ -1232,7 +1223,7 @@ func (s *BifrostHTTPServer) OnKeyAdded(ctx context.Context, provider schemas.Mod
 		return nil
 	}
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
-	s.triggerModelsDevPricing()
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -1259,7 +1250,7 @@ func (s *BifrostHTTPServer) OnKeyUpdated(ctx context.Context, provider schemas.M
 	if keyEnabled(key) {
 		s.FetchAndStoreLiveForKey(ctx, provider, keyID)
 	}
-	s.triggerModelsDevPricing()
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -1276,7 +1267,7 @@ func (s *BifrostHTTPServer) OnKeyDeleted(ctx context.Context, provider schemas.M
 	keys := s.Config.GetProviderKeys(provider)
 	setKeyConfig(s.Config.ModelCatalog, provider, keys, isKeylessProvider(provider, s.Config))
 	s.Config.ModelCatalog.InvalidateLive(provider, keyID)
-	s.triggerModelsDevPricing()
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -2116,7 +2107,7 @@ func (s *BifrostHTTPServer) RefreshLiveModelsForKey(ctx context.Context, provide
 	defer release()
 
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
-	s.triggerModelsDevPricing()
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -2138,7 +2129,7 @@ func (s *BifrostHTTPServer) RefreshLiveModelsForAllKeys(ctx context.Context, pro
 	defer release()
 
 	s.RefreshLiveModelsForProvider(ctx, provider, keys)
-	s.triggerModelsDevPricing()
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -3641,6 +3632,7 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 
 func (s *BifrostHTTPServer) bootstrap(ctx context.Context, opts bootstrapOptions) error {
 	var err error
+	s.CatalogChangedHook = opts.catalogChanged
 	ctx = context.WithValue(ctx, schemas.BifrostContextKeyRuntimeVersion, s.Version)
 	s.Ctx, s.cancel = schemas.NewBifrostContextWithCancel(ctx)
 	handlers.SetVersion(s.Version)
@@ -3888,6 +3880,9 @@ func (s *BifrostHTTPServer) bootstrap(ctx context.Context, opts bootstrapOptions
 			s.Config.MCPHeadersProvider.SetTempTokenService(s.TempTokens)
 		}
 		s.AuthMiddleware, err = handlers.InitAuthMiddleware(s.Config.ConfigStore, s.Config.ClientSettings(), s.WSTicketStore, s.TempTokens, s.Config.SetupToken)
+		if err == nil && opts.sessionAdminGate != nil {
+			s.AuthMiddleware.SetSessionAdminGate(opts.sessionAdminGate)
+		}
 		if err != nil {
 			s.WSTicketStore.Stop()
 			s.WSTicketStore = nil

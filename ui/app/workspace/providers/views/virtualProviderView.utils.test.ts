@@ -4,6 +4,7 @@ import {
 	buildEntryFromForm,
 	buildProviderUpdate,
 	deploymentCount,
+	deploymentsTitle,
 	deploymentsToRows,
 	entryLabel,
 	entryToFormValues,
@@ -84,6 +85,11 @@ describe("counts", () => {
 	it("counts deployments, treating a missing map as empty", () => {
 		expect(deploymentCount(modelEntry)).toBe(2);
 		expect(deploymentCount(groupEntry)).toBe(0);
+	});
+
+	it("lists deployment mappings for the cell tooltip, empty when none", () => {
+		expect(deploymentsTitle(modelEntry)).toBe("fast → gpt-4o-mini; cheap → gpt-4.1-nano");
+		expect(deploymentsTitle(groupEntry)).toBe("");
 	});
 });
 

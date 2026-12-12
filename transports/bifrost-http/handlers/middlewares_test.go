@@ -7373,6 +7373,86 @@ func assertCookieOriginDecision(t *testing.T, ctx *fasthttp.RequestCtx, reached,
 	}
 }
 
+// TestAuthMiddleware_SessionAdminGate pins the edition session gate seam: a session linked
+// to a provisioned non-admin identity is refused management routes (403) on both the cookie
+// and bearer session paths, a linked admin and an unlinked password session pass, and a gate
+// error fails closed (500 before the handler).
+func TestAuthMiddleware_SessionAdminGate(t *testing.T) {
+	cases := []struct {
+		name string
+		gate SessionAdminGate
+		want int // handler-reaching status expectation: 0 means reached
+	}{
+		{
+			name: "linked member refused",
+			gate: func(string) (bool, bool, error) { return true, false, nil },
+			want: fasthttp.StatusForbidden,
+		},
+		{
+			name: "linked admin passes",
+			gate: func(string) (bool, bool, error) { return true, true, nil },
+			want: 0,
+		},
+		{
+			name: "unlinked password session passes",
+			gate: func(string) (bool, bool, error) { return false, false, nil },
+			want: 0,
+		},
+		{
+			name: "gate error fails closed",
+			gate: func(string) (bool, bool, error) { return false, false, fmt.Errorf("link store down") },
+			want: fasthttp.StatusInternalServerError,
+		},
+	}
+	for _, tc := range cases {
+		for _, via := range []string{"cookie", "bearer"} {
+			t.Run(tc.name+"/"+via, func(t *testing.T) {
+				am := newCookieOriginAuthMiddleware(&cookieOriginSessionStore{})
+				am.SetSessionAdminGate(tc.gate)
+				ctx := &fasthttp.RequestCtx{}
+				ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+				ctx.Request.SetRequestURI("/api/providers")
+				if via == "cookie" {
+					ctx.Request.Header.SetCookie("token", "admin-session")
+				} else {
+					ctx.Request.Header.Set("Authorization", "Bearer admin-session")
+				}
+				reached := false
+				am.APIMiddleware()(func(*fasthttp.RequestCtx) { reached = true })(ctx)
+				if tc.want == 0 {
+					if !reached {
+						t.Fatalf("gate %s via %s: handler not reached, status %d body %s", tc.name, via, ctx.Response.StatusCode(), ctx.Response.Body())
+					}
+					if isAdmin, _ := ctx.UserValue(schemas.IsLocalAdminContextKey).(bool); !isAdmin {
+						t.Fatalf("gate %s via %s: passing session was not marked local admin", tc.name, via)
+					}
+					return
+				}
+				if reached {
+					t.Fatalf("gate %s via %s: refused session reached the handler", tc.name, via)
+				}
+				if ctx.Response.StatusCode() != tc.want {
+					t.Fatalf("gate %s via %s: status %d, want %d (body %s)", tc.name, via, ctx.Response.StatusCode(), tc.want, ctx.Response.Body())
+				}
+			})
+		}
+	}
+
+	// Without a gate installed, a valid session is the password admin as before.
+	t.Run("no gate installed", func(t *testing.T) {
+		am := newCookieOriginAuthMiddleware(&cookieOriginSessionStore{})
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+		ctx.Request.SetRequestURI("/api/providers")
+		ctx.Request.Header.SetCookie("token", "admin-session")
+		reached := false
+		am.APIMiddleware()(func(*fasthttp.RequestCtx) { reached = true })(ctx)
+		if !reached {
+			t.Fatalf("ungated session refused: status %d body %s", ctx.Response.StatusCode(), ctx.Response.Body())
+		}
+	})
+}
+
 // TestAuthMiddleware_CookieSessionBrowserOrigin_APIWrite runs the decision table through the
 // AuthMiddleware cookie branch on every unsafe method the dashboard writes with: POST
 // /api/mcp/client (the route a page uses to register a stdio MCP client), POST

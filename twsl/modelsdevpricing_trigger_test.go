@@ -15,25 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// modelsDevPricingPluginName is the name the models-dev-pricing plugin registers under. The
-// edition test uses a fake plugin so it needs no live models.dev fetch.
-const modelsDevPricingPluginName = "models-dev-pricing"
-
-// triggerRecordingPlugin stands in for the models-dev-pricing plugin and counts the on-demand
-// syncs the server asks for.
-type triggerRecordingPlugin struct {
-	triggers atomic.Int32
-}
-
-// GetName returns the models-dev-pricing plugin name.
-func (p *triggerRecordingPlugin) GetName() string { return modelsDevPricingPluginName }
-
-// Cleanup implements schemas.BasePlugin.
-func (p *triggerRecordingPlugin) Cleanup() error { return nil }
-
-// Trigger is the on-demand sync entrypoint the server calls.
-func (p *triggerRecordingPlugin) Trigger() { p.triggers.Add(1) }
-
 func newModelCatalog(t *testing.T) *modelcatalog.ModelCatalog {
 	t.Helper()
 	catalog, err := modelcatalog.NewTestCatalog(nil)
@@ -42,10 +23,11 @@ func newModelCatalog(t *testing.T) *modelcatalog.ModelCatalog {
 	return catalog
 }
 
-// newTriggerFixtureServer returns a server holding plugin as its models-dev-pricing plugin over a
-// custom provider whose list-models is disabled, so discovery never reaches the network and the
-// only observable effect of each admin action is the sync trigger.
-func newTriggerFixtureServer(t *testing.T, plugin schemas.BasePlugin) *bifrostServer.BifrostHTTPServer {
+// newTriggerFixtureServer returns a server whose catalog-changed hook is the
+// edition's pricing-sync trigger, over a custom provider whose list-models is
+// disabled, so discovery never reaches the network and the only observable
+// effect of each admin action is the trigger.
+func newTriggerFixtureServer(t *testing.T, hook func()) *bifrostServer.BifrostHTTPServer {
 	t.Helper()
 	cfg := libtest.FileOnly(t, &lib.Config{
 		ModelCatalog: newModelCatalog(t),
@@ -59,17 +41,14 @@ func newTriggerFixtureServer(t *testing.T, plugin schemas.BasePlugin) *bifrostSe
 	}, map[schemas.ModelProvider][]schemas.Key{
 		"custom-provider": {{ID: "key-1", Value: *schemas.NewSecretVar("sk-test"), Models: schemas.WhiteList{"*"}, Weight: 1}},
 	})
-	if plugin != nil {
-		plugins := []schemas.BasePlugin{plugin}
-		cfg.BasePlugins.Store(&plugins)
-	}
-	return &bifrostServer.BifrostHTTPServer{Config: cfg, Client: &bifrost.Bifrost{}}
+	return &bifrostServer.BifrostHTTPServer{Config: cfg, Client: &bifrost.Bifrost{}, CatalogChangedHook: hook}
 }
 
-// TestModelCatalogChangesTriggerModelsDevPricing pins that every admin action that changes the
-// live model catalog asks the models-dev-pricing plugin to re-sync at once, instead of leaving the
-// new models unpriced until the background interval.
-func TestModelCatalogChangesTriggerModelsDevPricing(t *testing.T) {
+// TestModelCatalogChangesRunTheCatalogChangedHook pins that every admin action
+// that changes the live model catalog runs the edition's catalog-changed hook,
+// so the pricing sync runs at once instead of leaving new models unpriced until
+// the background interval.
+func TestModelCatalogChangesRunTheCatalogChangedHook(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name string
@@ -108,17 +87,17 @@ func TestModelCatalogChangesTriggerModelsDevPricing(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			plugin := &triggerRecordingPlugin{}
-			tt.act(t, newTriggerFixtureServer(t, plugin))
-			require.Equal(t, int32(1), plugin.triggers.Load(), "expected exactly one models-dev-pricing sync")
+			var calls atomic.Int32
+			tt.act(t, newTriggerFixtureServer(t, func() { calls.Add(1) }))
+			require.Equal(t, int32(1), calls.Load(), "expected exactly one catalog-changed hook")
 		})
 	}
 }
 
-// TestReloadProviderTriggersModelsDevPricing pins the provider create/update path: ReloadProvider
-// refreshes model discovery, so it must ask the models-dev-pricing plugin to re-sync too.
-func TestReloadProviderTriggersModelsDevPricing(t *testing.T) {
-	plugin := &triggerRecordingPlugin{}
+// TestReloadProviderRunsTheCatalogChangedHook pins the provider create/update
+// path: ReloadProvider refreshes model discovery, so it runs the hook too.
+func TestReloadProviderRunsTheCatalogChangedHook(t *testing.T) {
+	var calls atomic.Int32
 	cfg := libtest.WithProviders(t, &lib.Config{
 		ModelCatalog: newModelCatalog(t),
 	}, map[schemas.ModelProvider]configstore.ProviderConfig{
@@ -131,22 +110,21 @@ func TestReloadProviderTriggersModelsDevPricing(t *testing.T) {
 	}, map[schemas.ModelProvider][]schemas.Key{
 		"custom-provider": {{ID: "key-1", Value: *schemas.NewSecretVar("sk-test"), Models: schemas.WhiteList{"*"}, Weight: 1}},
 	})
-	plugins := []schemas.BasePlugin{plugin}
-	cfg.BasePlugins.Store(&plugins)
 	server := &bifrostServer.BifrostHTTPServer{
-		Ctx:    schemas.NewBifrostContext(context.Background(), schemas.NoDeadline),
-		Client: &bifrost.Bifrost{},
-		Config: cfg,
+		Ctx:                schemas.NewBifrostContext(context.Background(), schemas.NoDeadline),
+		Client:             &bifrost.Bifrost{},
+		Config:             cfg,
+		CatalogChangedHook: func() { calls.Add(1) },
 	}
 
 	_, err := server.ReloadProvider(context.Background(), "custom-provider", false)
 	require.NoError(t, err)
-	require.Equal(t, int32(1), plugin.triggers.Load(), "expected exactly one models-dev-pricing sync")
+	require.Equal(t, int32(1), calls.Load(), "expected exactly one catalog-changed hook")
 }
 
-// TestTriggerModelsDevPricingWithoutPluginIsNoOp pins that the trigger is safe when the plugin is
-// disabled or absent, which is the default in most deployments.
-func TestTriggerModelsDevPricingWithoutPluginIsNoOp(t *testing.T) {
+// TestCatalogChangedHookWithoutHookIsNoOp pins that the catalog-changed notify
+// is safe when no edition installed a hook, which is the OSS default.
+func TestCatalogChangedHookWithoutHookIsNoOp(t *testing.T) {
 	server := newTriggerFixtureServer(t, nil)
 	require.NoError(t, server.OnKeyAdded(context.Background(), "custom-provider", schemas.Key{ID: "key-2"}))
 }

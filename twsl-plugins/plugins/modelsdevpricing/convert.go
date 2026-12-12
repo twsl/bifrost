@@ -2,6 +2,7 @@ package modelsdevpricing
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 
@@ -16,9 +17,10 @@ const tokensPerMillion = 1_000_000
 
 // perToken converts models.dev's per-million-token rate into Bifrost's
 // per-token rate. It only ever touches cost fields; limits pass through as
-// integers.
+// integers. A negative or non-finite rate is skipped (nil) rather than written
+// into a patch.
 func perToken(rate *float64) *float64 {
-	if rate == nil {
+	if rate == nil || *rate < 0 || math.IsNaN(*rate) || math.IsInf(*rate, 0) {
 		return nil
 	}
 	v := *rate / tokensPerMillion
@@ -27,6 +29,8 @@ func perToken(rate *float64) *float64 {
 
 // pricingPatch converts a models.dev model into a datasheet pricing merge
 // patch. It is a pure transformation: no I/O, no logging, no shared state.
+// Tiered rates come only from context_over_200k; m.Cost.Tiers is parsed by
+// the fetcher but intentionally not converted here (see modelsDevCost).
 func pricingPatch(m modelsDevModel) map[string]any {
 	patch := make(map[string]any, 8)
 	if v := perToken(m.Cost.Input); v != nil {

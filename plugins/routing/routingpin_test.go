@@ -677,3 +677,79 @@ func BenchmarkWarnFallbacksOutsideAccess(b *testing.B) {
 		plugin.warnFallbacksOutsideAccess(ctx, schemas.RoutingEngineRoutingRule, "Rule", "rule", fallbacks)
 	}
 }
+
+// TestApplyRoutingRules_RotationSkippedForUnsupportedRequestTypes pins that a
+// rotating rule is skipped whole on request types core cannot replay against
+// another provider: realtime and websocket-responses requests keep their
+// offered provider and model, the skip is on the routing trail, and the same
+// rule rotates a chat request.
+func TestApplyRoutingRules_RotationSkippedForUnsupportedRequestTypes(t *testing.T) {
+	store, err := rules.NewTestRules(context.Background(), t.TempDir(), rules.NewMockLogger())
+	require.NoError(t, err)
+	t.Cleanup(store.Close)
+	require.NoError(t, store.Put(context.Background(), &configstoreTables.TableRoutingRule{
+		ID:             "rotation-1",
+		Name:           "Rotation Rule",
+		CelExpression:  "model == 'gpt-4o'",
+		TargetRotation: configstoreTables.RoutingRotationOrdered,
+		Targets: []configstoreTables.TableRoutingTarget{
+			{Provider: bifrost.Ptr("openai"), Model: bifrost.Ptr("gpt-4o-mini"), KeyID: bifrost.Ptr("key-a"), Weight: 1},
+			{Provider: bifrost.Ptr("anthropic"), Model: bifrost.Ptr("claude-sonnet"), KeyID: bifrost.Ptr("key-b"), Weight: 0.5},
+		},
+		Enabled:  bifrost.Ptr(true),
+		Scope:    "global",
+		Priority: 0,
+	}))
+	plugin, err := InitFromStore(context.Background(), nil, rules.NewMockLogger(), nil, store.Store, NewMockGovernance())
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name        string
+		requestType schemas.RequestType
+		wantSkip    bool
+	}{
+		{"chat rotates", schemas.ChatCompletionRequest, false},
+		{"realtime is skipped", schemas.RealtimeRequest, true},
+		{"websocket responses is skipped", schemas.WebSocketResponsesRequest, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &schemas.BifrostRequest{RequestType: tc.requestType}
+			if tc.requestType == schemas.ChatCompletionRequest {
+				req.ChatRequest = &schemas.BifrostChatRequest{Provider: schemas.OpenAI, Model: "gpt-4o"}
+			} else {
+				req.ResponsesRequest = &schemas.BifrostResponsesRequest{Provider: schemas.OpenAI, Model: "gpt-4o"}
+			}
+			ctx := schemas.NewBifrostContext(context.Background(), time.Now())
+			decision, err := plugin.applyRoutingRules(ctx, req, rules.GovernanceScope{})
+			require.NoError(t, err)
+
+			provider, model, fallbacks := req.GetRequestFields()
+			if tc.wantSkip {
+				assert.Nil(t, decision, "a rotating rule must not decide a %s request", tc.requestType)
+				assert.Equal(t, schemas.OpenAI, provider)
+				assert.Equal(t, "gpt-4o", model)
+				assert.Empty(t, fallbacks)
+				rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool)
+				assert.False(t, rotating)
+				wantLog := "target rotation disabled for " + string(tc.requestType) + ", rule Rotation Rule skipped"
+				logged := false
+				for _, entry := range ctx.GetRoutingEngineLogs() {
+					if entry.Level == schemas.LogLevelWarn && strings.Contains(entry.Message, wantLog) {
+						logged = true
+					}
+				}
+				assert.True(t, logged, "the trail must say the rotation rule was skipped: %v", ctx.GetRoutingEngineLogs())
+				return
+			}
+
+			require.NotNil(t, decision)
+			assert.True(t, decision.TargetRotation)
+			assert.Equal(t, schemas.OpenAI, provider)
+			assert.Equal(t, "gpt-4o-mini", model)
+			require.Len(t, fallbacks, 1)
+			assert.Equal(t, schemas.Anthropic, fallbacks[0].Provider)
+			assert.Equal(t, "claude-sonnet", fallbacks[0].Model)
+			assert.Equal(t, "key-b", fallbacks[0].KeyID)
+		})
+	}
+}

@@ -52,6 +52,13 @@ export function deploymentCount(entry: VirtualProviderEntry): number {
 	return Object.keys(entry.deployments ?? {}).length;
 }
 
+/** The entry's deployment mappings as "requested → upstream" pairs, for a cell tooltip. */
+export function deploymentsTitle(entry: VirtualProviderEntry): string {
+	return Object.entries(entry.deployments ?? {})
+		.map(([requested, upstream]) => `${requested} → ${upstream}`)
+		.join("; ");
+}
+
 /** Weights only pick the order when the provider is weighted; ordered providers ignore them. */
 export function showWeightColumn(strategy: VirtualProviderStrategy): boolean {
 	return strategy === "weighted";

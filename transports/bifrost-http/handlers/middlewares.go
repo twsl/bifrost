@@ -1858,6 +1858,51 @@ type AuthMiddleware struct {
 	// instance is reachable over the network.
 	bootstrapToken atomic.Pointer[string]
 	setupToken     atomic.Pointer[string] // the configured setup token, kept for the life of the process
+	// sessionAdminGate, when set by an edition at boot, decides whether a
+	// validated dashboard session may act as a local admin. It stores a
+	// SessionAdminGate; unset in OSS builds, where every valid session is
+	// the password admin.
+	sessionAdminGate atomic.Value
+}
+
+// SessionAdminGate reports whether the dashboard session behind token is
+// linked to a provisioned (non-password) identity, and whether that identity
+// holds the admin role. linked=false means an ordinary password session (or
+// no link): the caller keeps today's behaviour. linked=true with admin=false
+// is refused management routes. An error fails closed.
+type SessionAdminGate func(token string) (linked bool, admin bool, err error)
+
+// SetSessionAdminGate installs the edition's session gate. Call it once at
+// boot, before the middleware serves traffic.
+func (m *AuthMiddleware) SetSessionAdminGate(gate SessionAdminGate) {
+	if gate != nil {
+		m.sessionAdminGate.Store(gate)
+	}
+}
+
+func (m *AuthMiddleware) loadSessionAdminGate() SessionAdminGate {
+	gate, _ := m.sessionAdminGate.Load().(SessionAdminGate)
+	return gate
+}
+
+// gateSession applies the session admin gate to a validated session token.
+// It answers false (and writes the refusal) when a linked non-admin session
+// presents itself, or when the gate itself fails.
+func (m *AuthMiddleware) gateSession(ctx *fasthttp.RequestCtx, token string) bool {
+	gate := m.loadSessionAdminGate()
+	if gate == nil {
+		return true
+	}
+	linked, admin, err := gate(token)
+	if err != nil {
+		SendError(ctx, fasthttp.StatusInternalServerError, "failed to verify session permissions")
+		return false
+	}
+	if linked && !admin {
+		SendError(ctx, fasthttp.StatusForbidden, "This action requires the admin role")
+		return false
+	}
+	return true
 }
 
 // InitAuthMiddleware initializes the auth middleware. clientSettings is the client settings in
@@ -2699,6 +2744,9 @@ func (m *AuthMiddleware) middleware(shouldSkip func(*configstore.AuthConfig, str
 						return
 					}
 					ctx.SetUserValue(schemas.BifrostContextKeySessionToken, cookieToken)
+					if !m.gateSession(ctx, cookieToken) {
+						return
+					}
 					ctx.SetUserValue(schemas.IsLocalAdminContextKey, true)
 					next(ctx)
 					return
@@ -2796,6 +2844,9 @@ func (m *AuthMiddleware) middleware(shouldSkip func(*configstore.AuthConfig, str
 				}
 				// setting up session in the request
 				ctx.SetUserValue(schemas.BifrostContextKeySessionToken, token)
+				if !m.gateSession(ctx, token) {
+					return
+				}
 				ctx.SetUserValue(schemas.IsLocalAdminContextKey, true)
 				// Continue with the next handler
 				next(ctx)

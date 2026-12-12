@@ -5,6 +5,7 @@ import (
 
 	"github.com/fasthttp/router"
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/maximhq/bifrost/transports/v2/bifrost-http/handlers"
 )
 
 // RouteRegistrar adds a downstream edition's routes to the gateway router. It
@@ -15,10 +16,12 @@ import (
 type RouteRegistrar func(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware)
 
 type bootstrapOptions struct {
-	managers        Managers
-	beforePlugins   func(context.Context, *BifrostHTTPServer) error
-	afterPlugins    func(context.Context, *BifrostHTTPServer) error
-	routeRegistrars []RouteRegistrar
+	managers         Managers
+	beforePlugins    func(context.Context, *BifrostHTTPServer) error
+	afterPlugins     func(context.Context, *BifrostHTTPServer) error
+	routeRegistrars  []RouteRegistrar
+	sessionAdminGate handlers.SessionAdminGate
+	catalogChanged   func()
 }
 
 // BootstrapOption customises boot for a downstream edition. The OSS Bootstrap
@@ -48,6 +51,23 @@ func WithAfterPlugins(f func(context.Context, *BifrostHTTPServer) error) Bootstr
 // be given more than once; registrars run in the order they were passed.
 func WithRouteRegistrar(r RouteRegistrar) BootstrapOption {
 	return func(opts *bootstrapOptions) { opts.routeRegistrars = append(opts.routeRegistrars, r) }
+}
+
+// WithSessionAdminGate installs an edition's gate over dashboard sessions on
+// the auth middleware: a session linked to a provisioned non-admin identity
+// is refused management routes instead of acting as the local admin. Without
+// it, every valid session is the password admin, as in OSS.
+func WithSessionAdminGate(gate handlers.SessionAdminGate) BootstrapOption {
+	return func(opts *bootstrapOptions) { opts.sessionAdminGate = gate }
+}
+
+// WithCatalogChangedHook runs hook after an admin action changed the live model
+// catalog: a key was added, updated or deleted, models were refreshed for a key
+// or a provider, or a provider was reloaded or removed. Downstream editions use
+// it to re-sync data derived from the catalog, such as pricing overrides.
+// Without it the hook is never called, as in OSS.
+func WithCatalogChangedHook(hook func()) BootstrapOption {
+	return func(opts *bootstrapOptions) { opts.catalogChanged = hook }
 }
 
 // BootstrapWith runs boot with edition options. Bootstrap remains the OSS path:
