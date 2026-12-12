@@ -186,6 +186,25 @@ test.describe("Virtual providers", () => {
 			expect(saved?.strategy).toBe("ordered");
 		});
 
+		test("saves the round-robin, weighted-round-robin and fill-first strategies", async ({ page, request }) => {
+			const cases = [
+				["round-robin", "Round robin"],
+				["weighted-round-robin", "Weighted round robin"],
+				["fill-first", "Fill first"],
+			] as const;
+			for (const [strategy, label] of cases) {
+				await page.getByTestId("virtual-provider-settings-btn").click();
+				await expect(page.getByTestId("virtual-provider-settings-sheet")).toBeVisible();
+				await page.getByTestId("virtual-provider-strategy-select").click();
+				await page.getByTestId(`virtual-provider-strategy-${strategy}`).click();
+				await page.getByTestId("virtual-provider-settings-save-btn").click();
+				await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
+				await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText(label);
+				const saved = await findVirtualProvider(request, providerName);
+				expect(saved?.strategy).toBe(strategy);
+			}
+		});
+
 		test("persists a deployment mapping on a model entry", async ({ page, request }) => {
 			await page.getByTestId("virtual-provider-add-btn").click();
 			await page.getByTestId("virtual-provider-add-model").click();

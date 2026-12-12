@@ -29,6 +29,15 @@ const (
 	StrategyWeighted = "weighted"
 	// StrategyOrdered walks the list exactly as it is stored; weights are ignored.
 	StrategyOrdered = "ordered"
+	// StrategyRoundRobin picks the successor of the last primary on every
+	// request, so eligible targets take turns. The cursor is node-local.
+	StrategyRoundRobin = "round-robin"
+	// StrategyWeightedRoundRobin picks the target with the highest accumulated
+	// smooth-weighted credit, proportional to weight without a random draw.
+	StrategyWeightedRoundRobin = "weighted-round-robin"
+	// StrategyFillFirst keeps using the first available target until a limit
+	// takes it out of rotation, then moves to the next. Weights are ignored.
+	StrategyFillFirst = "fill-first"
 )
 
 const (
@@ -194,10 +203,22 @@ func validateStrategy(strategy *string) error {
 	if *strategy == "" {
 		*strategy = StrategyOrdered
 	}
-	if *strategy != StrategyWeighted && *strategy != StrategyOrdered {
-		return fmt.Errorf("strategy must be weighted or ordered")
+	// Accept the short spellings CLIProxyAPI accepts and store the canonical
+	// name, so two documents that mean the same strategy compare equal.
+	switch strings.ToLower(strings.TrimSpace(*strategy)) {
+	case "roundrobin", "rr":
+		*strategy = StrategyRoundRobin
+	case "weightedroundrobin", "wrr":
+		*strategy = StrategyWeightedRoundRobin
+	case "fillfirst", "ff":
+		*strategy = StrategyFillFirst
 	}
-	return nil
+	switch *strategy {
+	case StrategyWeighted, StrategyOrdered, StrategyRoundRobin, StrategyWeightedRoundRobin, StrategyFillFirst:
+		return nil
+	default:
+		return fmt.Errorf("strategy must be ordered, weighted, round-robin, weighted-round-robin or fill-first")
+	}
 }
 
 func validateEntries(provider *VirtualProvider) error {

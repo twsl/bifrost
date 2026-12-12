@@ -19,13 +19,17 @@ func (g fakeGate) Limited(_ *schemas.BifrostContext, provider schemas.ModelProvi
 }
 
 func limitPlugin(t *testing.T, strategy string, gate Gate, entries ...Entry) *Plugin {
+	return limitPluginWithName(t, "limited-team", strategy, gate, entries...)
+}
+
+func limitPluginWithName(t testing.TB, name, strategy string, gate Gate, entries ...Entry) *Plugin {
 	t.Helper()
 	live := liveWithKeys(t, map[string]map[string]string{"pooled": {"one": "k1", "two": "k2"}})
-	p, err := New(Settings{Providers: []VirtualProvider{{Name: "limited-team", Strategy: strategy, Entries: entries}}}, live, nil)
+	p, err := New(Settings{Providers: []VirtualProvider{{Name: name, Strategy: strategy, Entries: entries}}}, live, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { schemas.UnregisterKnownProvider("limited-team") })
+	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider(name)) })
 	p.SetGates(gate)
 	return p
 }

@@ -1,4 +1,4 @@
-export type VirtualProviderStrategy = "weighted" | "ordered";
+export type VirtualProviderStrategy = "weighted" | "ordered" | "round-robin" | "weighted-round-robin" | "fill-first";
 
 export type VirtualProviderEntryType = "model" | "group";
 

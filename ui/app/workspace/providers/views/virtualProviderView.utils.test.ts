@@ -15,7 +15,10 @@ import {
 	reorderMembers,
 	rowsToDeployments,
 	showWeightColumn,
+	strategyHintKey,
+	strategyLabelKey,
 	upsertEntry,
+	virtualProviderStrategies,
 } from "./virtualProviderView.utils";
 
 const modelEntry: VirtualProviderEntry = {
@@ -94,14 +97,30 @@ describe("counts", () => {
 });
 
 describe("strategy-dependent controls", () => {
-	it("shows weights only for weighted providers", () => {
+	it("shows weights only for the weighted strategies", () => {
 		expect(showWeightColumn("weighted")).toBe(true);
+		expect(showWeightColumn("weighted-round-robin")).toBe(true);
 		expect(showWeightColumn("ordered")).toBe(false);
+		expect(showWeightColumn("round-robin")).toBe(false);
+		expect(showWeightColumn("fill-first")).toBe(false);
 	});
 
-	it("allows reordering only for ordered providers", () => {
+	it("allows reordering only for the strategies that use list order", () => {
 		expect(isEntryReorderable("ordered")).toBe(true);
+		expect(isEntryReorderable("fill-first")).toBe(true);
 		expect(isEntryReorderable("weighted")).toBe(false);
+		expect(isEntryReorderable("round-robin")).toBe(false);
+		expect(isEntryReorderable("weighted-round-robin")).toBe(false);
+	});
+
+	it("labels and hints every strategy the API accepts", () => {
+		expect(virtualProviderStrategies).toHaveLength(5);
+		for (const strategy of virtualProviderStrategies) {
+			expect(strategyLabelKey(strategy)).toContain("strategy");
+			expect(strategyHintKey(strategy)).toContain("Hint");
+		}
+		expect(strategyLabelKey("round-robin")).toBe("virtualProviders.strategyRoundRobin");
+		expect(strategyHintKey("fill-first")).toBe("virtualProviders.strategyFillFirstHint");
 	});
 });
 

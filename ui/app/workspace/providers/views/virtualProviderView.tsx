@@ -43,6 +43,7 @@ import {
 	removeEntry,
 	reorderEntries,
 	showWeightColumn,
+	strategyLabelKey,
 } from "./virtualProviderView.utils";
 
 /** The entry sheet to show: adding a new entry of a kind, or editing one. Null when closed. */
@@ -176,7 +177,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 						<Waypoints className="h-4 w-4" />
 						<span data-testid="virtual-provider-name">{provider.name}</span>
 						<Badge variant="secondary" data-testid="virtual-provider-strategy-badge">
-							{provider.strategy === "weighted" ? t("virtualProviders.strategyWeighted") : t("virtualProviders.strategyOrdered")}
+							{t(strategyLabelKey(provider.strategy))}
 						</Badge>
 					</div>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">

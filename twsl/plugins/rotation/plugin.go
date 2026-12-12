@@ -51,6 +51,9 @@ type Plugin struct {
 	catalog CatalogSink
 	// gates take limited targets out of the rotation. See SetGates.
 	gates []Gate
+	// state holds the cursors of the stateful strategies, keyed by virtual
+	// provider, requested model and level. Nil when no live store was given.
+	state *livestore.Table[string, *rotationState]
 	// rnd returns a value in [0,1). Tests replace it to make weighted picks
 	// deterministic.
 	rnd func() float64
@@ -60,7 +63,11 @@ type Plugin struct {
 // resolving; catalog may be nil when the model catalog does not list virtual
 // providers.
 func New(settings Settings, live *livestore.Store, catalog CatalogSink) (*Plugin, error) {
-	p := &Plugin{live: live, catalog: catalog, rnd: rand.Float64}
+	state, err := newStateTable(live)
+	if err != nil {
+		return nil, err
+	}
+	p := &Plugin{live: live, catalog: catalog, rnd: rand.Float64, state: state}
 	if err := p.Reload(settings); err != nil {
 		return nil, err
 	}
@@ -90,6 +97,11 @@ func (p *Plugin) Reload(settings Settings) error {
 	p.reloadMu.Lock()
 	defer p.reloadMu.Unlock()
 	previous := p.compiled.Swap(next)
+	// A settings edit changes the candidate set and their weights, so cursors
+	// from the previous document would describe a different rotation.
+	if p.state != nil {
+		p.state.Flush()
+	}
 	for _, name := range next.names {
 		schemas.RegisterKnownProvider(schemas.ModelProvider(name))
 		if p.catalog != nil {
@@ -184,6 +196,9 @@ func (p *Plugin) Cleanup() error {
 	p.reloadMu.Lock()
 	defer p.reloadMu.Unlock()
 	previous := p.compiled.Swap(&compiledProviders{providers: map[string]*VirtualProvider{}, names: []string{}})
+	if p.state != nil {
+		p.state.Flush()
+	}
 	if previous == nil {
 		return nil
 	}
@@ -314,9 +329,11 @@ func requestedFields(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) (
 // chain is kept, so each limit is enforced and reported by the plugin that
 // owns it.
 func (p *Plugin) plan(ctx *schemas.BifrostContext, provider *VirtualProvider, requested string) []target {
-	out, skipped := p.chain(ctx, provider, requested, true)
+	out, skipped := p.chain(ctx, provider, requested, true, true)
 	if len(out) == 0 && skipped {
-		out, _ = p.chain(ctx, provider, requested, false)
+		// Every target is limited: keep the full chain so each limit is
+		// enforced by its owner, but do not advance a cursor twice.
+		out, _ = p.chain(ctx, provider, requested, false, false)
 	}
 	return out
 }
@@ -326,7 +343,7 @@ func (p *Plugin) plan(ctx *schemas.BifrostContext, provider *VirtualProvider, re
 // Every member is a real provider/model/key target, so session affinity and
 // core fallbacks keep working unchanged. skipped reports that a limit left a
 // target out.
-func (p *Plugin) chain(ctx *schemas.BifrostContext, provider *VirtualProvider, requested string, skipLimited bool) (out []target, skipped bool) {
+func (p *Plugin) chain(ctx *schemas.BifrostContext, provider *VirtualProvider, requested string, skipLimited, commit bool) (out []target, skipped bool) {
 	// The members of entry i that can serve are candidates[spans[i][0]:spans[i][1]].
 	size := 0
 	for i := range provider.Entries {
@@ -373,13 +390,18 @@ func (p *Plugin) chain(ctx *schemas.BifrostContext, provider *VirtualProvider, r
 		}
 	}
 
-	entries := p.order(eligible, provider.Strategy, func(i int) float64 { return provider.Entries[i].Weight })
+	entries := p.order(eligible, provider.Strategy,
+		func(i int) float64 { return provider.Entries[i].Weight },
+		func(i int) string { return livestore.EncodeKey("entry", provider.Entries[i].ID) },
+		livestore.EncodeKey(provider.Name, requested, "entries"), commit)
 	out = make([]target, 0, len(candidates))
 	for _, i := range entries {
 		start, end := spans[i][0], spans[i][1]
 		// A model entry holds one candidate and has no strategy of its own.
 		members := p.order(indexRange(end-start), provider.Entries[i].Strategy,
-			func(k int) float64 { return candidates[start+k].weight })
+			func(k int) float64 { return candidates[start+k].weight },
+			func(k int) string { return targetKey(candidates[start+k].target) },
+			livestore.EncodeKey(provider.Name, requested, "group", provider.Entries[i].ID), commit)
 		for _, k := range members {
 			out = append(out, candidates[start+k].target)
 		}
@@ -413,12 +435,49 @@ func upstreamModel(configured string, deployments map[string]string, requested s
 	return deployments[requested]
 }
 
-// order returns the indices in the order a strategy serves them. Ordered keeps
-// the list order. Weighted sorts by weight, highest first with ties in list
-// order, then draws the primary proportionally to weight and moves it to the
-// front. The input slice is reordered in place.
-func (p *Plugin) order(indices []int, strategy string, weight func(int) float64) []int {
-	if strategy != StrategyWeighted || len(indices) < 2 {
+// order returns the indices in the order a strategy serves them. The input
+// slice is reordered in place. Ordered and fill-first keep the list order;
+// round-robin and weighted-round-robin sort by stable target identity so their
+// state survives a change in the configured order, then move the picked
+// target to the front. commit is false for the pass that keeps an all-limited
+// chain, so that pass cannot advance a cursor.
+func (p *Plugin) order(indices []int, strategy string, weight func(int) float64, identity func(int) string, scope string, commit bool) []int {
+	switch strategy {
+	case StrategyRoundRobin:
+		if p.state == nil || len(indices) < 2 {
+			return indices
+		}
+		sortByIdentity(indices, identity)
+		ids := make([]string, len(indices))
+		for i, index := range indices {
+			ids[i] = identity(index)
+		}
+		moveFront(indices, p.roundRobinPick(scope, ids, commit))
+		return indices
+	case StrategyWeightedRoundRobin:
+		if p.state == nil || len(indices) < 2 {
+			return p.weightedOrder(indices, weight)
+		}
+		sortByIdentity(indices, identity)
+		ids := make([]string, len(indices))
+		weights := make([]float64, len(indices))
+		for i, index := range indices {
+			ids[i] = identity(index)
+			weights[i] = weight(index)
+		}
+		moveFront(indices, p.smoothWeightedPick(scope, ids, weights, commit))
+		return indices
+	case StrategyWeighted:
+		return p.weightedOrder(indices, weight)
+	default:
+		return indices
+	}
+}
+
+// weightedOrder sorts by weight, highest first with ties in list order, then
+// draws the primary proportionally to weight and moves it to the front.
+func (p *Plugin) weightedOrder(indices []int, weight func(int) float64) []int {
+	if len(indices) < 2 {
 		return indices
 	}
 	slices.SortStableFunc(indices, func(a, b int) int {

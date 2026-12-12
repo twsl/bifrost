@@ -3377,7 +3377,7 @@ export const virtualProviderFormSchema = z.object({
 		.string()
 		.min(1, { error: () => i18n.t("virtualProviders.nameRequired", { ns: "models" }) })
 		.regex(/^[A-Za-z0-9_-]+$/, { error: () => i18n.t("virtualProviders.nameInvalid", { ns: "models" }) }),
-	strategy: z.enum(["ordered", "weighted"]),
+	strategy: z.enum(["ordered", "weighted", "round-robin", "weighted-round-robin", "fill-first"]),
 });
 // Virtual provider entry (model or group) form. Weights stay strings in the form and become numbers when the entry is built.
 const virtualProviderEntryWeightSchema = z
@@ -3395,7 +3395,7 @@ export function virtualProviderEntryFormSchema(kind: "model" | "group") {
 			key_id: z.string(),
 			weight: z.string(),
 			name: z.string(),
-			strategy: z.enum(["weighted", "ordered"]),
+			strategy: z.enum(["weighted", "ordered", "round-robin", "weighted-round-robin", "fill-first"]),
 			members: z.array(
 				z.object({
 					provider: z.string(),

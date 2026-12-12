@@ -27,7 +27,11 @@ import {
 	buildEntryFromForm,
 	buildProviderUpdate,
 	entryToFormValues,
+	isEntryReorderable,
+	showWeightColumn,
+	strategyLabelKey,
 	upsertEntry,
+	virtualProviderStrategies,
 	type EntryFormValues,
 } from "../views/virtualProviderView.utils";
 
@@ -59,7 +63,7 @@ export function VirtualProviderEntrySheet({ provider, kind, entryId, onClose }: 
 	// The entry keeps its id across saves; a new entry gets a fresh one when the sheet opens.
 	const [id] = useState(() => entryId ?? uuid());
 	const [existing] = useState(() => entries.find((entry) => entry.id === entryId));
-	const providerOrdered = provider.strategy === "ordered";
+	const providerOrdered = !showWeightColumn(provider.strategy);
 
 	// A virtual provider cannot point at itself or at another virtual provider.
 	const excludedProviders = useMemo(
@@ -77,7 +81,7 @@ export function VirtualProviderEntrySheet({ provider, kind, entryId, onClose }: 
 	const members = useFieldArray({ control: form.control, name: "members" });
 	const deployments = useFieldArray({ control: form.control, name: "deployments" });
 	const [deploymentsOpen, setDeploymentsOpen] = useState(() => initialValues.deployments.length > 0);
-	const groupOrdered = form.watch("strategy") === "ordered";
+	const groupOrdered = isEntryReorderable(form.watch("strategy"));
 
 	const onSubmit = async (values: EntryFormValues) => {
 		const entry: VirtualProviderEntry = buildEntryFromForm(id, kind, values);
@@ -149,8 +153,11 @@ export function VirtualProviderEntrySheet({ provider, kind, entryId, onClose }: 
 														</SelectTrigger>
 													</FormControl>
 													<SelectContent>
-														<SelectItem value="weighted">{t("virtualProviders.strategyWeighted")}</SelectItem>
-														<SelectItem value="ordered">{t("virtualProviders.strategyOrdered")}</SelectItem>
+														{virtualProviderStrategies.map((option) => (
+															<SelectItem key={option} value={option} data-testid={`vp-group-strategy-${option}`}>
+																{t(strategyLabelKey(option))}
+															</SelectItem>
+														))}
 													</SelectContent>
 												</Select>
 												<FormMessage />

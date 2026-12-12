@@ -209,10 +209,24 @@ members. Both accept:
   Weights are ignored.
 - `weighted`: a random primary drawn proportionally to weight, then the rest in
   descending weight order, ties in list order.
+- `round-robin` (aliases `rr`, `roundrobin`): each request moves to the successor
+  of the last target served, so eligible targets take turns. The cursor is
+  keyed by virtual provider, requested model and level, is local to this gateway
+  process, and resumes after a target leaves or re-enters the rotation.
+- `weighted-round-robin` (aliases `wrr`, `weightedroundrobin`): smooth weighted
+  round robin. Each target earns its weight on every request, the highest
+  accumulated credit wins the next primary, and the winner is debited by the
+  pool's total weight. It is proportional like `weighted` but makes no random
+  draw, and credits are bounded at 32 times the pool's total weight.
+- `fill-first` (aliases `ff`, `fillfirst`): the first available target is used
+  until a limit takes it out of rotation, then the next one takes over. Weights
+  are ignored. This is the CLIProxyAPI name for the `ordered` behaviour.
 
 An empty strategy means `ordered`. Entries and members carry a `weight` that only
-matters when their owner is `weighted`; the dashboard disables the weight column
-when the strategy is `ordered`.
+matters when their owner is `weighted` or `weighted-round-robin`; the dashboard
+disables the weight column otherwise. The stateful cursors live in the live
+store and reset when the provider document changes, since a settings edit
+changes the candidate set and their weights.
 
 A **model entry** names one provider and model, and may pin one key (`key_id`, the
 key's UUID, or `key_name`, resolved against the provider's current keys on every
