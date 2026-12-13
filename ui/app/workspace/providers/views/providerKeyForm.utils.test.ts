@@ -140,6 +140,16 @@ describe("applyAuthMethod", () => {
 		expect(out).not.toHaveProperty("oauth_key_config");
 	});
 
+	it("keeps the subscription reference and drops even a complete OAuth block", () => {
+		const marker = { value: "twsl-auth:acct-1" };
+		const edited = applyAuthMethod({ name: "k", value: marker, oauth_key_config: { ...oauth, _auth_type: "subscription" } }, true);
+		expect(edited.value).toEqual(marker);
+		expect(edited.oauth_key_config).toBeNull();
+		const created = applyAuthMethod({ name: "k", value: marker, oauth_key_config: { ...oauth, _auth_type: "subscription" } }, false);
+		expect(created.value).toEqual(marker);
+		expect(created).not.toHaveProperty("oauth_key_config");
+	});
+
 	it("leaves a key without the section alone", () => {
 		const out = applyAuthMethod({ name: "k", value: { value: "sk" } }, true);
 		expect(out).toEqual({ name: "k", value: { value: "sk" } });
@@ -306,5 +316,19 @@ describe("applyAuthMethod with anthropic_key_config", () => {
 		expect(
 			stripAnthropicAuthDiscriminator({ workload_identity: { ...ids, identity_source: { type: "inline", path: tokenFile } } }),
 		).toBeUndefined();
+	});
+
+	it("keeps the subscription reference and drops even a complete workload identity block", () => {
+		const marker = { value: "twsl-auth:acct-1" };
+		const block = {
+			_auth_type: "subscription" as const,
+			workload_identity: { ...ids, identity_source: { type: "file" as const, path: tokenFile } },
+		};
+		const edited = applyAuthMethod({ name: "k", value: marker, anthropic_key_config: block }, true);
+		expect(edited.value).toEqual(marker);
+		expect(edited.anthropic_key_config).toBeNull();
+		const created = applyAuthMethod({ name: "k", value: marker, anthropic_key_config: block }, false);
+		expect(created.value).toEqual(marker);
+		expect(created).not.toHaveProperty("anthropic_key_config");
 	});
 });

@@ -19,6 +19,7 @@ import (
 	twslhandlers "github.com/twsl/bifrost/twsl/handlers"
 	"github.com/twsl/bifrost/twsl/migrations"
 	"github.com/twsl/bifrost/twsl/pluginlogs"
+	authproviders "github.com/twsl/bifrost/twsl/plugins/authproviders"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
@@ -168,13 +169,14 @@ type pluginRegistration struct {
 // Edition carries the edition's compiled-in plugins into the server's
 // registration seams.
 type Edition struct {
-	plugins     []pluginRegistration
-	cliproxy    *cliproxyapi.Plugin
-	usageBudget *usagebudget.Plugin
-	rotation    *rotation.Plugin
-	modelsDev   *modelsdevpricing.Plugin
-	server      *bifrostServer.BifrostHTTPServer
-	logs        *pluginlogs.Store
+	plugins       []pluginRegistration
+	cliproxy      *cliproxyapi.Plugin
+	authProviders *authproviders.Plugin
+	usageBudget   *usagebudget.Plugin
+	rotation      *rotation.Plugin
+	modelsDev     *modelsdevpricing.Plugin
+	server        *bifrostServer.BifrostHTTPServer
+	logs          *pluginlogs.Store
 	// suppressed holds entries hidden from the OSS loader during boot, keyed by
 	// plugin name and valued with the stored enabled state. Only those entries
 	// are restored after LoadPlugins, so an explicit disable stays disabled.
@@ -209,13 +211,21 @@ func New() *Edition {
 	// Its seed policies come from its config.json plugin entry.
 	e.register(circuitbreaker.PluginName, newCircuitBreaker, schemas.PluginPlacementPostBuiltin, 11)
 	e.register(usagebudget.PluginName, newUsageBudget, schemas.PluginPlacementPostBuiltin, 12)
+	// Subscription authorization supplies credentials in PreLLMHook, so it must
+	// run after routing and before the session identity hook.
+	e.register(authproviders.PluginName, func(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, error) {
+		return authproviders.NewWithLogger(ctx, cfg, pluginlogs.Wrap(authproviders.PluginName, logger))
+	}, schemas.PluginPlacementPostBuiltin, authProvidersOrder)
 	// OpenCode session identity runs after routing so fallbacks to Go/Zen are
 	// covered, and after the edition plugins that edit the request in place.
 	e.register(opencodesession.PluginName, newOpencodeSession, schemas.PluginPlacementPostBuiltin, opencodeSessionOrder)
 	return e
 }
 
-const opencodeSessionOrder = 13
+const (
+	authProvidersOrder   = 13
+	opencodeSessionOrder = 14
+)
 
 // BeforePlugins seeds the plugin row that makes opencode-session visible in
 // the dashboard's plugin list. A missing entry means enabled: an operator can
@@ -241,16 +251,18 @@ func (e *Edition) BeforePlugins(ctx context.Context, s *bifrostServer.BifrostHTT
 	// the OSS loader from treating its config.json entry as a custom
 	// shared-object plugin. Remember whether the operator enabled it: a
 	// disabled entry stays disabled and its factory opts out.
-	for _, entry := range s.Config.PluginConfigs {
-		if entry == nil || entry.Name != modelsdevpricing.PluginName {
-			continue
+	for _, name := range []string{modelsdevpricing.PluginName, authproviders.PluginName} {
+		for _, entry := range s.Config.PluginConfigs {
+			if entry == nil || entry.Name != name {
+				continue
+			}
+			if e.suppressed == nil {
+				e.suppressed = make(map[string]bool)
+			}
+			e.suppressed[name] = entry.Enabled
+			entry.Enabled = false
+			break
 		}
-		if e.suppressed == nil {
-			e.suppressed = make(map[string]bool)
-		}
-		e.suppressed[modelsdevpricing.PluginName] = entry.Enabled
-		entry.Enabled = false
-		break
 	}
 	if s.Config.ConfigStore == nil {
 		return nil
@@ -363,6 +375,9 @@ func (e *Edition) AfterPlugins(ctx context.Context, s *bifrostServer.BifrostHTTP
 		if adapter, ok := plugin.(*cliproxyapi.Plugin); ok {
 			e.cliproxy = adapter
 		}
+		if auth, ok := plugin.(*authproviders.Plugin); ok {
+			e.authProviders = auth
+		}
 		if budget, ok := plugin.(*usagebudget.Plugin); ok {
 			e.usageBudget = budget
 		}
@@ -449,6 +464,14 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 		h, err := twslhandlers.NewCliproxyAPIHandler(e.cliproxy)
 		if err != nil {
 			logger.Error("cliproxyapi handler not created: %v", err)
+		} else {
+			h.RegisterRoutes(r, middlewares...)
+		}
+	}
+	if e.authProviders != nil {
+		h, err := twslhandlers.NewAuthProvidersHandler(e.authProviders)
+		if err != nil {
+			logger.Error("auth-providers handler not created: %v", err)
 		} else {
 			h.RegisterRoutes(r, middlewares...)
 		}

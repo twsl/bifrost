@@ -24,6 +24,7 @@ import (
 	opencodesession "github.com/twsl/bifrost/twsl-plugins/opencodesession"
 	"github.com/twsl/bifrost/twsl/migrations"
 	"github.com/twsl/bifrost/twsl/pluginlogs"
+	authproviders "github.com/twsl/bifrost/twsl/plugins/authproviders"
 	circuitbreaker "github.com/twsl/bifrost/twsl/plugins/circuitbreaker"
 	cliproxyapi "github.com/twsl/bifrost/twsl/plugins/cliproxyapi"
 	"github.com/twsl/bifrost/twsl/plugins/rotation"
@@ -86,8 +87,8 @@ func TestAfterPluginsWithoutPluginsIsNoop(t *testing.T) {
 
 func TestNewRegistersEditionPlugins(t *testing.T) {
 	e := New()
-	if len(e.plugins) != 6 {
-		t.Fatalf("plugins = %+v, want rotation groups, the cliproxyapi adapter, models.dev pricing, circuit breaker, usage budget, and opencode session", e.plugins)
+	if len(e.plugins) != 7 {
+		t.Fatalf("plugins = %+v, want rotation groups, cliproxyapi, models.dev pricing, circuit breaker, usage budget, auth providers and opencode session", e.plugins)
 	}
 	want := []string{
 		rotation.PluginName,
@@ -95,6 +96,7 @@ func TestNewRegistersEditionPlugins(t *testing.T) {
 		modelsdevpricing.PluginName,
 		circuitbreaker.PluginName,
 		usagebudget.PluginName,
+		authproviders.PluginName,
 		opencodesession.PluginName,
 	}
 	for i, name := range want {
@@ -112,6 +114,7 @@ func TestPluginNamesExposesEditionPluginsAsCustom(t *testing.T) {
 		modelsdevpricing.PluginName,
 		circuitbreaker.PluginName,
 		usagebudget.PluginName,
+		authproviders.PluginName,
 		opencodesession.PluginName,
 	}
 	if !slices.Equal(names, want) {
