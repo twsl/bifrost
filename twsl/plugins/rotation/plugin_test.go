@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,6 +208,163 @@ func TestWeightedRestFollowsDescendingWeight(t *testing.T) {
 		{provider: "p3", model: "m"},
 		{provider: "p1", model: "m"},
 	})
+}
+
+// statefulPlugin builds a plugin with a live store, which holds the cursors of
+// the stateful strategies. Each test uses its own provider name so the global
+// known-provider registry stays isolated.
+func statefulPlugin(t testing.TB, name, strategy string, entries ...Entry) *Plugin {
+	t.Helper()
+	live := liveWithKeys(t, map[string]map[string]string{})
+	plugin, err := New(Settings{Providers: []VirtualProvider{{
+		Name: name, Strategy: strategy, Entries: entries,
+	}}}, live, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider(name)) })
+	return plugin
+}
+
+func primaryProviders(t *testing.T, plugin *Plugin, name string, requests int) []string {
+	t.Helper()
+	out := make([]string, 0, requests)
+	for range requests {
+		ctx, req := virtualRequest(t, schemas.ModelProvider(name), "m")
+		if err := plugin.PreRequestHook(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		provider, _, _ := req.GetRequestFields()
+		out = append(out, string(provider))
+	}
+	return out
+}
+
+// TestRoundRobinRotatesPrimaryAcrossRequests pins that consecutive requests
+// take turns in stable identity order, wrapping back to the first target.
+func TestRoundRobinRotatesPrimaryAcrossRequests(t *testing.T) {
+	plugin := statefulPlugin(t, "rr-team", StrategyRoundRobin,
+		modelEntry("c", "c", 1), modelEntry("a", "a", 1), modelEntry("b", "b", 1))
+	got := primaryProviders(t, plugin, "rr-team", 4)
+	if want := []string{"a", "b", "c", "a"}; !slices.Equal(got, want) {
+		t.Fatalf("round-robin primaries = %v, want %v", got, want)
+	}
+}
+
+// TestRoundRobinResumesAfterALimitClears pins that a target leaving and
+// returning to the rotation does not re-seat the ring: the cursor remembers
+// the last target served and resumes at its successor.
+func TestRoundRobinResumesAfterALimitClears(t *testing.T) {
+	gate := fakeGate{"b/m": LimitCooldown}
+	plugin := limitPluginWithName(t, "rr-gate-team", StrategyRoundRobin, gate,
+		modelEntry("a", "a", 1), modelEntry("b", "b", 1), modelEntry("c", "c", 1))
+	if got := primaryProviders(t, plugin, "rr-gate-team", 3); !slices.Equal(got, []string{"a", "c", "a"}) {
+		t.Fatalf("primaries with b limited = %v", got)
+	}
+	delete(gate, "b/m")
+	if got := primaryProviders(t, plugin, "rr-gate-team", 2); !slices.Equal(got, []string{"b", "c"}) {
+		t.Fatalf("primaries after b recovered = %v", got)
+	}
+}
+
+// TestFillFirstUsesFirstAvailable pins that the first target is used until a
+// limit takes it out, then the next one takes over.
+func TestFillFirstUsesFirstAvailable(t *testing.T) {
+	gate := fakeGate{}
+	plugin := limitPluginWithName(t, "fill-first-team", StrategyFillFirst, gate,
+		modelEntry("a", "a", 1), modelEntry("b", "b", 1), modelEntry("c", "c", 1))
+	if got := primaryProviders(t, plugin, "fill-first-team", 2); !slices.Equal(got, []string{"a", "a"}) {
+		t.Fatalf("fill-first primaries = %v, want a, a", got)
+	}
+	gate["a/m"] = LimitCooldown
+	if got := primaryProviders(t, plugin, "fill-first-team", 2); !slices.Equal(got, []string{"b", "b"}) {
+		t.Fatalf("primaries after a is limited = %v", got)
+	}
+	gate["b/m"] = LimitCooldown
+	if got := primaryProviders(t, plugin, "fill-first-team", 1); !slices.Equal(got, []string{"c"}) {
+		t.Fatalf("primary after b is limited = %v", got)
+	}
+}
+
+// TestWeightedRoundRobinIsProportionalAndDeterministic pins smooth weighted
+// round robin: weights 1 and 3 give the heavy target three of every four
+// requests without a random draw.
+func TestWeightedRoundRobinIsProportionalAndDeterministic(t *testing.T) {
+	plugin := statefulPlugin(t, "wrr-team", StrategyWeightedRoundRobin,
+		modelEntry("a", "a", 1), modelEntry("b", "b", 3))
+	plugin.rnd = func() float64 { t.Fatal("weighted-round-robin must not draw randomly"); return 0 }
+	counts := map[string]int{}
+	for _, provider := range primaryProviders(t, plugin, "wrr-team", 40) {
+		counts[provider]++
+	}
+	if counts["a"] != 10 || counts["b"] != 30 {
+		t.Fatalf("weighted-round-robin counts = %v, want a=10 b=30", counts)
+	}
+}
+
+// TestWeightedRoundRobinWithZeroWeightsIsUniform pins the all-zero fallback:
+// every target earns one credit, so they take equal turns.
+func TestWeightedRoundRobinWithZeroWeightsIsUniform(t *testing.T) {
+	plugin := statefulPlugin(t, "wrr-zero-team", StrategyWeightedRoundRobin,
+		modelEntry("a", "a", 0), modelEntry("b", "b", 0), modelEntry("c", "c", 0))
+	counts := map[string]int{}
+	for _, provider := range primaryProviders(t, plugin, "wrr-zero-team", 30) {
+		counts[provider]++
+	}
+	if counts["a"] != 10 || counts["b"] != 10 || counts["c"] != 10 {
+		t.Fatalf("zero-weight counts = %v, want ten each", counts)
+	}
+}
+
+// TestWeightedRoundRobinRetainsCreditsForLimitedTargets pins that a target
+// cooling down keeps its credit, so returning to the rotation resumes its
+// share rather than starting from zero.
+func TestWeightedRoundRobinRetainsCreditsForLimitedTargets(t *testing.T) {
+	gate := fakeGate{}
+	plugin := limitPluginWithName(t, "wrr-retain-team", StrategyWeightedRoundRobin, gate,
+		modelEntry("a", "a", 1), modelEntry("b", "b", 1), modelEntry("c", "c", 3))
+	if got := primaryProviders(t, plugin, "wrr-retain-team", 1); !slices.Equal(got, []string{"c"}) {
+		t.Fatalf("first primary = %v, want c", got)
+	}
+	gate["c/m"] = LimitCooldown
+	primaryProviders(t, plugin, "wrr-retain-team", 2)
+	scope := livestore.EncodeKey("wrr-retain-team", "m", "entries")
+	state, ok := plugin.state.Get(scope)
+	if !ok {
+		t.Fatal("no rotation state was published")
+	}
+	want := livestore.EncodeKey("entry", "c")
+	found := false
+	for _, credit := range state.credits {
+		if credit.target == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("limited target lost its credit: %+v", state.credits)
+	}
+}
+
+// TestStrategyAliasesAreNormalized pins the short spellings CLIProxyAPI
+// accepts, so two documents meaning the same strategy compare equal.
+func TestStrategyAliasesAreNormalized(t *testing.T) {
+	cases := map[string]string{
+		"roundrobin":         StrategyRoundRobin,
+		"rr":                 StrategyRoundRobin,
+		"weightedroundrobin": StrategyWeightedRoundRobin,
+		"wrr":                StrategyWeightedRoundRobin,
+		"fillfirst":          StrategyFillFirst,
+		"FF":                 StrategyFillFirst,
+	}
+	for input, want := range cases {
+		strategy := input
+		if err := validateStrategy(&strategy); err != nil {
+			t.Fatalf("%q: %v", input, err)
+		}
+		if strategy != want {
+			t.Fatalf("%q normalised to %q, want %q", input, strategy, want)
+		}
+	}
 }
 
 func TestWeightedGroupDrawsItsOwnPrimary(t *testing.T) {
@@ -544,7 +703,7 @@ func TestValidateSettings(t *testing.T) {
 	cases := map[string]Settings{
 		"empty name":             {Providers: []VirtualProvider{{Name: ""}}},
 		"name with a slash":      {Providers: []VirtualProvider{{Name: "a/b"}}},
-		"unknown strategy":       {Providers: []VirtualProvider{{Name: "x", Strategy: "round-robin"}}},
+		"unknown strategy":       {Providers: []VirtualProvider{{Name: "x", Strategy: "least-used"}}},
 		"duplicate names":        {Providers: []VirtualProvider{{Name: "x"}, {Name: "x"}}},
 		"duplicate entry ids":    {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{model, model}}}},
 		"model without target":   {Providers: []VirtualProvider{{Name: "x", Entries: []Entry{{ID: "m", Type: EntryTypeModel, Model: "gpt-4o"}}}}},
@@ -907,4 +1066,30 @@ func BenchmarkVirtualProviderPlan(b *testing.B) {
 		}
 		ctx.ClearValue(schemas.BifrostContextKeyRoutingEngineLogs)
 	}
+}
+
+// benchmarkStatefulPlan measures the full request-path cost of the stateful
+// strategies, including the live-store cursor read and compare-and-swap.
+func benchmarkStatefulPlan(b *testing.B, strategy string) {
+	name := "bench-" + strings.ReplaceAll(strategy, "-", "")
+	plugin := statefulPlugin(b, name, strategy,
+		modelEntry("a", "a", 1), modelEntry("b", "b", 3), modelEntry("c", "c", 2))
+	ctx := schemas.NewBifrostContext(context.Background(), schemas.NoDeadline)
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{}}
+	b.ReportAllocs()
+	for b.Loop() {
+		req.ChatRequest.Provider, req.ChatRequest.Model, req.ChatRequest.Fallbacks = schemas.ModelProvider(name), "m", nil
+		if err := plugin.PreRequestHook(ctx, req); err != nil {
+			b.Fatal(err)
+		}
+		ctx.ClearValue(schemas.BifrostContextKeyRoutingEngineLogs)
+	}
+}
+
+func BenchmarkVirtualProviderRoundRobinPlan(b *testing.B) {
+	benchmarkStatefulPlan(b, StrategyRoundRobin)
+}
+
+func BenchmarkVirtualProviderWeightedRoundRobinPlan(b *testing.B) {
+	benchmarkStatefulPlan(b, StrategyWeightedRoundRobin)
 }
