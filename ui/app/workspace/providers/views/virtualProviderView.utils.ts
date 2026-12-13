@@ -59,14 +59,67 @@ export function deploymentsTitle(entry: VirtualProviderEntry): string {
 		.join("; ");
 }
 
-/** Weights only pick the order when the provider is weighted; ordered providers ignore them. */
+/** Weights only pick the order when the provider is weighted; the other strategies ignore them. */
 export function showWeightColumn(strategy: VirtualProviderStrategy): boolean {
-	return strategy === "weighted";
+	return strategy === "weighted" || strategy === "weighted-round-robin";
 }
 
 /** Rows can be dragged only when the provider tries its entries in the listed order. */
 export function isEntryReorderable(strategy: VirtualProviderStrategy): boolean {
-	return strategy === "ordered";
+	return strategy === "ordered" || strategy === "fill-first";
+}
+
+/** Every strategy the API accepts, in the order the pickers show them. */
+export const virtualProviderStrategies: VirtualProviderStrategy[] = [
+	"ordered",
+	"weighted",
+	"round-robin",
+	"weighted-round-robin",
+	"fill-first",
+];
+
+type StrategyLabelKey =
+	| "virtualProviders.strategyOrdered"
+	| "virtualProviders.strategyWeighted"
+	| "virtualProviders.strategyRoundRobin"
+	| "virtualProviders.strategyWeightedRoundRobin"
+	| "virtualProviders.strategyFillFirst";
+
+type StrategyHintKey =
+	| "virtualProviders.strategyOrderedHint"
+	| "virtualProviders.strategyWeightedHint"
+	| "virtualProviders.strategyRoundRobinHint"
+	| "virtualProviders.strategyWeightedRoundRobinHint"
+	| "virtualProviders.strategyFillFirstHint";
+
+export function strategyLabelKey(strategy: VirtualProviderStrategy): StrategyLabelKey {
+	switch (strategy) {
+		case "weighted":
+			return "virtualProviders.strategyWeighted";
+		case "round-robin":
+			return "virtualProviders.strategyRoundRobin";
+		case "weighted-round-robin":
+			return "virtualProviders.strategyWeightedRoundRobin";
+		case "fill-first":
+			return "virtualProviders.strategyFillFirst";
+		default:
+			return "virtualProviders.strategyOrdered";
+	}
+}
+
+export function strategyHintKey(strategy: VirtualProviderStrategy): StrategyHintKey {
+	switch (strategy) {
+		case "weighted":
+			return "virtualProviders.strategyWeightedHint";
+		case "round-robin":
+			return "virtualProviders.strategyRoundRobinHint";
+		case "weighted-round-robin":
+			return "virtualProviders.strategyWeightedRoundRobinHint";
+		case "fill-first":
+			return "virtualProviders.strategyFillFirstHint";
+		default:
+			return "virtualProviders.strategyOrderedHint";
+	}
 }
 
 export function removeEntry(entries: VirtualProviderEntry[], entryId: string): VirtualProviderEntry[] {

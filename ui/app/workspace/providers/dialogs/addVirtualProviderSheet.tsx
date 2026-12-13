@@ -7,6 +7,7 @@ import { getErrorMessage } from "@/lib/store";
 import { useVirtualProviderCreate } from "@/lib/registries/virtualProviders";
 import { virtualProviderFormSchema } from "@/lib/types/schemas";
 import type { VirtualProvider } from "@/lib/types/virtualProviders";
+import { strategyHintKey, strategyLabelKey, virtualProviderStrategies } from "../views/virtualProviderView.utils";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect } from "react";
 import { useForm } from "react-hook-form";
@@ -93,13 +94,14 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 											</SelectTrigger>
 										</FormControl>
 										<SelectContent>
-											<SelectItem value="ordered">{t("virtualProviders.strategyOrdered")}</SelectItem>
-											<SelectItem value="weighted">{t("virtualProviders.strategyWeighted")}</SelectItem>
+											{virtualProviderStrategies.map((strategy) => (
+												<SelectItem key={strategy} value={strategy} data-testid={`virtual-provider-create-strategy-${strategy}`}>
+													{t(strategyLabelKey(strategy))}
+												</SelectItem>
+											))}
 										</SelectContent>
 									</Select>
-									<FormDescription>
-										{field.value === "weighted" ? t("virtualProviders.strategyWeightedHint") : t("virtualProviders.strategyOrderedHint")}
-									</FormDescription>
+									<FormDescription>{t(strategyHintKey(field.value))}</FormDescription>
 									<FormMessage />
 								</FormItem>
 							)}

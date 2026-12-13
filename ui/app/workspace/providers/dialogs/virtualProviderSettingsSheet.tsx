@@ -8,7 +8,7 @@ import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { buildProviderUpdate } from "../views/virtualProviderView.utils";
+import { buildProviderUpdate, strategyHintKey, strategyLabelKey, virtualProviderStrategies } from "../views/virtualProviderView.utils";
 
 interface VirtualProviderSettingsSheetProps {
 	open: boolean;
@@ -79,17 +79,14 @@ export function VirtualProviderSettingsSheet({ open, onClose, provider, onDelete
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
-							<SelectItem value="weighted" data-testid="virtual-provider-strategy-weighted">
-								{t("virtualProviders.strategyWeighted")}
-							</SelectItem>
-							<SelectItem value="ordered" data-testid="virtual-provider-strategy-ordered">
-								{t("virtualProviders.strategyOrdered")}
-							</SelectItem>
+							{virtualProviderStrategies.map((option) => (
+								<SelectItem key={option} value={option} data-testid={`virtual-provider-strategy-${option}`}>
+									{t(strategyLabelKey(option))}
+								</SelectItem>
+							))}
 						</SelectContent>
 					</Select>
-					<p className="text-muted-foreground text-xs">
-						{strategy === "weighted" ? t("virtualProviders.strategyWeightedHint") : t("virtualProviders.strategyOrderedHint")}
-					</p>
+					<p className="text-muted-foreground text-xs">{t(strategyHintKey(strategy))}</p>
 				</div>
 
 				<SheetFooter className="flex flex-row justify-end gap-2 p-0 pt-4">
