@@ -102,7 +102,7 @@ export function ProviderUsageBudgetToggle({ provider }: { provider: string }) {
 					onCheckedChange={onCheckedChange}
 				/>
 			</div>
-			{settings.enabled && !settings.available && <p className="text-muted-foreground text-xs">{t("noSourceDetail")}</p>}
+			{!settings.available && <p className="text-muted-foreground text-xs">{t("noSourceDetail")}</p>}
 		</div>
 	);
 }

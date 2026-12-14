@@ -377,6 +377,50 @@ func TestUsageBudgetProviderStatus(t *testing.T) {
 	}
 }
 
+type captureLogger struct {
+	warns []string
+}
+
+func (l *captureLogger) Debug(string, ...any) {}
+func (l *captureLogger) Info(string, ...any)  {}
+func (l *captureLogger) Warn(msg string, args ...any) {
+	l.warns = append(l.warns, fmt.Sprintf(msg, args...))
+}
+func (l *captureLogger) Error(string, ...any)                   {}
+func (l *captureLogger) Fatal(string, ...any)                   {}
+func (l *captureLogger) SetLevel(schemas.LogLevel)              {}
+func (l *captureLogger) SetOutputType(schemas.LoggerOutputType) {}
+func (l *captureLogger) LogHTTPRequest(schemas.LogLevel, string) schemas.LogEventBuilder {
+	return schemas.NoopLogEvent
+}
+
+// A failed usage refresh must leave a log line naming the provider, the key
+// and the reason, or a budget that can never refresh (perplexity without a
+// session cookie, an expired cookie, a 403) is invisible in the server log.
+func TestUsageBudgetRefreshFailureIsLogged(t *testing.T) {
+	p := testMultiProviderPlugin(t)
+	logger := &captureLogger{}
+	p.logger = logger
+	p.SetProviderPreference(string(schemas.Perplexity), true)
+	gamma, ok := p.live.Collections.ProviderKeys.Get("key-gamma")
+	if !ok {
+		t.Fatal("perplexity key gamma not found")
+	}
+	p.refreshKey(t.Context(), gamma)
+	status, ok := p.Status("key-gamma")
+	if !ok || !status.RefreshFailed {
+		t.Fatalf("status after failed refresh = %+v, %v; want refresh_failed", status, ok)
+	}
+	if len(logger.warns) != 1 {
+		t.Fatalf("warn logs = %v, want exactly one refresh failure", logger.warns)
+	}
+	for _, want := range []string{"perplexity", "gamma", "session cookie"} {
+		if !strings.Contains(logger.warns[0], want) {
+			t.Fatalf("warn log %q does not contain %q", logger.warns[0], want)
+		}
+	}
+}
+
 // testMultiProviderPlugin loads two providers: opencode-go with keys beta (order
 // 1) and alpha (order 2), and perplexity with key gamma.
 func testMultiProviderPlugin(t testing.TB) *Plugin {

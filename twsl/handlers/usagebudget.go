@@ -192,9 +192,16 @@ func (h *UsageBudgetHandler) putProvider(ctx *fasthttp.RequestCtx) {
 		handlers.SendError(ctx, fasthttp.StatusBadRequest, "Expected an enabled boolean")
 		return
 	}
-	if *body.Enabled && !h.manager.ProviderStatus(schemas.ModelProvider(provider)).Supported {
-		handlers.SendError(ctx, fasthttp.StatusBadRequest, "Provider has no usage source")
-		return
+	if *body.Enabled {
+		status := h.manager.ProviderStatus(schemas.ModelProvider(provider))
+		if !status.Supported {
+			handlers.SendError(ctx, fasthttp.StatusBadRequest, "Provider has no usage source")
+			return
+		}
+		if !status.Available {
+			handlers.SendError(ctx, fasthttp.StatusBadRequest, "No usage source configured for this provider")
+			return
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
