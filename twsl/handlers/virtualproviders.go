@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/fasthttp/router"
@@ -26,10 +27,22 @@ type VirtualProvidersManager interface {
 	Limits(*schemas.BifrostContext, []rotation.VirtualProvider) map[string][]rotation.EntryLimit
 }
 
+// VirtualProvidersCatalog is the part of the model catalog the auto blueprint
+// reads: the configured providers and the models each of them serves. The
+// model catalog satisfies it. It is optional: without one, the auto blueprint
+// cannot build its entries and only providers written with their own entries
+// can be created.
+type VirtualProvidersCatalog interface {
+	ConfiguredProviders() []schemas.ModelProvider
+	GetModelsForProvider(provider schemas.ModelProvider) []string
+	IsVirtualProvider(provider schemas.ModelProvider) bool
+}
+
 // VirtualProvidersHandler serves /api/virtual-providers.
 type VirtualProvidersHandler struct {
 	configStore configstore.ConfigStore
 	manager     VirtualProvidersManager
+	catalog     VirtualProvidersCatalog
 	// mu serializes this node's whole-document writes; the store's
 	// compare-and-swap catches writers on other nodes.
 	mu sync.Mutex
@@ -37,15 +50,16 @@ type VirtualProvidersHandler struct {
 
 // NewVirtualProvidersHandler refuses a missing store or manager: every route
 // needs both. The store also answers which provider names are already
-// configured.
-func NewVirtualProvidersHandler(manager VirtualProvidersManager, store configstore.ConfigStore) (*VirtualProvidersHandler, error) {
+// configured. The catalog may be nil (a gateway without a model catalog);
+// the auto blueprint then refuses to build entries of its own.
+func NewVirtualProvidersHandler(manager VirtualProvidersManager, store configstore.ConfigStore, catalog VirtualProvidersCatalog) (*VirtualProvidersHandler, error) {
 	if manager == nil {
 		return nil, ossHandlers.MissingDependency("virtual providers", "manager")
 	}
 	if store == nil {
 		return nil, ossHandlers.MissingDependency("virtual providers", "configStore")
 	}
-	return &VirtualProvidersHandler{configStore: store, manager: manager}, nil
+	return &VirtualProvidersHandler{configStore: store, manager: manager, catalog: catalog}, nil
 }
 
 func (h *VirtualProvidersHandler) RegisterRoutes(r *router.Router, middlewares ...schemas.BifrostHTTPMiddleware) {
@@ -53,6 +67,7 @@ func (h *VirtualProvidersHandler) RegisterRoutes(r *router.Router, middlewares .
 		r.Handle(method, path, lib.ChainMiddlewares(fn, middlewares...))
 	}
 	handle(fasthttp.MethodGet, "/api/virtual-providers", h.list)
+	handle(fasthttp.MethodGet, "/api/virtual-providers/proposal", h.proposal)
 	handle(fasthttp.MethodPost, "/api/virtual-providers", h.create)
 	handle(fasthttp.MethodPut, "/api/virtual-providers/{name}", h.update)
 	handle(fasthttp.MethodDelete, "/api/virtual-providers/{name}", h.delete)
@@ -132,6 +147,89 @@ func validateProvider(provider rotation.VirtualProvider) (rotation.VirtualProvid
 	return candidate.Providers[0], nil
 }
 
+// catalogModels lists every model the configured real providers serve, for
+// the auto blueprint. Virtual providers are left out: their models are
+// stripped names other providers already serve, and proposing them would make
+// a provider rotate into itself.
+func (h *VirtualProvidersHandler) catalogModels() []rotation.CatalogModel {
+	var models []rotation.CatalogModel
+	for _, provider := range h.catalog.ConfiguredProviders() {
+		if h.catalog.IsVirtualProvider(provider) {
+			continue
+		}
+		for _, model := range h.catalog.GetModelsForProvider(provider) {
+			models = append(models, rotation.CatalogModel{Provider: string(provider), Model: model})
+		}
+	}
+	return models
+}
+
+// buildAutoProvider proposes the provider the auto blueprint builds under
+// name from the current catalog. The proposal may hold no entries when no
+// model name is shared; callers that persist it decide whether that is an
+// error.
+func (h *VirtualProvidersHandler) buildAutoProvider(name string) (rotation.VirtualProvider, error) {
+	if h.catalog == nil {
+		return rotation.VirtualProvider{}, fmt.Errorf("blueprint %q needs the model catalog to build its entries; supply entries explicitly or configure a model catalog", rotation.BlueprintAuto)
+	}
+	return rotation.AutoProvider(name, h.catalogModels()), nil
+}
+
+// expandBlueprint fills a provider written with the auto blueprint and no
+// entries from the catalog. Round-robin is only the proposal's default
+// strategy: a strategy the write names wins. A provider that already carries
+// entries — a proposal the operator edited, or a stored provider being
+// updated — is kept as written, so the blueprint proposes once and never
+// overwrites edits.
+func (h *VirtualProvidersHandler) expandBlueprint(provider rotation.VirtualProvider) (rotation.VirtualProvider, error) {
+	normalized := rotation.VirtualProvider{Name: provider.Name, Strategy: provider.Strategy, Blueprint: strings.ToLower(strings.TrimSpace(provider.Blueprint)), Entries: provider.Entries}
+	if normalized.Blueprint != rotation.BlueprintAuto || len(normalized.Entries) > 0 {
+		return provider, nil
+	}
+	built, err := h.buildAutoProvider(normalized.Name)
+	if err != nil {
+		return rotation.VirtualProvider{}, err
+	}
+	if len(built.Entries) == 0 {
+		return rotation.VirtualProvider{}, fmt.Errorf("no model is served by more than one provider under the same stripped name; the %q blueprint has nothing to propose", rotation.BlueprintAuto)
+	}
+	if strings.TrimSpace(normalized.Strategy) != "" {
+		built.Strategy = normalized.Strategy
+	}
+	return built, nil
+}
+
+// proposal answers GET /api/virtual-providers/proposal: the provider the
+// named blueprint would create right now, without storing it. The blueprint
+// defaults to auto and the name to the blueprint's own, so the create dialog
+// can preview a proposal before the operator settles either. Nothing is
+// written or reloaded.
+func (h *VirtualProvidersHandler) proposal(ctx *fasthttp.RequestCtx) {
+	blueprint := strings.ToLower(strings.TrimSpace(string(ctx.QueryArgs().Peek("blueprint"))))
+	if blueprint == "" {
+		blueprint = rotation.BlueprintAuto
+	}
+	if blueprint != rotation.BlueprintAuto {
+		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("unknown blueprint %q; %q is the only blueprint", blueprint, rotation.BlueprintAuto))
+		return
+	}
+	if h.catalog == nil {
+		ossHandlers.SendError(ctx, fasthttp.StatusNotImplemented, "the model catalog is not available; the auto blueprint cannot build a proposal")
+		return
+	}
+	proposed, err := h.buildAutoProvider(string(ctx.QueryArgs().Peek("name")))
+	if err != nil {
+		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to build the %q proposal: %v", rotation.BlueprintAuto, err))
+		return
+	}
+	validated, err := validateProvider(proposed)
+	if err != nil {
+		sendInvalidProvider(ctx, err)
+		return
+	}
+	ossHandlers.SendJSON(ctx, &validated)
+}
+
 // nameTakenBy names what already uses a provider name, or returns an empty
 // string when the name is free. Standard providers and configured providers are
 // reserved: a virtual provider cannot shadow them.
@@ -155,6 +253,11 @@ func (h *VirtualProvidersHandler) nameTakenBy(ctx context.Context, name string, 
 func (h *VirtualProvidersHandler) create(ctx *fasthttp.RequestCtx) {
 	var body rotation.VirtualProvider
 	if !decodeStrictJSON(ctx, &body) {
+		return
+	}
+	body, err := h.expandBlueprint(body)
+	if err != nil {
+		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
 	provider, err := validateProvider(body)
@@ -228,6 +331,14 @@ func (h *VirtualProvidersHandler) update(ctx *fasthttp.RequestCtx) {
 	if body.Name != name {
 		h.mu.Unlock()
 		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, "virtual provider name in the body must match the URL")
+		return
+	}
+	// An update written with the auto blueprint and no entries rebuilds them
+	// from the catalog; one carrying entries keeps them as written.
+	body, err = h.expandBlueprint(body)
+	if err != nil {
+		h.mu.Unlock()
+		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
 	}
 	provider, err := validateProvider(body)
