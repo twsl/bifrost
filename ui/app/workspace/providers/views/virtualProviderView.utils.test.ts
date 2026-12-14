@@ -143,6 +143,11 @@ describe("buildProviderUpdate", () => {
 		expect(buildProviderUpdate(provider, { entries: [groupEntry] }).entries).toEqual([groupEntry]);
 	});
 
+	it("keeps the blueprint of an auto provider", () => {
+		const auto = { ...provider, blueprint: "auto" as const };
+		expect(buildProviderUpdate(auto, { strategy: "ordered" }).blueprint).toBe("auto");
+	});
+
 	it("sends an empty entry list when the provider has none", () => {
 		const bare = { name: "team", strategy: "ordered", entries: undefined } as unknown as VirtualProvider;
 		expect(buildProviderUpdate(bare, {}).entries).toEqual([]);

@@ -13,7 +13,7 @@ type VirtualProviderEntry = {
 	members?: VirtualProviderMember[];
 	deployments?: { [requested: string]: string };
 };
-type VirtualProvider = { name: string; strategy: string; entries: VirtualProviderEntry[] };
+type VirtualProvider = { name: string; strategy: string; blueprint?: string; entries: VirtualProviderEntry[] };
 
 const createdNames: string[] = [];
 
@@ -82,6 +82,60 @@ test.describe("Virtual providers", () => {
 		await expect(page.getByTestId(`virtual-provider-item-${name}`)).toBeVisible();
 		await expect(page.getByTestId("virtual-provider-name")).toHaveText(name);
 		await expect(page.getByTestId("virtual-provider-entries-empty")).toBeVisible();
+	});
+
+	test("creates a provider from the auto blueprint", async ({ page, request }) => {
+		const name = uniqueName("auto");
+
+		// The proposal endpoint groups catalog models served under the same stripped name.
+		const proposal = await request.get("/api/virtual-providers/proposal?blueprint=auto");
+		expect(proposal.status(), await proposal.text()).toBe(200);
+		const proposed: VirtualProvider = await proposal.json();
+		expect(proposed.blueprint).toBe("auto");
+		expect(proposed.strategy).toBe("round-robin");
+
+		await page.goto("/workspace/providers");
+		await page.getByTestId("add-provider-btn").click();
+		await page.getByTestId("add-provider-option-virtual").click();
+		await expect(page.getByTestId("virtual-provider-add-sheet")).toBeVisible();
+
+		await page.getByTestId("virtual-provider-create-blueprint").click();
+		await page.getByTestId("virtual-provider-create-blueprint-auto").click();
+		// The blueprint proposes the name "auto" and defaults the strategy to
+		// round-robin, which stays editable like any other provider's.
+		await expect(page.getByTestId("virtual-provider-name-input")).toHaveValue("auto");
+		await expect(page.getByTestId("virtual-provider-create-strategy")).toContainText("Round robin");
+		await expect(page.getByTestId("virtual-provider-create-strategy")).toBeEnabled();
+
+		const hint = page.getByTestId("virtual-provider-blueprint-hint");
+		await expect(hint).not.toHaveText(/Looking up/, { timeout: 15_000 });
+
+		if (proposed.entries.length === 0) {
+			await expect(page.getByTestId("virtual-provider-create-btn")).toBeDisabled();
+			await page.getByTestId("virtual-provider-add-cancel-btn").click();
+			return;
+		}
+
+		await expect(hint).toContainText("targets");
+		// The operator replaces the round-robin default with ordered.
+		await page.getByTestId("virtual-provider-create-strategy").click();
+		await page.getByTestId("virtual-provider-create-strategy-ordered").click();
+		await page.getByTestId("virtual-provider-name-input").fill(name);
+		await page.getByTestId("virtual-provider-create-btn").click();
+
+		await expect(page.getByTestId(`virtual-provider-item-${name}`)).toBeVisible();
+		await expect(page.getByTestId("virtual-provider-blueprint-badge")).toHaveText("Auto");
+		await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText("Ordered");
+		await expect(page.getByTestId("virtual-provider-entries-table")).toBeVisible();
+
+		const saved = await findVirtualProvider(request, name);
+		expect(saved?.blueprint).toBe("auto");
+		expect(saved?.strategy).toBe("ordered");
+		expect(saved?.entries.length).toBeGreaterThan(0);
+		for (const entry of saved?.entries ?? []) {
+			expect(entry.type).toBe("model");
+			expect(Object.keys(entry.deployments ?? {})).toHaveLength(1);
+		}
 	});
 
 	test("aligns its detail header with the header other providers use", async ({ page, request }) => {

@@ -492,7 +492,14 @@ func (e *Edition) RegisterRoutes(r *router.Router, middlewares ...schemas.Bifros
 		}
 	}
 	if e.rotation != nil && e.server.Config.ConfigStore != nil {
-		h, err := twslhandlers.NewVirtualProvidersHandler(e.rotation, e.server.Config.ConfigStore)
+		// The catalog field stays a nil interface without a model catalog, so
+		// the auto blueprint refuses to build entries instead of reading a
+		// nil catalog.
+		var catalog twslhandlers.VirtualProvidersCatalog
+		if e.server.Config.ModelCatalog != nil {
+			catalog = e.server.Config.ModelCatalog
+		}
+		h, err := twslhandlers.NewVirtualProvidersHandler(e.rotation, e.server.Config.ConfigStore, catalog)
 		if err != nil {
 			logger.Error("virtual providers handler not created: %v", err)
 		} else {

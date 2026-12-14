@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/maximhq/bifrost/core/schemas"
@@ -36,7 +37,42 @@ func (m *fakeVirtualProvidersManager) Reload(settings rotation.Settings) error {
 	return nil
 }
 
+type fakeVirtualProvidersCatalog struct {
+	providers []schemas.ModelProvider
+	models    map[schemas.ModelProvider][]string
+	virtual   map[schemas.ModelProvider]bool
+}
+
+func (f *fakeVirtualProvidersCatalog) ConfiguredProviders() []schemas.ModelProvider {
+	return f.providers
+}
+func (f *fakeVirtualProvidersCatalog) GetModelsForProvider(provider schemas.ModelProvider) []string {
+	return f.models[provider]
+}
+func (f *fakeVirtualProvidersCatalog) IsVirtualProvider(provider schemas.ModelProvider) bool {
+	return f.virtual[provider]
+}
+
+// sharedCatalog serves gpt-4o from two providers, one model from one only, and
+// a virtual provider whose models must never be proposed as sources.
+func sharedCatalog() *fakeVirtualProvidersCatalog {
+	return &fakeVirtualProvidersCatalog{
+		providers: []schemas.ModelProvider{"openai", "anthropic", "team-flash"},
+		models: map[schemas.ModelProvider][]string{
+			"openai":     {"gpt-4o", "only-openai"},
+			"anthropic":  {"gpt-4o"},
+			"team-flash": {"gpt-4o"},
+		},
+		virtual: map[schemas.ModelProvider]bool{"team-flash": true},
+	}
+}
+
 func newVirtualProvidersTestHandler(t *testing.T) (*VirtualProvidersHandler, *fakeVirtualProvidersManager, configstore.ConfigStore) {
+	t.Helper()
+	return newVirtualProvidersTestHandlerWithCatalog(t, sharedCatalog())
+}
+
+func newVirtualProvidersTestHandlerWithCatalog(t *testing.T, catalog VirtualProvidersCatalog) (*VirtualProvidersHandler, *fakeVirtualProvidersManager, configstore.ConfigStore) {
 	t.Helper()
 	ctx := context.Background()
 	store, err := configstore.NewConfigStore(ctx, &configstore.Config{
@@ -48,7 +84,7 @@ func newVirtualProvidersTestHandler(t *testing.T) (*VirtualProvidersHandler, *fa
 	t.Cleanup(func() { store.Close(context.Background()) })
 	require.NoError(t, migrations.RegisterRotationGroupsTable(ctx, store.DB(), migrations.NoopLogger()))
 	manager := &fakeVirtualProvidersManager{}
-	h, err := NewVirtualProvidersHandler(manager, store)
+	h, err := NewVirtualProvidersHandler(manager, store, catalog)
 	require.NoError(t, err)
 	return h, manager, store
 }
@@ -203,8 +239,170 @@ func TestVirtualProvidersHandlerReadBackFailureIsSavedNotApplied(t *testing.T) {
 }
 
 func TestVirtualProvidersHandlerRequiresDependencies(t *testing.T) {
-	_, err := NewVirtualProvidersHandler(nil, nil)
+	_, err := NewVirtualProvidersHandler(nil, nil, nil)
 	require.ErrorIs(t, err, ossHandlers.ErrMissingDependency)
-	_, err = NewVirtualProvidersHandler(&fakeVirtualProvidersManager{}, nil)
+	_, err = NewVirtualProvidersHandler(&fakeVirtualProvidersManager{}, nil, nil)
 	require.ErrorIs(t, err, ossHandlers.ErrMissingDependency)
+	// The catalog is optional: without one the handler still builds.
+	_, err = NewVirtualProvidersHandler(&fakeVirtualProvidersManager{}, sharedCatalogStore(t), nil)
+	require.NoError(t, err)
+}
+
+func sharedCatalogStore(t *testing.T) configstore.ConfigStore {
+	t.Helper()
+	_, _, store := newVirtualProvidersTestHandler(t)
+	return store
+}
+
+func proposalCtx(query string) *fasthttp.RequestCtx {
+	ctx := virtualProviderCtx("", "")
+	for _, part := range strings.Split(query, "&") {
+		if part == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(part, "=")
+		ctx.QueryArgs().Add(key, value)
+	}
+	return ctx
+}
+
+func TestVirtualProvidersHandlerAutoBlueprintCreateExpandsEntries(t *testing.T) {
+	h, manager, _ := newVirtualProvidersTestHandler(t)
+	for _, body := range []string{
+		`{"name":"auto","blueprint":"auto"}`,
+		`{"blueprint":"auto"}`, // no name: the blueprint proposes its own
+	} {
+		ctx := virtualProviderCtx(body, "")
+		h.create(ctx)
+		require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		var created rotation.VirtualProvider
+		require.NoError(t, json.Unmarshal(ctx.Response.Body(), &created))
+		require.Equal(t, "auto", created.Name)
+		require.Equal(t, rotation.BlueprintAuto, created.Blueprint)
+		require.Equal(t, rotation.StrategyRoundRobin, created.Strategy)
+		require.Len(t, created.Entries, 2, "only the shared gpt-4o, from the two real providers")
+		for _, entry := range created.Entries {
+			require.Equal(t, rotation.EntryTypeModel, entry.Type)
+			require.NotEmpty(t, entry.ID)
+			require.Equal(t, map[string]string{"gpt-4o": "gpt-4o"}, entry.Deployments)
+		}
+		require.ElementsMatch(t, []string{"openai", "anthropic"}, []string{created.Entries[0].Provider, created.Entries[1].Provider})
+		// Clean up so the next body starts from an empty document.
+		remove := virtualProviderCtx("", "auto")
+		h.delete(remove)
+		require.Equal(t, fasthttp.StatusOK, remove.Response.StatusCode(), string(remove.Response.Body()))
+	}
+	require.Len(t, manager.settings, 4)
+}
+
+func TestVirtualProvidersHandlerAutoBlueprintGroupsFreeModelsFirst(t *testing.T) {
+	catalog := &fakeVirtualProvidersCatalog{
+		providers: []schemas.ModelProvider{"openai", "anthropic"},
+		models: map[schemas.ModelProvider][]string{
+			"openai":    {"gpt-4o"},
+			"anthropic": {"gpt-4o-free"},
+		},
+	}
+	h, _, _ := newVirtualProvidersTestHandlerWithCatalog(t, catalog)
+	// Round-robin is the default the blueprint proposes; a strategy the
+	// write names replaces it.
+	ctx := virtualProviderCtx(`{"name":"auto","blueprint":"auto","strategy":"ordered"}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	var created rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &created))
+	require.Equal(t, rotation.StrategyOrdered, created.Strategy)
+	require.Len(t, created.Entries, 2)
+	require.Equal(t, "anthropic", created.Entries[0].Provider, "the free variant is placed first in its group")
+	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o-free"}, created.Entries[0].Deployments)
+	require.Equal(t, "openai", created.Entries[1].Provider)
+	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o"}, created.Entries[1].Deployments)
+}
+
+func TestVirtualProvidersHandlerAutoBlueprintKeepsSuppliedEntries(t *testing.T) {
+	h, _, _ := newVirtualProvidersTestHandler(t)
+	ctx := virtualProviderCtx(`{"name":"auto","blueprint":"auto","strategy":"ordered","entries":[{"type":"model","provider":"openai","model":"gpt-4o"}]}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	var created rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &created))
+	require.Equal(t, rotation.StrategyOrdered, created.Strategy, "supplied entries keep the caller's strategy")
+	require.Len(t, created.Entries, 1)
+	require.Empty(t, created.Entries[0].Deployments)
+}
+
+func TestVirtualProvidersHandlerAutoBlueprintFailures(t *testing.T) {
+	// No shared model names: nothing to propose.
+	single := &fakeVirtualProvidersCatalog{
+		providers: []schemas.ModelProvider{"openai"},
+		models:    map[schemas.ModelProvider][]string{"openai": {"gpt-4o"}},
+	}
+	h, _, _ := newVirtualProvidersTestHandlerWithCatalog(t, single)
+	ctx := virtualProviderCtx(`{"name":"auto","blueprint":"auto"}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+
+	// No catalog at all: the blueprint cannot build entries, but a provider
+	// written with its own entries still saves.
+	h, _, _ = newVirtualProvidersTestHandlerWithCatalog(t, nil)
+	ctx = virtualProviderCtx(`{"name":"auto","blueprint":"auto"}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	ctx = virtualProviderCtx(`{"name":"auto","blueprint":"auto","entries":[{"type":"model","provider":"openai","model":"gpt-4o"}]}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+
+	// An unknown blueprint is a validation error on create.
+	ctx = virtualProviderCtx(`{"name":"other","blueprint":"cheapest"}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+}
+
+func TestVirtualProvidersHandlerProposal(t *testing.T) {
+	h, manager, store := newVirtualProvidersTestHandler(t)
+
+	ctx := proposalCtx("blueprint=auto")
+	h.proposal(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	var proposed rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &proposed))
+	require.Equal(t, rotation.DefaultAutoProviderName, proposed.Name)
+	require.Equal(t, rotation.StrategyRoundRobin, proposed.Strategy)
+	require.Len(t, proposed.Entries, 2)
+	// A proposal writes nothing and reloads nothing.
+	require.Empty(t, manager.settings)
+	settings, err := editionstore.GetRotationGroups(context.Background(), store)
+	require.NoError(t, err)
+	require.Empty(t, settings.Providers)
+
+	ctx = proposalCtx("blueprint=auto&name=mine")
+	h.proposal(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &proposed))
+	require.Equal(t, "mine", proposed.Name)
+
+	ctx = proposalCtx("blueprint=cheapest")
+	h.proposal(ctx)
+	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+
+	h, _, _ = newVirtualProvidersTestHandlerWithCatalog(t, nil)
+	ctx = proposalCtx("blueprint=auto")
+	h.proposal(ctx)
+	require.Equal(t, fasthttp.StatusNotImplemented, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+}
+
+func TestVirtualProvidersHandlerUpdateRebuildsAutoBlueprint(t *testing.T) {
+	h, _, _ := newVirtualProvidersTestHandler(t)
+	create := virtualProviderCtx(`{"name":"shared","strategy":"ordered","entries":[{"type":"model","provider":"openai","model":"only-openai"}]}`, "")
+	h.create(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), string(create.Response.Body()))
+
+	update := virtualProviderCtx(`{"name":"shared","blueprint":"auto","entries":[]}`, "shared")
+	h.update(update)
+	require.Equal(t, fasthttp.StatusOK, update.Response.StatusCode(), string(update.Response.Body()))
+	var updated rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(update.Response.Body(), &updated))
+	require.Equal(t, rotation.BlueprintAuto, updated.Blueprint)
+	require.Equal(t, rotation.StrategyRoundRobin, updated.Strategy)
+	require.Len(t, updated.Entries, 2)
 }

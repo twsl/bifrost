@@ -65,11 +65,14 @@ type Settings struct {
 }
 
 // VirtualProvider is a named provider clients call as "<name>/<model>". Its
-// strategy orders its entries; an empty strategy means ordered.
+// strategy orders its entries; an empty strategy means ordered. Blueprint
+// records that the entries were proposed by a blueprint (see BlueprintAuto);
+// it does not change routing, which always reads the stored entries.
 type VirtualProvider struct {
-	Name     string  `json:"name"`
-	Strategy string  `json:"strategy"`
-	Entries  []Entry `json:"entries"`
+	Name      string  `json:"name"`
+	Strategy  string  `json:"strategy"`
+	Blueprint string  `json:"blueprint,omitempty"`
+	Entries   []Entry `json:"entries"`
 }
 
 // Entry is one routing target of a virtual provider. Model entries name a
@@ -190,6 +193,9 @@ func ValidateSettings(settings Settings) error {
 		}
 		names[provider.Name] = struct{}{}
 		if err := validateStrategy(&provider.Strategy); err != nil {
+			return fmt.Errorf("virtual provider %q: %w", provider.Name, err)
+		}
+		if err := validateBlueprint(&provider.Blueprint); err != nil {
 			return fmt.Errorf("virtual provider %q: %w", provider.Name, err)
 		}
 		if err := validateEntries(provider); err != nil {

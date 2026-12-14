@@ -843,6 +843,219 @@ func TestValidatedSubscriptionFirstScenario(t *testing.T) {
 	}
 }
 
+// TestAutoProviderGroupsModelsByStrippedName pins the auto blueprint: models
+// are grouped by their name with known provider prefixes stripped, only names
+// more than one provider serves are proposed, and each serving model becomes
+// an entry that answers only its stripped name.
+func TestAutoProviderGroupsModelsByStrippedName(t *testing.T) {
+	provider := AutoProvider("", []CatalogModel{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "gpt-4o"},
+		{Provider: "groq", Model: "openai/gpt-4o"},
+		{Provider: "openrouter", Model: "openai/gpt-4o"},
+		{Provider: "openai", Model: "gpt-4o"}, // a duplicate listing is one entry
+		{Provider: "openai", Model: "llama-3"},
+		{Provider: "groq", Model: "llama-3"},
+		{Provider: "openai", Model: "only-openai"},
+		{Provider: "anthropic", Model: "only-anthropic"},
+		{Provider: "", Model: "gpt-4o"},
+		{Provider: "openai", Model: ""},
+	})
+	if provider.Name != DefaultAutoProviderName || provider.Blueprint != BlueprintAuto || provider.Strategy != StrategyRoundRobin {
+		t.Fatalf("auto provider = %+v, want name %q, blueprint %q, round-robin", provider, DefaultAutoProviderName, BlueprintAuto)
+	}
+	want := []Entry{
+		{Type: EntryTypeModel, Weight: 1, Provider: "anthropic", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+		{Type: EntryTypeModel, Weight: 1, Provider: "groq", Model: "openai/gpt-4o", Deployments: map[string]string{"gpt-4o": "openai/gpt-4o"}},
+		{Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+		{Type: EntryTypeModel, Weight: 1, Provider: "openrouter", Model: "openai/gpt-4o", Deployments: map[string]string{"gpt-4o": "openai/gpt-4o"}},
+		{Type: EntryTypeModel, Weight: 1, Provider: "groq", Model: "llama-3", Deployments: map[string]string{"llama-3": "llama-3"}},
+		{Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "llama-3", Deployments: map[string]string{"llama-3": "llama-3"}},
+	}
+	if len(provider.Entries) != len(want) {
+		t.Fatalf("auto entries = %+v, want %+v", provider.Entries, want)
+	}
+	for i := range want {
+		got := provider.Entries[i]
+		got.ID = ""
+		if got.Type != want[i].Type || got.Weight != want[i].Weight || got.Provider != want[i].Provider || got.Model != want[i].Model || len(got.Deployments) != 1 || got.Deployments == nil {
+			t.Fatalf("entry[%d] = %+v, want %+v", i, provider.Entries[i], want[i])
+		}
+		for requested, upstream := range want[i].Deployments {
+			if got.Deployments[requested] != upstream {
+				t.Fatalf("entry[%d] deployments = %v, want %v", i, got.Deployments, want[i].Deployments)
+			}
+		}
+	}
+	settings := Settings{Providers: []VirtualProvider{provider}}
+	if err := ValidateSettings(settings); err != nil {
+		t.Fatalf("a proposed auto provider must validate: %v", err)
+	}
+	if got := ExposedModels(settings.Providers[0]); !equalStrings(got, []string{"gpt-4o", "llama-3"}) {
+		t.Fatalf("exposed models = %v, want the stripped names", got)
+	}
+}
+
+// TestStrippedModelNameKeepsUnknownPrefixes pins that only known provider
+// prefixes strip, repeatedly, while a namespace that is not a provider stays.
+func TestStrippedModelNameKeepsUnknownPrefixes(t *testing.T) {
+	cases := map[string]string{
+		"gpt-4o":                      "gpt-4o",
+		"openai/gpt-4o":               "gpt-4o",
+		"openrouter/openai/gpt-4o":    "gpt-4o",
+		"meta-llama/Llama-3.1-8B":     "meta-llama/Llama-3.1-8B",
+		"owner/meta-llama/Llama-3.1":  "owner/meta-llama/Llama-3.1",
+		"anthropic/claude-sonnet-4-5": "claude-sonnet-4-5",
+		"gpt-4o-free":                 "gpt-4o",
+		"openai/gpt-4o-free":          "gpt-4o",
+		"llama-3.1:free":              "llama-3.1",
+		"gpt-4o-free-free":            "gpt-4o",
+		"free":                        "free",
+		"-free":                       "-free",
+	}
+	for model, want := range cases {
+		if got := StrippedModelName(model); got != want {
+			t.Errorf("StrippedModelName(%q) = %q, want %q", model, got, want)
+		}
+	}
+	// A name only one segment of which is a known provider strips that one
+	// segment and keeps the rest, including a further slash.
+	provider := AutoProvider("ns", []CatalogModel{
+		{Provider: "openai", Model: "meta-llama/Llama-3.1-8B"},
+		{Provider: "groq", Model: "meta-llama/Llama-3.1-8B"},
+	})
+	if len(provider.Entries) != 2 {
+		t.Fatalf("a shared namespaced name must propose both providers: %+v", provider.Entries)
+	}
+	for _, entry := range provider.Entries {
+		if entry.Deployments["meta-llama/Llama-3.1-8B"] != "meta-llama/Llama-3.1-8B" {
+			t.Fatalf("entry deployments = %v, want the full namespaced name", entry.Deployments)
+		}
+	}
+}
+
+// TestAutoProviderGroupsFreeModelsFirst pins that free variants of a model
+// join the group of their stripped name and are placed before the paid
+// models of that name, while a free variant only one provider serves is not
+// proposed on its own.
+func TestAutoProviderGroupsFreeModelsFirst(t *testing.T) {
+	provider := AutoProvider("auto", []CatalogModel{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "gpt-4o-free"},
+		{Provider: "groq", Model: "openai/gpt-4o"},
+		{Provider: "openai", Model: "solo"},
+		{Provider: "openai", Model: "solo-free"},
+		{Provider: "anthropic", Model: "solo-free"},
+	})
+	// solo-free groups solo across openai and anthropic, so the group is
+	// proposed; its free entries lead it.
+	want := []struct{ provider, model, upstream string }{
+		{"anthropic", "gpt-4o-free", "gpt-4o-free"},
+		{"groq", "openai/gpt-4o", "openai/gpt-4o"},
+		{"openai", "gpt-4o", "gpt-4o"},
+		{"anthropic", "solo-free", "solo-free"},
+		{"openai", "solo-free", "solo-free"},
+		{"openai", "solo", "solo"},
+	}
+	if len(provider.Entries) != len(want) {
+		t.Fatalf("auto entries = %+v, want %d entries", provider.Entries, len(want))
+	}
+	for i, w := range want {
+		entry := provider.Entries[i]
+		if entry.Provider != w.provider || entry.Model != w.model {
+			t.Fatalf("entry[%d] = %s/%s, want %s/%s (full %+v)", i, entry.Provider, entry.Model, w.provider, w.model, provider.Entries)
+		}
+		bare := StrippedModelName(w.model)
+		if entry.Deployments[bare] != w.upstream {
+			t.Fatalf("entry[%d] deployments = %v, want %s -> %s", i, entry.Deployments, bare, w.upstream)
+		}
+	}
+
+	// With the strategy edited from the round-robin default to ordered, the
+	// free target is the first attempt for its stripped name.
+	provider.Strategy = StrategyOrdered
+	plugin, err := New(Settings{Providers: []VirtualProvider{provider}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider("auto")) })
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &provider, "gpt-4o"), []target{
+		{provider: "anthropic", model: "gpt-4o-free"},
+		{provider: "groq", model: "openai/gpt-4o"},
+		{provider: "openai", model: "gpt-4o"},
+	})
+}
+
+// TestAutoBlueprintValidation pins that only the auto blueprint (any case) is
+// accepted and stored in its canonical spelling.
+func TestAutoBlueprintValidation(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{Name: "team", Blueprint: "AUTO"}}}
+	if err := ValidateSettings(settings); err != nil {
+		t.Fatalf("blueprint AUTO rejected: %v", err)
+	}
+	if settings.Providers[0].Blueprint != BlueprintAuto {
+		t.Fatalf("blueprint normalized to %q, want %q", settings.Providers[0].Blueprint, BlueprintAuto)
+	}
+	settings = Settings{Providers: []VirtualProvider{{Name: "team", Blueprint: "cheapest"}}}
+	if err := ValidateSettings(settings); err == nil {
+		t.Fatal("an unknown blueprint must be rejected")
+	}
+}
+
+// TestAutoProviderRoundRobinServesSharedModels pins that a proposed auto
+// provider rotates between the providers serving the requested stripped name
+// and leaves models no entry serves untouched.
+func TestAutoProviderRoundRobinServesSharedModels(t *testing.T) {
+	const name = "auto-rr-team"
+	proposed := AutoProvider(name, []CatalogModel{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "gpt-4o"},
+		{Provider: "openai", Model: "only-openai"},
+	})
+	plugin, err := New(Settings{Providers: []VirtualProvider{proposed}}, liveWithKeys(t, map[string]map[string]string{}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider(name)) })
+
+	primaries := make([]string, 0, 4)
+	for range 4 {
+		ctx, req := virtualRequest(t, schemas.ModelProvider(name), "gpt-4o")
+		if err := plugin.PreRequestHook(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		provider, model, fallbacks := req.GetRequestFields()
+		if model != "gpt-4o" || len(fallbacks) != 1 || fallbacks[0].Model != "gpt-4o" {
+			t.Fatalf("chain for a shared name = %s/%s + %v, want both providers on gpt-4o only", provider, model, fallbacks)
+		}
+		primaries = append(primaries, string(provider))
+	}
+	if primaries[0] == primaries[1] || primaries[0] != primaries[2] || primaries[1] != primaries[3] {
+		t.Fatalf("round-robin primaries = %v, want alternating providers", primaries)
+	}
+
+	ctx, req := virtualRequest(t, schemas.ModelProvider(name), "only-openai")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := chainOf(ctx, req); len(got) != 1 || got[0] != (target{provider: schemas.ModelProvider(name), model: "only-openai"}) {
+		t.Fatalf("a name no shared entry serves must be untouched: %+v", got)
+	}
+}
+
+func BenchmarkAutoProvider(b *testing.B) {
+	var models []CatalogModel
+	for p := range 20 {
+		for m := range 50 {
+			models = append(models, CatalogModel{Provider: "provider-" + string(rune('a'+p)), Model: "model-" + string(rune('a'+m%26)) + string(rune('0'+m/26))})
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = AutoProvider("auto", models)
+	}
+}
+
 func BenchmarkVirtualProviderUnmatched(b *testing.B) {
 	plugin, err := New(testSettings(), nil, nil)
 	if err != nil {

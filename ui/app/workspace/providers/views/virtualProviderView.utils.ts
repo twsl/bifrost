@@ -134,6 +134,7 @@ export function buildProviderUpdate(
 	return {
 		name: provider.name,
 		strategy: patch.strategy ?? provider.strategy,
+		blueprint: provider.blueprint,
 		entries: patch.entries ?? provider.entries ?? [],
 	};
 }

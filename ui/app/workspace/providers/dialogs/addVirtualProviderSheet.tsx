@@ -4,12 +4,12 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getErrorMessage } from "@/lib/store";
-import { useVirtualProviderCreate } from "@/lib/registries/virtualProviders";
+import { useVirtualProviderCreate, useVirtualProviderProposal } from "@/lib/registries/virtualProviders";
 import { virtualProviderFormSchema } from "@/lib/types/schemas";
 import type { VirtualProvider } from "@/lib/types/virtualProviders";
 import { strategyHintKey, strategyLabelKey, virtualProviderStrategies } from "../views/virtualProviderView.utils";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -24,25 +24,73 @@ interface AddVirtualProviderSheetProps {
 	onCreated: (provider: VirtualProvider) => void;
 }
 
-/** Asks for a name and a strategy. The provider starts with no entries; they are added from its own view. */
+const blueprintValues = ["manual", "auto"] as const;
+
+/** Asks for a name and a strategy. The manual provider starts with no entries; they are added from its own view. The auto blueprint instead proposes entries from the model catalog and the provider starts with them. */
 export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtualProviderSheetProps) {
 	const { t } = useTranslation("models");
 	const { t: tCommon } = useTranslation("common");
 	const [createVirtualProvider, { isLoading }] = useVirtualProviderCreate();
 	const form = useForm<FormData>({
 		resolver: zodResolver(virtualProviderFormSchema),
-		defaultValues: { name: "", strategy: "ordered" },
+		defaultValues: { name: "", strategy: "ordered", blueprint: "manual" },
 	});
+	const blueprint = form.watch("blueprint");
+	const {
+		data: proposed,
+		isLoading: proposalLoading,
+		error: proposalError,
+	} = useVirtualProviderProposal("auto", blueprint !== "auto" || !open);
 
 	useEffect(() => {
 		if (open) {
-			form.reset({ name: "", strategy: "ordered" });
+			form.reset({ name: "", strategy: "ordered", blueprint: "manual" });
 		}
-	}, [open]);
+	}, [open, form]);
+
+	const proposalGroups = useMemo(() => {
+		const groups = new Set<string>();
+		for (const entry of proposed?.entries ?? []) {
+			for (const requested of Object.keys(entry.deployments ?? {})) {
+				groups.add(requested);
+			}
+		}
+		return groups.size;
+	}, [proposed]);
+
+	const onBlueprintChange = (value: FormData["blueprint"]) => {
+		form.setValue("blueprint", value);
+		if (value === "auto") {
+			if (!form.getValues("name")) {
+				form.setValue("name", "auto");
+			}
+			form.setValue("strategy", "round-robin");
+		}
+	};
+
+	const blueprintHint = (): string => {
+		if (blueprint === "manual") {
+			return t("virtualProviders.blueprintManualHint");
+		}
+		if (proposalError) {
+			return t("virtualProviders.blueprintAutoFailed");
+		}
+		if (proposalLoading || !proposed) {
+			return t("virtualProviders.blueprintAutoLoading");
+		}
+		if (proposed.entries.length === 0) {
+			return t("virtualProviders.blueprintAutoNone");
+		}
+		return t("virtualProviders.blueprintAutoSummary", { groups: proposalGroups, targets: proposed.entries.length });
+	};
 
 	const onSubmit = async (data: FormData) => {
 		try {
-			const created = await createVirtualProvider({ name: data.name, strategy: data.strategy, entries: [] }).unwrap();
+			const body: VirtualProvider =
+				data.blueprint === "auto"
+					? { name: data.name, strategy: data.strategy, blueprint: "auto", entries: proposed?.entries ?? [] }
+					: { name: data.name, strategy: data.strategy, entries: [] };
+			const created = await createVirtualProvider(body).unwrap();
 			onCreated(created);
 		} catch (err) {
 			if ((err as { status?: number })?.status === 409) {
@@ -52,6 +100,9 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 			toast.error(t("virtualProviders.createFailed"), { description: getErrorMessage(err) });
 		}
 	};
+
+	const createDisabled =
+		isLoading || (blueprint === "auto" && (proposalLoading || !!proposalError || !proposed || proposed.entries.length === 0));
 
 	return (
 		<Sheet open={open} onOpenChange={(next) => !next && onClose()}>
@@ -77,6 +128,31 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 											{...field}
 										/>
 									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<FormField
+							control={form.control}
+							name="blueprint"
+							render={({ field }) => (
+								<FormItem className="flex flex-col gap-3">
+									<FormLabel>{t("virtualProviders.blueprint")}</FormLabel>
+									<Select value={field.value} onValueChange={onBlueprintChange}>
+										<FormControl>
+											<SelectTrigger className="w-full" data-testid="virtual-provider-create-blueprint">
+												<SelectValue />
+											</SelectTrigger>
+										</FormControl>
+										<SelectContent>
+											{blueprintValues.map((value) => (
+												<SelectItem key={value} value={value} data-testid={`virtual-provider-create-blueprint-${value}`}>
+													{t(value === "auto" ? "virtualProviders.blueprintAuto" : "virtualProviders.blueprintManual")}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+									<FormDescription data-testid="virtual-provider-blueprint-hint">{blueprintHint()}</FormDescription>
 									<FormMessage />
 								</FormItem>
 							)}
@@ -110,7 +186,7 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 							<Button type="button" variant="outline" onClick={onClose} disabled={isLoading} data-testid="virtual-provider-add-cancel-btn">
 								{tCommon("cancel")}
 							</Button>
-							<Button type="submit" isLoading={isLoading} disabled={isLoading} data-testid="virtual-provider-create-btn">
+							<Button type="submit" isLoading={isLoading} disabled={createDisabled} data-testid="virtual-provider-create-btn">
 								{t("virtualProviders.create")}
 							</Button>
 						</SheetFooter>

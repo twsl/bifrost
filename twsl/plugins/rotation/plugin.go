@@ -162,9 +162,10 @@ func cloneSettings(settings Settings) Settings {
 	out := Settings{Providers: make([]VirtualProvider, len(settings.Providers)), legacy: settings.legacy}
 	for i, provider := range settings.Providers {
 		out.Providers[i] = VirtualProvider{
-			Name:     provider.Name,
-			Strategy: provider.Strategy,
-			Entries:  make([]Entry, len(provider.Entries)),
+			Name:      provider.Name,
+			Strategy:  provider.Strategy,
+			Blueprint: provider.Blueprint,
+			Entries:   make([]Entry, len(provider.Entries)),
 		}
 		for j, entry := range provider.Entries {
 			entry.Members = slices.Clone(entry.Members)
