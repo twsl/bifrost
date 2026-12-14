@@ -140,6 +140,7 @@
 		"statusHelp": "匹配提供商失败响应的 HTTP 状态码。成功的请求返回 200。",
 		"signalRequired": "请至少添加一个信号",
 		"addSignal": "添加信号",
+		"dragHandleAria": "拖动以重新排序",
 		"removeSignal": "移除信号",
 		"headerName": "响应头名称",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

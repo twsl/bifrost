@@ -140,6 +140,7 @@
 		"statusHelp": "Сопоставляет HTTP-код неудачных ответов провайдера. Успешные запросы сообщают 200.",
 		"signalRequired": "Добавьте хотя бы один сигнал",
 		"addSignal": "Добавить сигнал",
+		"dragHandleAria": "Перетащите, чтобы изменить порядок",
 		"removeSignal": "Удалить сигнал",
 		"headerName": "Имя заголовка",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

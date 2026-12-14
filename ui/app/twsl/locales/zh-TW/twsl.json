@@ -140,6 +140,7 @@
 		"statusHelp": "比對提供者失敗回應的 HTTP 狀態碼。成功的請求回報 200。",
 		"signalRequired": "請至少新增一個訊號",
 		"addSignal": "新增訊號",
+		"dragHandleAria": "拖曳以重新排序",
 		"removeSignal": "移除訊號",
 		"headerName": "標頭名稱",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

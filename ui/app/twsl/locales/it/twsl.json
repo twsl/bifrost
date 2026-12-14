@@ -140,6 +140,7 @@
 		"statusHelp": "Corrisponde allo stato HTTP delle risposte non riuscite del provider. Le richieste riuscite riportano 200.",
 		"signalRequired": "Aggiungi almeno un segnale",
 		"addSignal": "Aggiungi segnale",
+		"dragHandleAria": "Trascina per riordinare",
 		"removeSignal": "Rimuovi segnale",
 		"headerName": "Nome dell'header",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

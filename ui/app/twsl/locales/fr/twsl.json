@@ -140,6 +140,7 @@
 		"statusHelp": "Correspond au statut HTTP des réponses échouées du fournisseur. Les requêtes réussies indiquent 200.",
 		"signalRequired": "Ajoutez au moins un signal",
 		"addSignal": "Ajouter un signal",
+		"dragHandleAria": "Glisser pour réordonner",
 		"removeSignal": "Supprimer le signal",
 		"headerName": "Nom de l'en-tête",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

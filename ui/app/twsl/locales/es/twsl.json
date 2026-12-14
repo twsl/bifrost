@@ -140,6 +140,7 @@
 		"statusHelp": "Coincide con el estado HTTP de las respuestas fallidas del proveedor. Las solicitudes correctas informan 200.",
 		"signalRequired": "Añade al menos una señal",
 		"addSignal": "Añadir señal",
+		"dragHandleAria": "Arrastra para reordenar",
 		"removeSignal": "Eliminar señal",
 		"headerName": "Nombre de cabecera",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

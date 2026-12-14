@@ -140,6 +140,7 @@
 		"statusHelp": "Prüft den HTTP-Status fehlgeschlagener Provider-Antworten. Erfolgreiche Anfragen melden 200.",
 		"signalRequired": "Mindestens ein Signal hinzufügen",
 		"addSignal": "Signal hinzufügen",
+		"dragHandleAria": "Zum Sortieren ziehen",
 		"removeSignal": "Signal entfernen",
 		"headerName": "Header-Name",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

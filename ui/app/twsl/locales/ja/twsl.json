@@ -140,6 +140,7 @@
 		"statusHelp": "プロバイダーの失敗したレスポンスの HTTP ステータスに一致します。成功したリクエストは 200 です。",
 		"signalRequired": "シグナルを 1 つ以上追加してください",
 		"addSignal": "シグナルを追加",
+		"dragHandleAria": "ドラッグして並べ替え",
 		"removeSignal": "シグナルを削除",
 		"headerName": "ヘッダー名",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",
