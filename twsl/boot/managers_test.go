@@ -54,7 +54,7 @@ func usageBudgetManagersFixture(t *testing.T, withClient bool) (*Managers, *bifr
 		livestore.Rec(live.Collections.ProviderKeys, keyB),
 	}))
 	cfg := &lib.Config{LiveStore: live, ConfigStore: store}
-	plugin, err := usagebudget.Init(ctx, live, usagebudget.Settings{
+	plugin, err := usagebudget.Init(ctx, live, nil, usagebudget.Settings{
 		Providers: map[schemas.ModelProvider]usagebudget.Policy{schemas.OpencodeGo: {Enabled: true}},
 	}, map[string]bool{"key-a": false, "key-b": false, "key-other": false},
 		map[string]bool{"opencode-go": false}, true, nil)

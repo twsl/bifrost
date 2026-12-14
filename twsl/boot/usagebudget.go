@@ -7,6 +7,7 @@ import (
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/server"
 	"github.com/twsl/bifrost/twsl/migrations"
+	"github.com/twsl/bifrost/twsl/pluginlogs"
 	"github.com/twsl/bifrost/twsl/plugins/usagebudget"
 	"github.com/twsl/bifrost/twsl/tables"
 )
@@ -57,5 +58,5 @@ func newUsageBudget(ctx context.Context, cfg *lib.Config) (schemas.BasePlugin, e
 			providerPreferences[row.Provider] = row.Enabled
 		}
 	}
-	return usagebudget.Init(ctx, cfg.LiveStore, settings, preferences, providerPreferences, cfg.ConfigStore != nil, cfg.ModelCatalog)
+	return usagebudget.Init(ctx, cfg.LiveStore, pluginlogs.Wrap(usagebudget.PluginName, logger), settings, preferences, providerPreferences, cfg.ConfigStore != nil, cfg.ModelCatalog)
 }
