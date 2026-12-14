@@ -403,7 +403,7 @@ export interface OAuthKeyConfig {
 	extra_params?: Record<string, string>;
 	assertion_lifetime_seconds?: number;
 	// UI-only discriminator; not sent to the API.
-	_auth_type?: "api_key" | "oauth";
+	_auth_type?: "api_key" | "oauth" | "subscription";
 }
 
 // Default OAuthKeyConfig
@@ -450,7 +450,7 @@ export interface IdentitySource {
 export interface AnthropicKeyConfig {
 	workload_identity?: AnthropicWorkloadIdentityConfig;
 	// UI-only discriminator; not sent to the API.
-	_auth_type?: "api_key" | "workload_identity";
+	_auth_type?: "api_key" | "workload_identity" | "subscription";
 }
 
 // Seed for the "Workload Identity" tab, so its inputs are controlled from the first keystroke.

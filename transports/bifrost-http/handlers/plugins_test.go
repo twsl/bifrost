@@ -87,6 +87,7 @@ func (noopPluginManager) NormalizePluginConfig(_ string, _ map[string]any) (map[
 func (noopPluginManager) IsFixedBuiltinPlugin(name string) bool {
 	return lib.IsFixedBuiltinPlugin(name)
 }
+func (noopPluginManager) CustomPluginNames() []string { return nil }
 func (noopPluginManager) ExpandPluginConfigForAPI(_ string, _ map[string]any) (map[string]any, error) {
 	return nil, nil
 }
@@ -630,6 +631,63 @@ func TestGetLoadedPlugins(t *testing.T) {
 		if response.Plugins[i] != name {
 			t.Errorf("plugins[%d] = %q, want %q", i, response.Plugins[i], name)
 		}
+	}
+}
+
+// editionPluginsLoader reports compiled-in plugins that have no config-store row.
+type editionPluginsLoader struct {
+	noopPluginManager
+	names    []string
+	statuses map[string]schemas.PluginStatus
+}
+
+func (l editionPluginsLoader) CustomPluginNames() []string { return l.names }
+func (l editionPluginsLoader) GetPluginStatus(context.Context) map[string]schemas.PluginStatus {
+	return l.statuses
+}
+
+type editionPluginsStore struct{ capturePluginsStore }
+
+func (*editionPluginsStore) GetPlugins(context.Context) ([]*configstoreTables.TablePlugin, error) {
+	return nil, nil
+}
+
+// Compiled-in edition plugins must show up as custom on both plugins endpoints
+// even though the config store has no row and no .so path for them.
+func TestCompiledInPluginsAppearAsCustom(t *testing.T) {
+	manager := editionPluginsLoader{
+		names: []string{"edition-plugin"},
+		statuses: map[string]schemas.PluginStatus{
+			"edition-plugin": {Name: "edition-plugin", Status: schemas.PluginStatusActive},
+		},
+	}
+	h := &PluginsHandler{manager: manager, configStore: &editionPluginsStore{}}
+
+	listCtx := &fasthttp.RequestCtx{}
+	h.getPlugins(listCtx)
+	var list struct {
+		Plugins []PluginResponse `json:"plugins"`
+	}
+	if err := json.Unmarshal(listCtx.Response.Body(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Plugins) != 1 || list.Plugins[0].Name != "edition-plugin" || !list.Plugins[0].IsCustom ||
+		!list.Plugins[0].Enabled || list.Plugins[0].Status.Status != schemas.PluginStatusActive {
+		t.Fatalf("list response = %+v", list.Plugins)
+	}
+
+	detailCtx := &fasthttp.RequestCtx{}
+	detailCtx.SetUserValue("name", "edition-plugin")
+	h.getPlugin(detailCtx)
+	if detailCtx.Response.StatusCode() != 200 {
+		t.Fatalf("detail status = %d: %s", detailCtx.Response.StatusCode(), detailCtx.Response.Body())
+	}
+	var detail PluginResponse
+	if err := json.Unmarshal(detailCtx.Response.Body(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if !detail.IsCustom || detail.Name != "edition-plugin" {
+		t.Fatalf("detail response = %+v", detail)
 	}
 }
 

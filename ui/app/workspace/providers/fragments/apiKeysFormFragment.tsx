@@ -21,6 +21,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TagInput } from "@/components/ui/tagInput";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useProviderKeyAuthMethod } from "@/lib/registries/providerKeyAuthMethod";
 import { isRedacted } from "@/lib/utils/validation";
 import { Info } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -236,6 +237,10 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 	const isAnthropic = effectiveProvider === "anthropic";
 	const isKeylessProvider = isOllama || isSGL;
 	const supportsBatchAPI = BATCH_SUPPORTED_PROVIDERS.includes(effectiveProvider);
+	// An edition may add a sign-in section that creates this key's credential
+	// (the twsl subscription sign-in for anthropic/openai). Undefined in the OSS
+	// build, where the form renders exactly as before.
+	const keyAuthMethod = useProviderKeyAuthMethod(effectiveProvider);
 
 	// Auth type state for Azure: 'api_key', 'entra_id', or 'default_credential'
 	const [azureAuthType, setAzureAuthType] = useState<"api_key" | "entra_id" | "default_credential">("api_key");
@@ -1978,6 +1983,7 @@ export function ApiKeyFormFragment({ control, providerName, baseProviderType, fo
 					)}
 				</div>
 			)}
+			{keyAuthMethod && <keyAuthMethod.Content provider={providerName} baseProvider={effectiveProvider} form={form} />}
 			{isGithubCopilot && (
 				<div className="space-y-4">
 					<Separator />

@@ -243,6 +243,7 @@ export const baseApi = createApi({
 		"CircuitBreakerPolicies",
 		"CircuitBreakerState",
 		"ProviderUsageBudget",
+		"AuthProviderAccounts",
 		"VirtualProviders",
 		"AlertChannels",
 		"AlertRules",

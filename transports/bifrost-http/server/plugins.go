@@ -307,6 +307,12 @@ func (s *BifrostHTTPServer) IsFixedBuiltinPlugin(name string) bool {
 	return lib.IsFixedBuiltinPlugin(name)
 }
 
+// CustomPluginNames implements handlers.PluginManager. The OSS server compiles
+// no edition plugins into itself, so it reports none.
+func (s *BifrostHTTPServer) CustomPluginNames() []string {
+	return nil
+}
+
 // loadBuiltinPlugins loads required built-in plugins in specific order
 func (s *BifrostHTTPServer) loadBuiltinPlugins(ctx context.Context) error {
 	builtinPlacement := schemas.Ptr(schemas.PluginPlacementBuiltin)

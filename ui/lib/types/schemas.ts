@@ -713,7 +713,7 @@ export const isLiteralHTTPSURL = (v: { value?: string; ref?: string; type?: stri
 // the form rather than at the first inference call; references resolve elsewhere.
 export const oauthKeyConfigSchema = z
 	.object({
-		_auth_type: z.enum(["api_key", "oauth"]).optional(),
+		_auth_type: z.enum(["api_key", "oauth", "subscription"]).optional(),
 		grant_type: z.enum(["client_credentials", "jwt_bearer"]).optional(),
 		token_url: secretVarSchema.optional(),
 		client_id: secretVarSchema.optional(),
@@ -732,8 +732,8 @@ export const oauthKeyConfigSchema = z
 		assertion_lifetime_seconds: z.number().int().optional(),
 	})
 	.superRefine((data, ctx) => {
-		// The API-key tab leaves this block inert; only an OAuth block is checked.
-		if (data._auth_type === "api_key") return;
+		// The API-key and subscription tabs leave this block inert; only an OAuth block is checked.
+		if (data._auth_type === "api_key" || data._auth_type === "subscription") return;
 		const started =
 			data._auth_type === "oauth" ||
 			isSecretVarSet(data.token_url) ||
@@ -825,12 +825,12 @@ export const anthropicWorkloadIdentityComplete = (data: Record<string, unknown> 
 // block must be whole: the server rejects a missing ID or an identity source without its field.
 export const anthropicKeyConfigSchema = z
 	.object({
-		_auth_type: z.enum(["api_key", "workload_identity"]).optional(),
+		_auth_type: z.enum(["api_key", "workload_identity", "subscription"]).optional(),
 		workload_identity: anthropicWorkloadIdentitySchema.optional(),
 	})
 	.superRefine((data, ctx) => {
-		// The API-key tab leaves the block inert; it is dropped on save.
-		if (data._auth_type === "api_key") return;
+		// The API-key and subscription tabs leave the block inert; it is dropped on save.
+		if (data._auth_type === "api_key" || data._auth_type === "subscription") return;
 		if (data._auth_type !== "workload_identity" && !data.workload_identity) return;
 		const wif = data.workload_identity;
 		const required = [
