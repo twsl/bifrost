@@ -12,9 +12,12 @@ import { getErrorMessage } from "@/lib/store";
 import { useGetProviderKeysQuery } from "@/lib/store/apis/providersApi";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CircuitBreakerOperator, CircuitBreakerPolicy, CircuitBreakerSignalSource } from "@/lib/types/circuitBreaker";
+import { cn } from "@/lib/utils";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { DragDropProvider } from "@dnd-kit/react";
+import { useSortable } from "@dnd-kit/react/sortable";
+import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -136,7 +139,7 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 	const primaryProvider = watch("primary_provider");
 	const primaryModel = watch("primary_model");
 	const { data: providerKeys = [], isLoading: isLoadingKeys } = useGetProviderKeysQuery(primaryProvider, { skip: !primaryProvider });
-	const { fields, append, remove } = useFieldArray({ control, name: "signals" });
+	const { fields, append, remove, move } = useFieldArray({ control, name: "signals" });
 	const useRecentHeadersQuery = store.useGetCircuitBreakerRecentHeadersQuery;
 	const { data: recentHeaders, isLoading: isLoadingRecentHeaders } = useRecentHeadersQuery(
 		{ provider: primaryProvider, model: primaryModel },
@@ -148,6 +151,13 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 		if (!open) return;
 		reset(formDefaults(policy));
 	}, [open, policy, reset]);
+
+	const handleSignalDragOver = (sourceId: string, targetId: string) => {
+		const from = fields.findIndex((field) => field.id === sourceId);
+		const to = fields.findIndex((field) => field.id === targetId);
+		if (from < 0 || to < 0 || from === to) return;
+		move(from, to);
+	};
 
 	const onSubmit = async (data: PolicyFormValue) => {
 		try {
@@ -366,217 +376,239 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 									</Button>
 								</div>
 								<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.signalsHelp")}</p>
-								{fields.map((field, index) => {
-									const source = watch(`signals.${index}.source`);
-									return (
-										<div key={field.id} className="space-y-2 rounded-md border p-3">
-											<div className="flex items-start gap-2">
-												<div className="flex-1 space-y-2">
-													<Label htmlFor={`circuit-breaker-source-${index}`}>{t("circuitBreaker.sheet.signalSource")}</Label>
-													<Controller
-														control={control}
-														name={`signals.${index}.source`}
-														render={({ field: sourceField }) => (
-															<Select
-																value={sourceField.value}
-																onValueChange={(value) => {
-																	sourceField.onChange(value as CircuitBreakerSignalSource);
-																	if (value !== "response_header") {
-																		setValue(`signals.${index}.header_name`, "", { shouldDirty: true });
-																		setValue(`signals.${index}.match_value`, "", { shouldDirty: true });
-																	}
-																	if (value !== "response_status") {
-																		setValue(`signals.${index}.status_code`, "", { shouldDirty: true });
-																		setValue(`signals.${index}.status_min`, "", { shouldDirty: true });
-																		setValue(`signals.${index}.status_max`, "", { shouldDirty: true });
-																	}
-																}}
+								<DragDropProvider
+									onDragOver={(event) => {
+										const { source, target } = event.operation;
+										if (!source || !target) return;
+										handleSignalDragOver(String(source.id), String(target.id));
+									}}
+								>
+									{fields.map((field, index) => {
+										const source = watch(`signals.${index}.source`);
+										return (
+											<SortableSignalCard key={field.id} id={field.id} index={index}>
+												{(handleRef) => (
+													<>
+														<div className="flex items-start gap-2">
+															<div
+																ref={handleRef}
+																className="mt-7 cursor-grab active:cursor-grabbing"
+																role="button"
+																tabIndex={0}
+																aria-label={t("circuitBreaker.sheet.dragHandleAria")}
+																data-testid={`circuit-breaker-signal-${index}-handle`}
 															>
-																<SelectTrigger
-																	id={`circuit-breaker-source-${index}`}
-																	data-testid={`circuit-breaker-signal-${index}-source-select`}
-																>
-																	<SelectValue />
-																</SelectTrigger>
-																<SelectContent>
-																	<SelectItem value="response_header">{t("circuitBreaker.sheet.sourceResponseHeader")}</SelectItem>
-																	<SelectItem value="response_status">{t("circuitBreaker.sheet.sourceResponseStatus")}</SelectItem>
-																	<SelectItem value="usage_budget_reached">{t("circuitBreaker.sheet.sourceUsageBudget")}</SelectItem>
-																	<SelectItem value="governance_limit_reached">
-																		{t("circuitBreaker.sheet.sourceGovernanceLimit")}
-																	</SelectItem>
-																</SelectContent>
-															</Select>
-														)}
-													/>
-												</div>
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon"
-													aria-label={t("circuitBreaker.sheet.removeSignal")}
-													onClick={() => remove(index)}
-													data-testid={`circuit-breaker-signal-${index}-remove-btn`}
-												>
-													<Trash2 className="h-4 w-4" />
-												</Button>
-											</div>
+																<GripVertical className="text-muted-foreground h-4 w-4" />
+															</div>
+															<div className="flex-1 space-y-2">
+																<Label htmlFor={`circuit-breaker-source-${index}`}>{t("circuitBreaker.sheet.signalSource")}</Label>
+																<Controller
+																	control={control}
+																	name={`signals.${index}.source`}
+																	render={({ field: sourceField }) => (
+																		<Select
+																			value={sourceField.value}
+																			onValueChange={(value) => {
+																				sourceField.onChange(value as CircuitBreakerSignalSource);
+																				if (value !== "response_header") {
+																					setValue(`signals.${index}.header_name`, "", { shouldDirty: true });
+																					setValue(`signals.${index}.match_value`, "", { shouldDirty: true });
+																				}
+																				if (value !== "response_status") {
+																					setValue(`signals.${index}.status_code`, "", { shouldDirty: true });
+																					setValue(`signals.${index}.status_min`, "", { shouldDirty: true });
+																					setValue(`signals.${index}.status_max`, "", { shouldDirty: true });
+																				}
+																			}}
+																		>
+																			<SelectTrigger
+																				id={`circuit-breaker-source-${index}`}
+																				data-testid={`circuit-breaker-signal-${index}-source-select`}
+																			>
+																				<SelectValue />
+																			</SelectTrigger>
+																			<SelectContent>
+																				<SelectItem value="response_header">{t("circuitBreaker.sheet.sourceResponseHeader")}</SelectItem>
+																				<SelectItem value="response_status">{t("circuitBreaker.sheet.sourceResponseStatus")}</SelectItem>
+																				<SelectItem value="usage_budget_reached">{t("circuitBreaker.sheet.sourceUsageBudget")}</SelectItem>
+																				<SelectItem value="governance_limit_reached">
+																					{t("circuitBreaker.sheet.sourceGovernanceLimit")}
+																				</SelectItem>
+																			</SelectContent>
+																		</Select>
+																	)}
+																/>
+															</div>
+															<Button
+																type="button"
+																variant="ghost"
+																size="icon"
+																aria-label={t("circuitBreaker.sheet.removeSignal")}
+																onClick={() => remove(index)}
+																data-testid={`circuit-breaker-signal-${index}-remove-btn`}
+															>
+																<Trash2 className="h-4 w-4" />
+															</Button>
+														</div>
 
-											{source === "usage_budget_reached" || source === "governance_limit_reached" ? (
-												<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.limitHelp")}</p>
-											) : source === "response_status" ? (
-												<div className="space-y-2">
-													<Label htmlFor={`circuit-breaker-status-mode-${index}`}>{t("circuitBreaker.sheet.statusMode")}</Label>
-													<Controller
-														control={control}
-														name={`signals.${index}.status_mode`}
-														render={({ field: statusModeField }) => (
-															<Select value={statusModeField.value} onValueChange={(v) => statusModeField.onChange(v as StatusMode)}>
-																<SelectTrigger
-																	id={`circuit-breaker-status-mode-${index}`}
-																	data-testid={`circuit-breaker-signal-${index}-status-mode-select`}
-																>
-																	<SelectValue />
-																</SelectTrigger>
-																<SelectContent>
-																	<SelectItem value="equals">{t("circuitBreaker.sheet.statusEquals")}</SelectItem>
-																	<SelectItem value="range">{t("circuitBreaker.sheet.statusRange")}</SelectItem>
-																</SelectContent>
-															</Select>
-														)}
-													/>
-													<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.statusHelp")}</p>
-													{watch(`signals.${index}.status_mode`) === "equals" ? (
-														<div className="space-y-2">
-															<Label htmlFor={`circuit-breaker-status-${index}`}>{t("circuitBreaker.sheet.statusCode")}</Label>
-															<Input
-																id={`circuit-breaker-status-${index}`}
-																type="number"
-																min={100}
-																max={599}
-																placeholder={t("circuitBreaker.sheet.statusCodePlaceholder")}
-																data-testid={`circuit-breaker-signal-${index}-status-input`}
-																className={errors.signals?.[index]?.status_code ? "border-destructive" : ""}
-																{...register(`signals.${index}.status_code`)}
-															/>
-															{errors.signals?.[index]?.status_code && (
-																<p className="text-destructive text-sm">{errors.signals[index]?.status_code?.message}</p>
-															)}
-														</div>
-													) : (
-														<div className="grid grid-cols-2 gap-2">
+														{source === "usage_budget_reached" || source === "governance_limit_reached" ? (
+															<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.limitHelp")}</p>
+														) : source === "response_status" ? (
 															<div className="space-y-2">
-																<Label htmlFor={`circuit-breaker-status-min-${index}`}>{t("circuitBreaker.sheet.statusMin")}</Label>
-																<Input
-																	id={`circuit-breaker-status-min-${index}`}
-																	type="number"
-																	min={100}
-																	max={599}
-																	placeholder="500"
-																	data-testid={`circuit-breaker-signal-${index}-status-min-input`}
-																	className={errors.signals?.[index]?.status_min ? "border-destructive" : ""}
-																	{...register(`signals.${index}.status_min`)}
+																<Label htmlFor={`circuit-breaker-status-mode-${index}`}>{t("circuitBreaker.sheet.statusMode")}</Label>
+																<Controller
+																	control={control}
+																	name={`signals.${index}.status_mode`}
+																	render={({ field: statusModeField }) => (
+																		<Select value={statusModeField.value} onValueChange={(v) => statusModeField.onChange(v as StatusMode)}>
+																			<SelectTrigger
+																				id={`circuit-breaker-status-mode-${index}`}
+																				data-testid={`circuit-breaker-signal-${index}-status-mode-select`}
+																			>
+																				<SelectValue />
+																			</SelectTrigger>
+																			<SelectContent>
+																				<SelectItem value="equals">{t("circuitBreaker.sheet.statusEquals")}</SelectItem>
+																				<SelectItem value="range">{t("circuitBreaker.sheet.statusRange")}</SelectItem>
+																			</SelectContent>
+																		</Select>
+																	)}
 																/>
-																{errors.signals?.[index]?.status_min && (
-																	<p className="text-destructive text-sm">{errors.signals[index]?.status_min?.message}</p>
+																<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.statusHelp")}</p>
+																{watch(`signals.${index}.status_mode`) === "equals" ? (
+																	<div className="space-y-2">
+																		<Label htmlFor={`circuit-breaker-status-${index}`}>{t("circuitBreaker.sheet.statusCode")}</Label>
+																		<Input
+																			id={`circuit-breaker-status-${index}`}
+																			type="number"
+																			min={100}
+																			max={599}
+																			placeholder={t("circuitBreaker.sheet.statusCodePlaceholder")}
+																			data-testid={`circuit-breaker-signal-${index}-status-input`}
+																			className={errors.signals?.[index]?.status_code ? "border-destructive" : ""}
+																			{...register(`signals.${index}.status_code`)}
+																		/>
+																		{errors.signals?.[index]?.status_code && (
+																			<p className="text-destructive text-sm">{errors.signals[index]?.status_code?.message}</p>
+																		)}
+																	</div>
+																) : (
+																	<div className="grid grid-cols-2 gap-2">
+																		<div className="space-y-2">
+																			<Label htmlFor={`circuit-breaker-status-min-${index}`}>{t("circuitBreaker.sheet.statusMin")}</Label>
+																			<Input
+																				id={`circuit-breaker-status-min-${index}`}
+																				type="number"
+																				min={100}
+																				max={599}
+																				placeholder="500"
+																				data-testid={`circuit-breaker-signal-${index}-status-min-input`}
+																				className={errors.signals?.[index]?.status_min ? "border-destructive" : ""}
+																				{...register(`signals.${index}.status_min`)}
+																			/>
+																			{errors.signals?.[index]?.status_min && (
+																				<p className="text-destructive text-sm">{errors.signals[index]?.status_min?.message}</p>
+																			)}
+																		</div>
+																		<div className="space-y-2">
+																			<Label htmlFor={`circuit-breaker-status-max-${index}`}>{t("circuitBreaker.sheet.statusMax")}</Label>
+																			<Input
+																				id={`circuit-breaker-status-max-${index}`}
+																				type="number"
+																				min={100}
+																				max={599}
+																				placeholder="599"
+																				data-testid={`circuit-breaker-signal-${index}-status-max-input`}
+																				className={errors.signals?.[index]?.status_max ? "border-destructive" : ""}
+																				{...register(`signals.${index}.status_max`)}
+																			/>
+																			{errors.signals?.[index]?.status_max && (
+																				<p className="text-destructive text-sm">{errors.signals[index]?.status_max?.message}</p>
+																			)}
+																		</div>
+																	</div>
 																)}
 															</div>
-															<div className="space-y-2">
-																<Label htmlFor={`circuit-breaker-status-max-${index}`}>{t("circuitBreaker.sheet.statusMax")}</Label>
-																<Input
-																	id={`circuit-breaker-status-max-${index}`}
-																	type="number"
-																	min={100}
-																	max={599}
-																	placeholder="599"
-																	data-testid={`circuit-breaker-signal-${index}-status-max-input`}
-																	className={errors.signals?.[index]?.status_max ? "border-destructive" : ""}
-																	{...register(`signals.${index}.status_max`)}
-																/>
-																{errors.signals?.[index]?.status_max && (
-																	<p className="text-destructive text-sm">{errors.signals[index]?.status_max?.message}</p>
-																)}
-															</div>
-														</div>
-													)}
-												</div>
-											) : (
-												<>
-													<div className="space-y-2">
-														<Label htmlFor={`circuit-breaker-header-${index}`}>{t("circuitBreaker.sheet.headerName")}</Label>
-														<Controller
-															control={control}
-															name={`signals.${index}.header_name`}
-															render={({ field: headerField }) => (
-																<ComboboxCreatable
-																	options={recentHeaderOptions}
-																	value={headerField.value}
-																	onValueChange={headerField.onChange}
-																	placeholder={t("circuitBreaker.sheet.headerNamePlaceholder")}
-																	noPortal
-																	data-testid={`circuit-breaker-signal-${index}-header-input`}
-																/>
-															)}
-														/>
-														<p className="text-muted-foreground text-xs">
-															{isLoadingRecentHeaders
-																? t("circuitBreaker.sheet.loadingRecentHeaders")
-																: recentHeaderOptions.length > 0
-																	? t("circuitBreaker.sheet.recentHeadersHelp")
-																	: t("circuitBreaker.sheet.noRecentHeaders")}
-														</p>
-														{errors.signals?.[index]?.header_name && (
-															<p className="text-destructive text-sm">{errors.signals[index]?.header_name?.message}</p>
-														)}
-													</div>
-													<div className="space-y-2">
-														<Label htmlFor={`circuit-breaker-mode-${index}`}>{t("circuitBreaker.sheet.matchMode")}</Label>
-														<Controller
-															control={control}
-															name={`signals.${index}.mode`}
-															render={({ field: modeField }) => (
-																<Select value={modeField.value} onValueChange={(v) => modeField.onChange(v as SignalMode)}>
-																	<SelectTrigger
-																		id={`circuit-breaker-mode-${index}`}
-																		data-testid={`circuit-breaker-signal-${index}-mode-select`}
-																	>
-																		<SelectValue />
-																	</SelectTrigger>
-																	<SelectContent>
-																		<SelectItem value="exists">{t("circuitBreaker.sheet.matchExists")}</SelectItem>
-																		<SelectItem value="equals">{t("circuitBreaker.sheet.matchEquals")}</SelectItem>
-																		<SelectItem value="contains">{t("circuitBreaker.sheet.matchContains")}</SelectItem>
-																	</SelectContent>
-																</Select>
-															)}
-														/>
-													</div>
-													{watch(`signals.${index}.mode`) !== "exists" && (
-														<Controller
-															control={control}
-															name={`signals.${index}.match_value`}
-															render={({ field: valueField }) => (
+														) : (
+															<>
 																<div className="space-y-2">
-																	<Label htmlFor={`circuit-breaker-value-${index}`}>{t("circuitBreaker.sheet.matchValue")}</Label>
-																	<Input
-																		id={`circuit-breaker-value-${index}`}
-																		placeholder={t("circuitBreaker.sheet.matchValuePlaceholder")}
-																		data-testid={`circuit-breaker-signal-${index}-value-input`}
-																		value={valueField.value}
-																		onChange={valueField.onChange}
+																	<Label htmlFor={`circuit-breaker-header-${index}`}>{t("circuitBreaker.sheet.headerName")}</Label>
+																	<Controller
+																		control={control}
+																		name={`signals.${index}.header_name`}
+																		render={({ field: headerField }) => (
+																			<ComboboxCreatable
+																				options={recentHeaderOptions}
+																				value={headerField.value}
+																				onValueChange={headerField.onChange}
+																				placeholder={t("circuitBreaker.sheet.headerNamePlaceholder")}
+																				noPortal
+																				data-testid={`circuit-breaker-signal-${index}-header-input`}
+																			/>
+																		)}
 																	/>
-																	{errors.signals?.[index]?.match_value && (
-																		<p className="text-destructive text-sm">{errors.signals[index]?.match_value?.message}</p>
+																	<p className="text-muted-foreground text-xs">
+																		{isLoadingRecentHeaders
+																			? t("circuitBreaker.sheet.loadingRecentHeaders")
+																			: recentHeaderOptions.length > 0
+																				? t("circuitBreaker.sheet.recentHeadersHelp")
+																				: t("circuitBreaker.sheet.noRecentHeaders")}
+																	</p>
+																	{errors.signals?.[index]?.header_name && (
+																		<p className="text-destructive text-sm">{errors.signals[index]?.header_name?.message}</p>
 																	)}
 																</div>
-															)}
-														/>
-													)}
-												</>
-											)}
-										</div>
-									);
-								})}
+																<div className="space-y-2">
+																	<Label htmlFor={`circuit-breaker-mode-${index}`}>{t("circuitBreaker.sheet.matchMode")}</Label>
+																	<Controller
+																		control={control}
+																		name={`signals.${index}.mode`}
+																		render={({ field: modeField }) => (
+																			<Select value={modeField.value} onValueChange={(v) => modeField.onChange(v as SignalMode)}>
+																				<SelectTrigger
+																					id={`circuit-breaker-mode-${index}`}
+																					data-testid={`circuit-breaker-signal-${index}-mode-select`}
+																				>
+																					<SelectValue />
+																				</SelectTrigger>
+																				<SelectContent>
+																					<SelectItem value="exists">{t("circuitBreaker.sheet.matchExists")}</SelectItem>
+																					<SelectItem value="equals">{t("circuitBreaker.sheet.matchEquals")}</SelectItem>
+																					<SelectItem value="contains">{t("circuitBreaker.sheet.matchContains")}</SelectItem>
+																				</SelectContent>
+																			</Select>
+																		)}
+																	/>
+																</div>
+																{watch(`signals.${index}.mode`) !== "exists" && (
+																	<Controller
+																		control={control}
+																		name={`signals.${index}.match_value`}
+																		render={({ field: valueField }) => (
+																			<div className="space-y-2">
+																				<Label htmlFor={`circuit-breaker-value-${index}`}>{t("circuitBreaker.sheet.matchValue")}</Label>
+																				<Input
+																					id={`circuit-breaker-value-${index}`}
+																					placeholder={t("circuitBreaker.sheet.matchValuePlaceholder")}
+																					data-testid={`circuit-breaker-signal-${index}-value-input`}
+																					value={valueField.value}
+																					onChange={valueField.onChange}
+																				/>
+																				{errors.signals?.[index]?.match_value && (
+																					<p className="text-destructive text-sm">{errors.signals[index]?.match_value?.message}</p>
+																				)}
+																			</div>
+																		)}
+																	/>
+																)}
+															</>
+														)}
+													</>
+												)}
+											</SortableSignalCard>
+										);
+									})}
+								</DragDropProvider>
 								{errors.signals?.message && <p className="text-destructive text-sm">{errors.signals.message}</p>}
 							</div>
 						</div>
@@ -625,5 +657,27 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 				</form>
 			</SheetContent>
 		</Sheet>
+	);
+}
+
+/** One signal card as a sortable item; signals are reordered by dragging the grip. */
+function SortableSignalCard({
+	id,
+	index,
+	children,
+}: {
+	id: string;
+	index: number;
+	children: (handleRef: (element: Element | null) => void) => ReactNode;
+}) {
+	const { ref, handleRef, isDragging } = useSortable({ id, index });
+	return (
+		<div
+			ref={ref}
+			className={cn("space-y-2 rounded-md border p-3", isDragging && "opacity-50")}
+			data-testid={`circuit-breaker-signal-${index}`}
+		>
+			{children(handleRef)}
+		</div>
 	);
 }
