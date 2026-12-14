@@ -20,6 +20,7 @@ type testUsageBudgetManager struct {
 	enabled         bool
 	providerEnabled bool
 	unsupported     bool
+	unavailable     bool
 	budgets         []usagebudget.RegisteredBudget
 }
 
@@ -48,7 +49,7 @@ func (m *testUsageBudgetManager) Status(id string) (usagebudget.Status, bool) {
 }
 
 func (m *testUsageBudgetManager) ProviderStatus(provider schemas.ModelProvider) usagebudget.ProviderStatus {
-	return usagebudget.ProviderStatus{Provider: string(provider), Supported: !m.unsupported, Available: !m.unsupported, Enabled: m.providerEnabled}
+	return usagebudget.ProviderStatus{Provider: string(provider), Supported: !m.unsupported, Available: !m.unsupported && !m.unavailable, Enabled: m.providerEnabled}
 }
 
 func (m *testUsageBudgetManager) SetProviderPreference(_ string, enabled bool) {
@@ -158,6 +159,38 @@ func TestUsageBudgetProviderPreferenceValidation(t *testing.T) {
 	h.putProvider(ctx)
 	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode())
 	require.Contains(t, string(ctx.Response.Body()), "Provider has no usage source")
+	require.False(t, manager.providerEnabled)
+}
+
+// Enabling a provider whose usage source is not configured (perplexity
+// without a session cookie) must be refused, like enabling a key without a
+// source. Otherwise the switch saves successfully and every key sits
+// enabled with a budget that can never refresh.
+func TestUsageBudgetProviderEnableRequiresAvailableSource(t *testing.T) {
+	_, _, store := newCircuitBreakerTestHandler(t)
+	db := store.DB()
+	require.NoError(t, migrations.RegisterUsageBudgetTable(t.Context(), db))
+	manager := &testUsageBudgetManager{unavailable: true}
+	h, err := NewUsageBudgetHandler(manager, db)
+	require.NoError(t, err)
+
+	ctx := circuitBreakerCtx(`{"enabled":true}`, "")
+	ctx.SetUserValue("provider", "perplexity")
+	h.putProvider(ctx)
+	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode())
+	require.Contains(t, string(ctx.Response.Body()), "No usage source configured for this provider")
+	require.False(t, manager.providerEnabled)
+
+	var count int64
+	require.NoError(t, db.Model(&tables.UsageBudgetProviderPreference{}).Where("provider = ?", "perplexity").Count(&count).Error)
+	require.Zero(t, count)
+
+	// Turning the switch off stays allowed.
+	manager.providerEnabled = true
+	ctx = circuitBreakerCtx(`{"enabled":false}`, "")
+	ctx.SetUserValue("provider", "perplexity")
+	h.putProvider(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode())
 	require.False(t, manager.providerEnabled)
 }
 

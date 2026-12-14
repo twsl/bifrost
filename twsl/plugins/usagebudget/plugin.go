@@ -120,6 +120,7 @@ type costCalculator interface {
 
 type Plugin struct {
 	cost                costCalculator
+	logger              schemas.Logger
 	live                *livestore.Store
 	settings            *livestore.Table[string, Settings]
 	preferences         *livestore.Table[string, bool]
@@ -138,7 +139,7 @@ var (
 
 // Init builds the plugin. preferences holds per-key switches by key ID and
 // providerPreferences holds the provider-level switch by provider name.
-func Init(ctx context.Context, live *livestore.Store, settings Settings, preferences, providerPreferences map[string]bool, editable bool, cost costCalculator) (*Plugin, error) {
+func Init(ctx context.Context, live *livestore.Store, logger schemas.Logger, settings Settings, preferences, providerPreferences map[string]bool, editable bool, cost costCalculator) (*Plugin, error) {
 	if live == nil {
 		return nil, livestore.ErrNoLiveStore
 	}
@@ -170,7 +171,7 @@ func Init(ctx context.Context, live *livestore.Store, settings Settings, prefere
 		providerPrefs.Put(provider, enabled)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	p := &Plugin{cost: cost, live: live, settings: config, preferences: prefs, providerPreferences: providerPrefs, readings: readings, requests: requests, editable: editable, cancel: cancel}
+	p := &Plugin{cost: cost, logger: logger, live: live, settings: config, preferences: prefs, providerPreferences: providerPrefs, readings: readings, requests: requests, editable: editable, cancel: cancel}
 	p.wg.Go(func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -572,15 +573,24 @@ func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey) {
 	}
 	source, err := New(cfg)
 	if err == nil {
-		snapshot, fetchErr := source.Fetch(ctx, cfg, key.Key)
-		if fetchErr == nil && snapshot != nil && len(snapshot.Windows) > 0 {
+		var snapshot *Snapshot
+		snapshot, err = source.Fetch(ctx, cfg, key.Key)
+		if err == nil && snapshot != nil && len(snapshot.Windows) > 0 {
 			result.snapshot = snapshot
 			result.requestBase, result.tokenBase, result.costBase = requestBase, tokenBase, costBase
 		} else {
+			if err == nil {
+				err = fmt.Errorf("usagebudget: %s source returned no usage windows", sourceName(cfg))
+			}
 			result.failed = true
 		}
-	} else {
-		result.failed = true
+	}
+	if result.failed && p.logger != nil {
+		label := key.Key.Name
+		if label == "" {
+			label = key.Key.ID
+		}
+		p.logger.Warn("usage budget refresh failed for provider %s key %s (%s): %v", key.Provider, label, sourceName(cfg), err)
 	}
 	p.readings.Put(id, result)
 }
