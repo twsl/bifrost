@@ -153,3 +153,11 @@ func TestManagersWithoutUsageBudgetPluginOnlyCallsThrough(t *testing.T) {
 	require.ErrorContains(t, err, "model catalog not found")
 	require.False(t, lib.IsSavedNotApplied(err))
 }
+
+func TestManagersCustomPluginNamesComeFromTheEdition(t *testing.T) {
+	edition := &Edition{}
+	edition.register("edition-plugin", nil, schemas.PluginPlacementPostBuiltin, 1)
+	m := NewManagers(&bifrostServer.BifrostHTTPServer{}, edition)
+	require.Equal(t, []string{"edition-plugin"}, m.CustomPluginNames())
+	require.Nil(t, NewManagers(&bifrostServer.BifrostHTTPServer{}, nil).CustomPluginNames())
+}

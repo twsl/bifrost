@@ -32,6 +32,15 @@ func NewManagers(s *bifrostServer.BifrostHTTPServer, edition *Edition) *Managers
 	return &Managers{BifrostHTTPServer: s, edition: edition}
 }
 
+// CustomPluginNames reports the compiled-in edition plugins so the plugins API
+// marks them custom even though they have no config-store row or .so path.
+func (m *Managers) CustomPluginNames() []string {
+	if m.edition == nil {
+		return nil
+	}
+	return m.edition.PluginNames()
+}
+
 // ReloadPlugin rebuilds the compiled-in OpenCode session plugin through its
 // edition factory instead of trying to dlopen a shared object for its name.
 func (m *Managers) ReloadPlugin(ctx context.Context, name string, path *string, pluginConfig any, placement *schemas.PluginPlacement, order *int) error {
