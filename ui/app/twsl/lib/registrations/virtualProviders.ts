@@ -5,11 +5,13 @@ import {
 	useCreateVirtualProviderMutation,
 	useDeleteVirtualProviderMutation,
 	useListVirtualProvidersQuery,
+	useProposeVirtualProviderQuery,
 	useUpdateVirtualProviderMutation,
 } from "@/app/twsl/lib/store/apis/virtualProvidersApi";
 
 registerVirtualProvidersStore({
 	useListVirtualProvidersQuery,
+	useProposeVirtualProviderQuery,
 	useCreateVirtualProviderMutation,
 	useUpdateVirtualProviderMutation,
 	useDeleteVirtualProviderMutation,

@@ -1,5 +1,8 @@
 export type VirtualProviderStrategy = "weighted" | "ordered" | "round-robin" | "weighted-round-robin" | "fill-first";
 
+/** A blueprint proposes a provider's entries instead of starting empty. "auto" groups catalog models by their stripped name. */
+export type VirtualProviderBlueprint = "auto";
+
 export type VirtualProviderEntryType = "model" | "group";
 
 export interface VirtualProviderMember {
@@ -34,6 +37,8 @@ export interface VirtualProviderEntry {
 export interface VirtualProvider {
 	name: string;
 	strategy: VirtualProviderStrategy;
+	/** Set when the entries were proposed by a blueprint; routing always reads the stored entries. */
+	blueprint?: VirtualProviderBlueprint;
 	entries: VirtualProviderEntry[];
 }
 

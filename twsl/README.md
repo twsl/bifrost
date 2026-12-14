@@ -146,10 +146,27 @@ defaults.
 A virtual provider is a named provider with no keys or network settings of its
 own. It routes each request to a list of entries, and every entry points at real
 providers. Register one from **Providers → Add provider → Virtual provider**: the
-dialog asks only for a name, and the new provider starts with no entries. Then
-add entries from its page with **Add model** (one provider and model, optional
-key) or **Add model group** (a named list of members, each with its own provider,
-model, optional key and weight).
+dialog asks only for a name and a blueprint, and the new provider starts with no
+entries. Then add entries from its page with **Add model** (one provider and model,
+optional key) or **Add model group** (a named list of members, each with its own
+provider, model, optional key and weight).
+
+The **auto blueprint** proposes the entries instead. The dialog previews the
+proposal (`GET /api/virtual-providers/proposal?blueprint=auto`), which searches
+the model catalog for model names served by more than one configured provider
+once known provider prefixes are stripped — `gpt-4o` from OpenAI and
+`openai/gpt-4o` from OpenRouter group together — and turns each serving model
+into a model entry that answers only its stripped name. A `-free` (or `:free`)
+variant joins the group of its base name and is placed first in that group,
+ahead of the paid models. The proposed provider is named `auto` unless you
+choose another name, and its strategy defaults to round-robin between the
+providers serving each name; pick another strategy in the dialog or in the
+provider's settings to replace the default (with `ordered`, the free variants
+lead each name). Creating it stores those entries like any other: edit or
+delete them afterwards, and update the provider with `blueprint: "auto"` and
+no entries to rebuild them from the current catalog. Providers the catalog
+lists as virtual are never sources, so an auto provider cannot rotate into
+itself.
 
 Clients call it as `model: "<name>/<requested-model>"`, for example
 `team-flash/gpt-4o`. A bare `model: "<name>"` also works. The
@@ -324,8 +341,9 @@ virtual-providers endpoints are its only management surface.
 | Method and path | Body | Result |
 |---|---|---|
 | `GET /api/virtual-providers` | none | `{"providers": [...], "count": n, "limited": {"<name>": [{"entry_id", "limited", "total", "reason"}]}}` |
-| `POST /api/virtual-providers` | one virtual provider; `entries` may be empty | the stored provider. `400` on a validation error, `409` when the name is taken by a virtual provider, a standard provider or a configured provider |
-| `PUT /api/virtual-providers/{name}` | one virtual provider whose `name` equals the URL | the stored provider. `400` when the names differ or the body is invalid, `404` when it is missing |
+| `GET /api/virtual-providers/proposal?blueprint=auto&name=<name>` | none (`blueprint` defaults to `auto`, `name` to `auto`) | the provider the blueprint would create now, without storing it. `400` on an unknown blueprint, `501` without a model catalog |
+| `POST /api/virtual-providers` | one virtual provider; `entries` may be empty. With `"blueprint": "auto"` and no entries, the entries are built from the catalog (round-robin over models shared under one stripped name) | the stored provider. `400` on a validation error, `409` when the name is taken by a virtual provider, a standard provider or a configured provider |
+| `PUT /api/virtual-providers/{name}` | one virtual provider whose `name` equals the URL. `"blueprint": "auto"` with no entries rebuilds them from the catalog | the stored provider. `400` when the names differ or the body is invalid, `404` when it is missing |
 | `DELETE /api/virtual-providers/{name}` | none | `{"status": "success"}`. `404` when it is missing |
 
 Names match `^[A-Za-z0-9_-]+$`. Entry IDs are generated when omitted and must be

@@ -179,6 +179,11 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 						<Badge variant="secondary" data-testid="virtual-provider-strategy-badge">
 							{t(strategyLabelKey(provider.strategy))}
 						</Badge>
+						{provider.blueprint === "auto" && (
+							<Badge variant="outline" data-testid="virtual-provider-blueprint-badge">
+								{t("virtualProviders.blueprintAuto")}
+							</Badge>
+						)}
 					</div>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						<Tooltip>

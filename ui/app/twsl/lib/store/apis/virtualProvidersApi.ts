@@ -8,6 +8,9 @@ export const virtualProvidersApi = baseApi.injectEndpoints({
 			query: () => ({ url: "/virtual-providers" }),
 			providesTags: ["VirtualProviders"],
 		}),
+		proposeVirtualProvider: builder.query<VirtualProvider, string>({
+			query: (blueprint) => ({ url: `/virtual-providers/proposal?blueprint=${encodeURIComponent(blueprint)}` }),
+		}),
 		createVirtualProvider: builder.mutation<VirtualProvider, VirtualProvider>({
 			query: (body) => ({ url: "/virtual-providers", method: "POST", body }),
 			invalidatesTags: ["VirtualProviders"],
@@ -32,6 +35,7 @@ export const virtualProvidersApi = baseApi.injectEndpoints({
 
 export const {
 	useListVirtualProvidersQuery,
+	useProposeVirtualProviderQuery,
 	useCreateVirtualProviderMutation,
 	useUpdateVirtualProviderMutation,
 	useDeleteVirtualProviderMutation,

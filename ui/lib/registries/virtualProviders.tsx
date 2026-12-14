@@ -17,6 +17,7 @@ export type VirtualProviderMutationHook<TResult, TArg> = () => readonly [
 
 export interface VirtualProvidersStore {
 	useListVirtualProvidersQuery: VirtualProviderQueryHook<VirtualProvidersResponse>;
+	useProposeVirtualProviderQuery: VirtualProviderQueryHook<VirtualProvider, string>;
 	useCreateVirtualProviderMutation: VirtualProviderMutationHook<VirtualProvider, VirtualProvider>;
 	useUpdateVirtualProviderMutation: VirtualProviderMutationHook<VirtualProvider, { name: string; data: VirtualProvider }>;
 	useDeleteVirtualProviderMutation: VirtualProviderMutationHook<{ status: string }, string>;
@@ -53,6 +54,18 @@ function unavailableMutation<TResult, TArg>(): ReturnType<VirtualProviderMutatio
 export function useVirtualProviderList(options?: { skip?: boolean; pollingInterval?: number }) {
 	const useList = store?.useListVirtualProvidersQuery ?? unavailableQuery;
 	return useList(undefined, { skip: !store || options?.skip, pollingInterval: options?.pollingInterval });
+}
+
+const unavailableProposalQuery: VirtualProviderQueryHook<VirtualProvider, string> = () => ({
+	data: undefined,
+	isLoading: false,
+	refetch: () => undefined,
+});
+
+/** The provider a blueprint proposes, fetched only when one is selected. */
+export function useVirtualProviderProposal(blueprint: string, skip: boolean) {
+	const usePropose = store?.useProposeVirtualProviderQuery ?? unavailableProposalQuery;
+	return usePropose(blueprint, { skip: !store || skip });
 }
 
 export function useVirtualProviderCreate() {
