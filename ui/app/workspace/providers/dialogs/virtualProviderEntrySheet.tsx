@@ -18,7 +18,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { DragDropProvider } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { ChevronDownIcon, GripVertical, PlusIcon, Save, Trash2Icon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useFieldArray, useForm, type Control, type UseFormReturn } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -639,6 +639,14 @@ function DeploymentsSection({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation("models");
+
+	const handleDragOver = (sourceId: string, targetId: string) => {
+		const from = deployments.fields.findIndex((field) => field.id === sourceId);
+		const to = deployments.fields.findIndex((field) => field.id === targetId);
+		if (from < 0 || to < 0 || from === to) return;
+		deployments.move(from, to);
+	};
+
 	return (
 		<div className="flex flex-col gap-3 rounded-sm border p-3">
 			<button
@@ -654,46 +662,68 @@ function DeploymentsSection({
 			{open && (
 				<div className="flex flex-col gap-3">
 					<p className="text-muted-foreground text-xs">{t("virtualProviders.form.deploymentsHelp")}</p>
-					{deployments.fields.map((field, index) => (
-						<div key={field.id} className="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
-							<FormField
-								control={form.control}
-								name={`deployments.${index}.requested`}
-								render={({ field: requested }) => (
-									<FormItem>
-										<FormLabel>{t("virtualProviders.form.deploymentRequested")}</FormLabel>
-										<FormControl>
-											<Input autoComplete="off" data-testid={`vp-deployment-requested-${index}`} {...requested} />
-										</FormControl>
-										<FormMessage />
-									</FormItem>
+					<DragDropProvider
+						onDragOver={(event) => {
+							const { source, target } = event.operation;
+							if (!source || !target) return;
+							handleDragOver(String(source.id), String(target.id));
+						}}
+					>
+						{deployments.fields.map((field, index) => (
+							<SortableDeploymentRow key={field.id} id={field.id} index={index}>
+								{(handleRef) => (
+									<>
+										<div
+											ref={handleRef}
+											className="flex h-9 cursor-grab items-center active:cursor-grabbing"
+											role="button"
+											tabIndex={0}
+											aria-label={t("virtualProviders.dragHandleAria")}
+											data-testid={`vp-deployment-handle-${index}`}
+										>
+											<GripVertical className="text-muted-foreground h-4 w-4" />
+										</div>
+										<FormField
+											control={form.control}
+											name={`deployments.${index}.requested`}
+											render={({ field: requested }) => (
+												<FormItem>
+													<FormLabel>{t("virtualProviders.form.deploymentRequested")}</FormLabel>
+													<FormControl>
+														<Input autoComplete="off" data-testid={`vp-deployment-requested-${index}`} {...requested} />
+													</FormControl>
+													<FormMessage />
+												</FormItem>
+											)}
+										/>
+										<FormField
+											control={form.control}
+											name={`deployments.${index}.upstream`}
+											render={({ field: upstream }) => (
+												<FormItem>
+													<FormLabel>{t("virtualProviders.form.deploymentUpstream")}</FormLabel>
+													<FormControl>
+														<Input autoComplete="off" data-testid={`vp-deployment-upstream-${index}`} {...upstream} />
+													</FormControl>
+													<FormMessage />
+												</FormItem>
+											)}
+										/>
+										<Button
+											type="button"
+											variant="ghost"
+											size="icon"
+											onClick={() => deployments.remove(index)}
+											aria-label={t("virtualProviders.form.removeDeployment")}
+											data-testid={`vp-deployment-remove-${index}`}
+										>
+											<Trash2Icon className="h-4 w-4" />
+										</Button>
+									</>
 								)}
-							/>
-							<FormField
-								control={form.control}
-								name={`deployments.${index}.upstream`}
-								render={({ field: upstream }) => (
-									<FormItem>
-										<FormLabel>{t("virtualProviders.form.deploymentUpstream")}</FormLabel>
-										<FormControl>
-											<Input autoComplete="off" data-testid={`vp-deployment-upstream-${index}`} {...upstream} />
-										</FormControl>
-										<FormMessage />
-									</FormItem>
-								)}
-							/>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon"
-								onClick={() => deployments.remove(index)}
-								aria-label={t("virtualProviders.form.removeDeployment")}
-								data-testid={`vp-deployment-remove-${index}`}
-							>
-								<Trash2Icon className="h-4 w-4" />
-							</Button>
-						</div>
-					))}
+							</SortableDeploymentRow>
+						))}
+					</DragDropProvider>
 					<div>
 						<Button
 							type="button"
@@ -708,6 +738,28 @@ function DeploymentsSection({
 					</div>
 				</div>
 			)}
+		</div>
+	);
+}
+
+/** One deployment row as a sortable item; rows are reordered by dragging the grip. */
+function SortableDeploymentRow({
+	id,
+	index,
+	children,
+}: {
+	id: string;
+	index: number;
+	children: (handleRef: (element: Element | null) => void) => ReactNode;
+}) {
+	const { ref, handleRef, isDragging } = useSortable({ id, index });
+	return (
+		<div
+			ref={ref}
+			className={cn("grid grid-cols-1 items-end gap-3 md:grid-cols-[auto_1fr_1fr_auto]", isDragging && "opacity-50")}
+			data-testid={`vp-deployment-row-${index}`}
+		>
+			{children(handleRef)}
 		</div>
 	);
 }

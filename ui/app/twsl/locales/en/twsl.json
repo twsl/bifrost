@@ -140,6 +140,7 @@
 		"statusHelp": "Matches the HTTP status of failed provider responses. Successful requests report 200.",
 		"signalRequired": "Add at least one signal",
 		"addSignal": "Add signal",
+		"dragHandleAria": "Drag to reorder",
 		"removeSignal": "Remove signal",
 		"headerName": "Header name",
 		"headerNamePlaceholder": "X-Ms-Is-Spilled-Over",

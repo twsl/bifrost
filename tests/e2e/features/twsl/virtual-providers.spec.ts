@@ -43,6 +43,16 @@ async function detailHeaderBox(page: Page, marker: Locator) {
 	return box;
 }
 
+/** Drags one grip handle onto another, then releases the pointer so the drag overlay is removed. */
+async function dragHandleOnto(page: Page, source: Locator, target: Locator): Promise<void> {
+	await source.dragTo(target);
+	await page.mouse.up();
+	await page.evaluate(() => {
+		window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+		document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+	});
+}
+
 async function createVirtualProviderViaApi(request: APIRequestContext, name: string): Promise<void> {
 	const response = await request.post("/api/virtual-providers", {
 		data: { name, strategy: "ordered", entries: [] },
@@ -224,6 +234,40 @@ test.describe("Virtual providers", () => {
 
 			const saved = await findVirtualProvider(request, providerName);
 			expect(saved?.entries[0]?.deployments).toEqual({ "fast-alias": "gpt-4o-mini" });
+		});
+
+		test("reorders deployment rows by dragging the grip", async ({ page, request }) => {
+			await page.getByTestId("virtual-provider-add-btn").click();
+			await page.getByTestId("virtual-provider-add-model").click();
+
+			await page.getByTestId("vp-entry-provider").click();
+			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+			await page.getByTestId("vp-entry-model").click();
+			await page.getByPlaceholder("Search models").fill("gpt-4o");
+			await page.getByRole("option", { name: /gpt-4o/ }).first().click();
+
+			await page.getByTestId("vp-deployments-toggle").click();
+			await page.getByTestId("vp-deployment-add-btn").click();
+			await page.getByTestId("vp-deployment-requested-0").fill("fast-alias");
+			await page.getByTestId("vp-deployment-upstream-0").fill("gpt-4o-mini");
+			await page.getByTestId("vp-deployment-add-btn").click();
+			await page.getByTestId("vp-deployment-requested-1").fill("cheap-alias");
+			await page.getByTestId("vp-deployment-upstream-1").fill("gpt-4o");
+
+			await expect(page.getByTestId("vp-deployment-handle-0")).toBeVisible();
+			await expect(page.getByTestId("vp-deployment-handle-1")).toBeVisible();
+			await dragHandleOnto(page, page.getByTestId("vp-deployment-handle-0"), page.getByTestId("vp-deployment-handle-1"));
+
+			await expect(page.getByTestId("vp-deployment-row-0").getByTestId("vp-deployment-requested-0")).toHaveValue("cheap-alias");
+			await expect(page.getByTestId("vp-deployment-row-1").getByTestId("vp-deployment-requested-1")).toHaveValue("fast-alias");
+			await expect(page.getByTestId("vp-deployment-row-0").getByTestId("vp-deployment-upstream-0")).toHaveValue("gpt-4o");
+			await expect(page.getByTestId("vp-deployment-row-1").getByTestId("vp-deployment-upstream-1")).toHaveValue("gpt-4o-mini");
+
+			await page.getByTestId("vp-entry-save-btn").click();
+			await expect(page.getByTestId("vp-entry-sheet")).toHaveCount(0);
+
+			const saved = await findVirtualProvider(request, providerName);
+			expect(Object.keys(saved?.entries[0]?.deployments ?? {})).toEqual(["cheap-alias", "fast-alias"]);
 		});
 
 		test("marks an entry that has reached a limit", async ({ page, request }) => {
