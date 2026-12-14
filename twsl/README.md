@@ -23,6 +23,82 @@ provider/model pair to its fallback while its circuit is open. Its seed
 policies come from the `circuit-breaker` entry in `config.json`; the admin API
 then owns the document in the edition's config-store table.
 
+`plugins/authproviders` adds subscription authorization for the `anthropic`
+and `openai` providers, using dario's login logic for both. A `claude` login
+uses PKCE with dario's copy-and-paste redirect
+(`https://platform.claude.com/oauth/code/callback`); a `codex` login uses
+dario's Codex CLI PKCE authorization code with the loopback redirect URI. Both
+let the browser be on a different machine from the gateway. State and verifier
+are 32 random bytes, Claude refreshes carry only the grant/token/client id,
+and a refresh runs 30 minutes before expiry with dario's three attempts, 2s/4s
+backoff, 60s cooldown after failure and fail-fast on 401/403/`invalid_grant`.
+A failed refresh keeps serving the current token. Tokens and rotating refresh
+tokens live in the edition's `auth_accounts` table; refreshes are single-flight
+per token so a peer holding the same credential cannot invalidate it. This could not be a pure
+`twsl-plugins` plugin: a sign-in needs edition-owned routes and a config-store
+table, which only the `twsl` composition root can register. The OAuth engine
+itself has no transport dependency and is tested against fake endpoints.
+
+An operator normally signs in from the provider key form, like Copilot's
+"Sign in with GitHub": on an `anthropic` or `openai` key (including custom
+providers built on them) the form shows a subscription sign-in section. Both
+flows show the authorization link and a field for the pasted `code#state`
+(Claude renders the code on its page; Codex leaves it in the browser address
+bar). The paste field accepts `code#state`, a bare code, or the whole validation
+URL copied from the address bar. On success the form records
+a `twsl-auth:<account-id>` marker as the key's value (and the account's email
+as its name when unnamed), so saving the form creates an ordinary provider key
+that references the server-side account instead of carrying a token that would
+expire within hours. The same flows are available through the management API:
+
+| Method and path | Body | Result |
+|---|---|---|
+| `POST /api/auth-providers/{claude\|anthropic}/sign-in` | none | `authorize_url`, `state` (open the URL, paste `code#state` into complete) |
+| `POST /api/auth-providers/{claude\|anthropic}/sign-in/complete` | `{"state","code"}` | the saved account, never its tokens |
+| `POST /api/auth-providers/{codex\|openai}/sign-in` | none | `authorize_url`, `state` (paste `code#state` into complete) |
+| `POST /api/auth-providers/{codex\|openai}/sign-in/complete` | `{"state","code"}` | the saved account, never its tokens |
+| `GET /api/auth-providers/{provider}/accounts` | none | credential-free account list |
+| `PATCH`, `DELETE /api/auth-providers/{provider}/accounts/{id}` | `{"enabled":bool}` for PATCH | enable/disable or remove an account |
+
+At inference time a request uses a subscription account when the caller pins
+one (`x-bf-auth-account: <id>`, or `x-bf-auth-kind: claude|codex` for the first
+enabled account of that kind), when it pins the subscription provider key
+(`x-bf-api-key-id` / `x-bf-api-key-name` naming the key the sign-in created),
+or when every enabled key of the provider is a subscription reference to one
+account. A mixed key pool therefore keeps serving its plain API keys to
+callers that do not pin the subscription key, and pinning an API key always
+wins over a subscription. A Claude account is injected as an OAuth bearer
+with dario's Claude Code identity headers: the forced `oauth-2025-04-20` beta,
+`x-app: cli`, `anthropic-version`, `x-claude-code-session-id` (stable per
+account) and a fresh `x-client-request-id` per attempt. A Codex
+account is injected as a direct key whose bearer token the `openai` provider
+sends. Codex needs the OpenAI provider pointed at its backend, for example a
+custom provider `codex` with `base_provider_type: openai` and
+`network_config.base_url: https://chatgpt.com/backend-api/codex`; set
+`codex_provider: "codex"` in this plugin's `config.json` entry when using one.
+
+```json
+{
+  "plugins": [
+    {
+      "name": "auth-providers",
+      "enabled": true,
+      "config": {
+        "claude_provider": "anthropic",
+        "codex_provider": "openai"
+      }
+    }
+  ]
+}
+```
+
+The entry is optional and an absent entry leaves the plugin on; a config store
+and live store are required. `enabled: false` or a gateway with no config store
+skips it. Tokens are stored in the config-store database and are never returned
+by the API; the account list exposes only identity and expiry. A failed refresh
+keeps the previous token and marks the account
+`refresh_failed` with a redacted error, so an operator can re-authenticate.
+
 `twsl-plugins/opencodesession` supplies a per-conversation identity for the
 built-in `opencode-go` and `opencode-zen` providers, including requests that
 fall back to them. Bifrost's OpenCode provider turns that identity into the

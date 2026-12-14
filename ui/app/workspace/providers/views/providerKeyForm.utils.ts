@@ -37,14 +37,14 @@ export const stripDatabricksAuthDiscriminator = (config: DatabricksKeyConfigForm
 };
 
 // stripOAuthAuthDiscriminator removes the UI-only auth discriminator before the key is sent
-// to the API, and drops the whole block on the API-key path: the form registers it for every
-// openai-based key, and an inert block would be refused by the API as half-configured. A whole
-// block with no discriminator is a valid OAuth key whose discriminator was never re-seeded, and
-// is kept.
+// to the API, and drops the whole block on the API-key and subscription paths: the form
+// registers it for every openai-based key, and an inert block would be refused by the API as
+// half-configured. A whole block with no discriminator is a valid OAuth key whose
+// discriminator was never re-seeded, and is kept.
 export const stripOAuthAuthDiscriminator = (config: OAuthKeyConfigForm | undefined): OAuthKeyConfigPayload | undefined => {
 	if (!config) return undefined;
 	const { _auth_type, ...rest } = config;
-	if (_auth_type === "api_key" || (_auth_type !== "oauth" && !oauthKeyConfigComplete(rest))) {
+	if (_auth_type === "api_key" || _auth_type === "subscription" || (_auth_type !== "oauth" && !oauthKeyConfigComplete(rest))) {
 		return undefined;
 	}
 	if (rest.grant_type === "client_credentials") {
@@ -69,14 +69,16 @@ export const stripOAuthAuthDiscriminator = (config: OAuthKeyConfigForm | undefin
 
 // stripAnthropicAuthDiscriminator removes the UI-only discriminators and keeps workload_identity
 // only on the workload identity method, carrying just the chosen source's field and dropping a blank
-// workspace ID. A whole block with no discriminator is a stored federation key whose discriminator
+// workspace ID. The subscription method drops the block too, keeping the key's referenced-account
+// value instead. A whole block with no discriminator is a stored federation key whose discriminator
 // was never re-seeded, and is kept. Returns undefined when nothing is left to send.
 export const stripAnthropicAuthDiscriminator = (config: AnthropicKeyConfigForm | undefined): AnthropicKeyConfigPayload | undefined => {
 	if (!config) return undefined;
 	const { _auth_type, workload_identity, ...rest } = config;
 	const out: AnthropicKeyConfigPayload = rest;
 	const federates =
-		_auth_type === "workload_identity" || (_auth_type !== "api_key" && anthropicWorkloadIdentityComplete(workload_identity));
+		_auth_type === "workload_identity" ||
+		(_auth_type !== "api_key" && _auth_type !== "subscription" && anthropicWorkloadIdentityComplete(workload_identity));
 	if (federates && workload_identity) {
 		const wif: AnthropicWorkloadIdentityPayload = { ...workload_identity };
 		const src = wif.identity_source;
