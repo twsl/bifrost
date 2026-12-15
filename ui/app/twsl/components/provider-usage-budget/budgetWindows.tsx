@@ -7,7 +7,6 @@ import {
 	AlertDialogFooter,
 	AlertDialogHeader,
 	AlertDialogTitle,
-	AlertDialogTrigger,
 } from "@/components/ui/alertDialog";
 import { Button } from "@/components/ui/button";
 import { getLocale } from "@/lib/i18n";
@@ -20,7 +19,15 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { budgetKeyLabel, hasResetTime, usagePercentage, usageSeverity, windowUsageText, type UsageSeverity } from "./budgetDisplay.utils";
+import {
+	budgetKeyLabel,
+	formatBudgetNumber,
+	hasResetTime,
+	usagePercentage,
+	usageSeverity,
+	windowUsageText,
+	type UsageSeverity,
+} from "./budgetDisplay.utils";
 import { providerUsageBudgetApi, type RegisteredBudget, type UsageStatus, type UsageWindow } from "./providerUsageBudgetApi";
 
 const severityBarClass: Record<UsageSeverity, string> = {
@@ -44,7 +51,6 @@ export function BudgetWindows({ status }: { status: UsageStatus }) {
 function BudgetWindowRow({ window }: { window: UsageWindow }) {
 	const { t } = useTranslation("twsl");
 	const locale = getLocale();
-	const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
 	const usage = windowUsageText(window);
 	const hasLimit = usage.kind === "usage" && usage.limit > 0;
 	const percent = usage.kind === "usage" ? usagePercentage(usage.used, usage.limit) : 0;
@@ -52,11 +58,15 @@ function BudgetWindowRow({ window }: { window: UsageWindow }) {
 
 	let usageText: string;
 	if (usage.kind === "remaining") {
-		usageText = t("remainingBalance", { amount: number.format(usage.amount), unit: usage.unit });
+		usageText = t("remainingBalance", { amount: formatBudgetNumber(usage.amount, locale), unit: usage.unit });
 	} else if (usage.limit > 0) {
-		usageText = t("windowUsage", { used: number.format(usage.used), limit: number.format(usage.limit), unit: usage.unit }).trim();
+		usageText = t("windowUsage", {
+			used: formatBudgetNumber(usage.used, locale),
+			limit: formatBudgetNumber(usage.limit, locale),
+			unit: usage.unit,
+		}).trim();
 	} else {
-		usageText = t("windowUsageNoLimit", { used: number.format(usage.used), unit: usage.unit }).trim();
+		usageText = t("windowUsageNoLimit", { used: formatBudgetNumber(usage.used, locale), unit: usage.unit }).trim();
 	}
 
 	const resetDate = new Date(window.reset_at);
@@ -100,11 +110,20 @@ type BudgetDeleteButtonProps = {
 	testId?: string;
 };
 
-// Turns off the key's usage-synced budget switch after confirmation.
-export function BudgetDeleteButton({ budget, testId = "auto-budget-delete-btn" }: BudgetDeleteButtonProps) {
+// The confirmation for turning off a key's usage-synced budget switch, driven
+// by the caller so a dropdown menu item can open it the same way the standalone
+// delete button does.
+export function BudgetDeleteDialog({
+	budget,
+	open,
+	onOpenChange,
+}: {
+	budget: Pick<RegisteredBudget, "key_id" | "key_name" | "editable">;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}) {
 	const { t } = useTranslation("twsl");
 	const hasUpdateAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
-	const [open, setOpen] = useState(false);
 	const [deleteBudget, { isLoading }] = providerUsageBudgetApi.useDeleteProviderUsageBudgetMutation();
 	const canDelete = hasUpdateAccess && budget.editable && !isLoading;
 	const name = budgetKeyLabel(budget);
@@ -113,25 +132,14 @@ export function BudgetDeleteButton({ budget, testId = "auto-budget-delete-btn" }
 		try {
 			await deleteBudget(budget.key_id).unwrap();
 			toast.success(t("budgetDeleted"));
+			onOpenChange(false);
 		} catch (error) {
 			toast.error(t("deleteFailed"), { description: getErrorMessage(error) });
 		}
 	};
 
 	return (
-		<AlertDialog open={open} onOpenChange={setOpen}>
-			<AlertDialogTrigger asChild>
-				<Button
-					variant="ghost"
-					size="icon"
-					aria-label={t("deleteBudget")}
-					data-testid={testId}
-					disabled={!canDelete}
-					className="text-muted-foreground hover:text-destructive h-8 w-8"
-				>
-					<Trash2 className="h-4 w-4" />
-				</Button>
-			</AlertDialogTrigger>
+		<AlertDialog open={open} onOpenChange={onOpenChange}>
 			<AlertDialogContent>
 				<AlertDialogHeader>
 					<AlertDialogTitle>{t("deleteBudgetTitle")}</AlertDialogTitle>
@@ -142,7 +150,7 @@ export function BudgetDeleteButton({ budget, testId = "auto-budget-delete-btn" }
 					<AlertDialogAction
 						data-testid="auto-budget-delete-confirm"
 						onClick={() => void handleConfirm()}
-						disabled={isLoading}
+						disabled={!canDelete}
 						className="bg-red-600 hover:bg-red-700"
 					>
 						{isLoading ? t("deleteBudgetDeleting") : t("deleteBudgetConfirm")}
@@ -150,5 +158,30 @@ export function BudgetDeleteButton({ budget, testId = "auto-budget-delete-btn" }
 				</AlertDialogFooter>
 			</AlertDialogContent>
 		</AlertDialog>
+	);
+}
+
+// Turns off the key's usage-synced budget switch after confirmation.
+export function BudgetDeleteButton({ budget, testId = "auto-budget-delete-btn" }: BudgetDeleteButtonProps) {
+	const { t } = useTranslation("twsl");
+	const hasUpdateAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
+	const [open, setOpen] = useState(false);
+	const canDelete = hasUpdateAccess && budget.editable;
+
+	return (
+		<>
+			<Button
+				variant="ghost"
+				size="icon"
+				aria-label={t("deleteBudget")}
+				data-testid={testId}
+				disabled={!canDelete}
+				className="text-muted-foreground hover:text-destructive h-8 w-8"
+				onClick={() => setOpen(true)}
+			>
+				<Trash2 className="h-4 w-4" />
+			</Button>
+			<BudgetDeleteDialog budget={budget} open={open} onOpenChange={setOpen} />
+		</>
 	);
 }

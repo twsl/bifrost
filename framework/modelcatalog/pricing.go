@@ -103,6 +103,13 @@ func (mc *ModelCatalog) GetPricingEntryForModel(model string, provider schemas.M
 	return mc.datasheet.GetPricingEntryForModel(model, provider)
 }
 
+// GetUpstreamPricingEntry returns the pricing entry as the upstream datasheet
+// holds it, before any entry override, or nil when the model has no upstream
+// row for mode (any known mode when mode is empty).
+func (mc *ModelCatalog) GetUpstreamPricingEntry(model string, provider schemas.ModelProvider, mode string) *PricingEntry {
+	return mc.datasheet.GetUpstreamPricingEntry(model, provider, mode)
+}
+
 // CalculateCost computes the dollar cost for a Bifrost response.
 func (mc *ModelCatalog) CalculateCost(result *schemas.BifrostResponse, scopes *PricingLookupScopes) float64 {
 	return mc.datasheet.CalculateCost(result, (*datasheet.LookupScopes)(scopes))

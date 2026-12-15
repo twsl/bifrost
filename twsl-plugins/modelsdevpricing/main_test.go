@@ -32,9 +32,17 @@ func (f *fakeCatalog) GetModelsForProvider(p schemas.ModelProvider) []string {
 	return f.models[p]
 }
 
-func (f *fakeCatalog) GetPricingEntryForModel(model string, p schemas.ModelProvider) *datasheet.Entry {
-	return f.upstream[string(p)+"/"+model]
+func upstreamKey(p schemas.ModelProvider, model, mode string) string {
+	return string(p) + "|" + model + "|" + mode
 }
+
+func (f *fakeCatalog) GetUpstreamPricingEntry(model string, p schemas.ModelProvider, mode string) *datasheet.Entry {
+	return f.upstream[upstreamKey(p, model, mode)]
+}
+
+func floatPtr(v float64) *float64 { return &v }
+
+func intPtr(v int) *int { return &v }
 
 func (f *fakeCatalog) SaveDatasheetOverride(_ context.Context, row *configstoreTables.TableDatasheetOverride) error {
 	f.saved = append(f.saved, *row)
@@ -310,6 +318,14 @@ func TestDesiredOverridesOnlyForEnabledTextModels(t *testing.T) {
 			schemas.OpencodeZen: {"claude-3-5-haiku"},
 			schemas.OpencodeGo:  {"glm-5.3"},
 		},
+		// Empty upstream rows: the models are in the datasheet, but none of
+		// the models.dev values match a datasheet field yet.
+		upstream: map[string]*datasheet.Entry{
+			upstreamKey(schemas.OpenAI, "gpt-4o", "chat"):                {},
+			upstreamKey(schemas.Anthropic, "claude-3-5-sonnet", "chat"):  {},
+			upstreamKey(schemas.OpencodeZen, "claude-3-5-haiku", "chat"): {},
+			upstreamKey(schemas.OpencodeGo, "glm-5.3", "chat"):           {},
+		},
 	}
 	p := testPlugin(catalog)
 	desired, err := p.desiredOverrides(payload)
@@ -333,9 +349,152 @@ func TestDesiredOverridesOnlyForEnabledTextModels(t *testing.T) {
 		if row.Mode != "chat" {
 			t.Errorf("unexpected mode %q for %s", row.Mode, target)
 		}
+		if row.IsCustom {
+			t.Errorf("override for %s is custom; only datasheet models may be overridden", target)
+		}
 		if row.Provider == string(schemas.Ollama) || row.Model == "dall-e-3" {
 			t.Errorf("disabled/unmapped/image model leaked into desired set: %s", target)
 		}
+	}
+}
+
+// TestDesiredOverridesIgnoresModelsNotInDatasheet pins that a model with no
+// upstream datasheet row for the configured mode is ignored: the sync never
+// creates a custom override for it, and a model listed only under another
+// mode gets no override for a mode the datasheet does not carry.
+func TestDesiredOverridesIgnoresModelsNotInDatasheet(t *testing.T) {
+	devModel := modelsDevModel{
+		Limit:      modelsDevLimit{Context: 100000, Output: 8000},
+		Cost:       modelsDevCost{Input: floatPtr(1), Output: floatPtr(2)},
+		Modalities: modelsDevModalities{Output: []string{"text"}},
+	}
+	payload := modelsDevPayload{
+		"openai": {ID: "openai", Models: map[string]modelsDevModel{
+			"in-datasheet":     devModel,
+			"not-in-datasheet": devModel,
+			"responses-only":   devModel,
+		}},
+	}
+	catalog := &fakeCatalog{
+		providers: []schemas.ModelProvider{schemas.OpenAI},
+		models: map[schemas.ModelProvider][]string{
+			schemas.OpenAI: {"in-datasheet", "not-in-datasheet", "responses-only"},
+		},
+		upstream: map[string]*datasheet.Entry{
+			upstreamKey(schemas.OpenAI, "in-datasheet", "chat"):        {},
+			upstreamKey(schemas.OpenAI, "responses-only", "responses"): {},
+		},
+	}
+	p := testPlugin(catalog)
+	desired, err := p.desiredOverrides(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(desired) != 1 {
+		t.Fatalf("expected only the in-datasheet model to produce an override, got %d: %v", len(desired), desired)
+	}
+	row, ok := desired["openai|in-datasheet|chat"]
+	if !ok {
+		t.Fatalf("missing override for the in-datasheet model: %v", desired)
+	}
+	if row.IsCustom {
+		t.Error("in-datasheet override must not be custom")
+	}
+}
+
+// TestDesiredOverridesOnlyIncludesFieldsThatDifferFromDatasheet pins the
+// per-field diff: a models.dev value equal to the upstream datasheet value
+// (input $0.10/1M here, where 0.1/1e6 and the datasheet's 1e-7 differ by one
+// float ulp) is dropped from the patch, as are equal limits and an already
+// deprecated row. Fields the datasheet lacks or disagrees on stay.
+func TestDesiredOverridesOnlyIncludesFieldsThatDifferFromDatasheet(t *testing.T) {
+	payload := modelsDevPayload{
+		"openai": {ID: "openai", Models: map[string]modelsDevModel{
+			"haiku-like": {
+				Status:     "deprecated",
+				Limit:      modelsDevLimit{Context: 1000000, Output: 128000},
+				Cost:       modelsDevCost{Input: floatPtr(0.1), Output: floatPtr(0.5), CacheRead: floatPtr(0.01)},
+				Modalities: modelsDevModalities{Output: []string{"text"}},
+			},
+		}},
+	}
+	upstream := &datasheet.Entry{
+		ContextLength:   intPtr(1000000),
+		MaxOutputTokens: intPtr(64000),
+		IsDeprecated:    true,
+	}
+	upstream.InputCostPerToken = floatPtr(1e-7)
+	upstream.OutputCostPerToken = floatPtr(1e-6)
+	// CacheReadInputTokenCost stays nil: the datasheet has no cache-read rate.
+	catalog := &fakeCatalog{
+		providers: []schemas.ModelProvider{schemas.OpenAI},
+		models:    map[schemas.ModelProvider][]string{schemas.OpenAI: {"haiku-like"}},
+		upstream:  map[string]*datasheet.Entry{upstreamKey(schemas.OpenAI, "haiku-like", "chat"): upstream},
+	}
+	p := testPlugin(catalog)
+	desired, err := p.desiredOverrides(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok := desired["openai|haiku-like|chat"]
+	if !ok {
+		t.Fatalf("expected an override for haiku-like, got %v", desired)
+	}
+	var patch map[string]any
+	if err := json.Unmarshal(row.PricingPatch, &patch); err != nil {
+		t.Fatal(err)
+	}
+	for _, dropped := range []string{"input_cost_per_token", "context_length", "is_deprecated"} {
+		if _, present := patch[dropped]; present {
+			t.Errorf("patch carries %s=%v, which already matches the datasheet", dropped, patch[dropped])
+		}
+	}
+	for key, want := range map[string]float64{
+		"output_cost_per_token":       5e-7,
+		"cache_read_input_token_cost": 1e-8,
+	} {
+		if got, ok := patch[key].(float64); !ok || got != want {
+			t.Errorf("%s = %v, want %v", key, patch[key], want)
+		}
+	}
+	if got := patch["max_output_tokens"]; got != float64(128000) {
+		t.Errorf("max_output_tokens = %v, want 128000", got)
+	}
+	if len(patch) != 3 {
+		t.Errorf("patch = %v, want exactly output, cache-read and max_output_tokens", patch)
+	}
+}
+
+// TestDesiredOverridesSkipsModelMatchingDatasheet pins that a model whose
+// models.dev values all match the datasheet produces no override at all.
+func TestDesiredOverridesSkipsModelMatchingDatasheet(t *testing.T) {
+	payload := modelsDevPayload{
+		"openai": {ID: "openai", Models: map[string]modelsDevModel{
+			"matching": {
+				Limit:      modelsDevLimit{Context: 1000000, Output: 128000},
+				Cost:       modelsDevCost{Input: floatPtr(0.1), Output: floatPtr(0.5)},
+				Modalities: modelsDevModalities{Output: []string{"text"}},
+			},
+		}},
+	}
+	upstream := &datasheet.Entry{
+		ContextLength:   intPtr(1000000),
+		MaxOutputTokens: intPtr(128000),
+	}
+	upstream.InputCostPerToken = floatPtr(1e-7)
+	upstream.OutputCostPerToken = floatPtr(5e-7)
+	catalog := &fakeCatalog{
+		providers: []schemas.ModelProvider{schemas.OpenAI},
+		models:    map[schemas.ModelProvider][]string{schemas.OpenAI: {"matching"}},
+		upstream:  map[string]*datasheet.Entry{upstreamKey(schemas.OpenAI, "matching", "chat"): upstream},
+	}
+	p := testPlugin(catalog)
+	desired, err := p.desiredOverrides(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(desired) != 0 {
+		t.Fatalf("matching model produced overrides: %v", desired)
 	}
 }
 

@@ -171,8 +171,8 @@ off. Optional policies go in its `config.json` entry.
 ```
 
 Provider policies are defaults. A key policy replaces its provider default.
-Providers with a built-in source (OpenCode, DeepSeek, Perplexity) or a
-`config.json` policy show a **Usage-synced budgets & limits** switch at the top
+Providers with a built-in source (OpenCode, DeepSeek, Perplexity, GitHub Copilot)
+or a `config.json` policy show a **Usage-synced budgets & limits** switch at the top
 of the provider's **Governance** tab. It is on by default for a configured
 provider whose source is usable, unless a provider preference or its
 `config.json` policy turns it off. While it is on, every key of the provider is
@@ -241,7 +241,8 @@ successful reading.
 The edition can exclude exhausted keys from inference while preserving governance
 key restrictions. Usage snapshots and local counters are held per node and rebuilt
 by polling after startup. The APIs are `GET /api/provider-usage-budgets` for the
-list, `GET`, `PUT` or `DELETE /api/provider-usage-budgets/{keyID}` for a key, and
+list, `GET`, `PUT` or `DELETE /api/provider-usage-budgets/{keyID}` for a key
+(`POST /api/provider-usage-budgets/{keyID}/refresh` fetches its usage now), and
 `GET` or `PUT /api/provider-usage-budgets/providers/{provider}` for the provider switch.
 The list covers every provider's keys, or only one provider's keys with
 `?provider=...`. Add `enabled=true` to keep only the keys whose budget is on.

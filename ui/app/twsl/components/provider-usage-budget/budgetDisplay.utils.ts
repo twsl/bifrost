@@ -10,6 +10,15 @@ export type WindowUsageText =
 	| { kind: "remaining"; amount: number; unit: string }
 	| { kind: "usage"; used: number; limit: number; unit: string };
 
+// Formats a budget amount for display. Amounts are floats, not counts: a
+// fractional credit balance shows its fraction (0.7, 1,499.3), a whole amount
+// shows no decimal places, and trailing zeros are trimmed (1,500, not
+// 1,500.00). The fraction cap also keeps float noise from derived arithmetic
+// (1500 - 1499.3) from showing past the digits that matter.
+export function formatBudgetNumber(value: number, locale: string): string {
+	return new Intl.NumberFormat(locale, { maximumFractionDigits: 8 }).format(value);
+}
+
 function isFiniteLimit(limit: number): boolean {
 	return Number.isFinite(limit) && limit > 0;
 }

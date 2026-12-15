@@ -95,6 +95,8 @@ func New(cfg Config) (Source, error) {
 		return &deepseekSource{}, nil
 	case "perplexity":
 		return &perplexitySource{}, nil
+	case "copilot", "github-copilot", "githubcopilot":
+		return &copilotSource{}, nil
 	case "generic", "custom":
 		return &genericSource{}, nil
 	default:
@@ -110,6 +112,8 @@ func inferSource(provider schemas.ModelProvider) string {
 		return "deepseek"
 	case schemas.Perplexity:
 		return "perplexity"
+	case schemas.GithubCopilot:
+		return "copilot"
 	default:
 		return "generic"
 	}
