@@ -9,11 +9,13 @@ import {
 	entryLabel,
 	entryToFormValues,
 	groupMemberCount,
+	isEntryEnabled,
 	isEntryReorderable,
 	removeEntry,
 	reorderEntries,
 	reorderMembers,
 	rowsToDeployments,
+	setEntryEnabled,
 	showWeightColumn,
 	strategyHintKey,
 	strategyLabelKey,
@@ -133,6 +135,40 @@ describe("strategy-dependent controls", () => {
 		}
 		expect(strategyLabelKey("round-robin")).toBe("virtualProviders.strategyRoundRobin");
 		expect(strategyHintKey("fill-first")).toBe("virtualProviders.strategyFillFirstHint");
+	});
+});
+
+describe("entry enabled flag", () => {
+	it("treats an unset flag as enabled and an explicit false as disabled", () => {
+		expect(isEntryEnabled(modelEntry)).toBe(true);
+		expect(isEntryEnabled({ ...modelEntry, enabled: true })).toBe(true);
+		expect(isEntryEnabled({ ...modelEntry, enabled: false })).toBe(false);
+	});
+
+	it("sets one entry's flag and leaves the others untouched", () => {
+		const next = setEntryEnabled([modelEntry, groupEntry], "e2", false);
+		expect(next[1].enabled).toBe(false);
+		expect(next[0]).toBe(modelEntry);
+		expect(groupEntry.enabled).toBeUndefined();
+	});
+
+	it("returns the same list when no entry has the id", () => {
+		const entries = [modelEntry];
+		expect(setEntryEnabled(entries, "missing", false)).toBe(entries);
+	});
+
+	it("carries the flag through the entry form", () => {
+		const values = entryToFormValues("model", { ...modelEntry, enabled: false });
+		expect(values.enabled).toBe(false);
+		expect(buildEntryFromForm(modelEntry.id, "model", values).enabled).toBe(false);
+
+		const groupValues = entryToFormValues("group", { ...groupEntry, enabled: false });
+		expect(buildEntryFromForm(groupEntry.id, "group", groupValues).enabled).toBe(false);
+	});
+
+	it("leaves the flag out of a built entry when it is enabled", () => {
+		const entry = buildEntryFromForm("e", "model", entryToFormValues("model", modelEntry));
+		expect(entry).not.toHaveProperty("enabled");
 	});
 });
 

@@ -18,6 +18,7 @@ type VirtualProviderEntry = {
 	model?: string;
 	members?: VirtualProviderMember[];
 	deployments?: { [requested: string]: string };
+	enabled?: boolean;
 };
 type VirtualProvider = { name: string; strategy: string; blueprint?: string; entries: VirtualProviderEntry[] };
 
@@ -147,6 +148,46 @@ test.describe("Virtual providers", () => {
 				expect(Object.keys(member.deployments ?? {})).toEqual([entry.name]);
 			}
 		}
+	});
+
+	test("refreshes an auto provider from the catalog, keeping a disabled entry disabled", async ({ page, request }) => {
+		const name = uniqueName("auto-refresh");
+
+		const proposal = await request.get("/api/virtual-providers/proposal?blueprint=auto");
+		expect(proposal.status(), await proposal.text()).toBe(200);
+		const proposed: VirtualProvider = await proposal.json();
+		if (proposed.entries.length === 0) {
+			// No model is shared between two providers in this environment, so
+			// there are no auto entries to refresh (see the blueprint test).
+			return;
+		}
+		const first = proposed.entries[0];
+		const create = await request.post("/api/virtual-providers", {
+			data: {
+				name,
+				strategy: "ordered",
+				blueprint: "auto",
+				entries: [{ ...first, id: "g1", enabled: false }],
+			},
+		});
+		expect(create.status(), await create.text()).toBe(200);
+
+		await page.goto(`/workspace/providers?provider=${encodeURIComponent(name)}`);
+		const toggle = page.getByTestId("virtual-provider-entry-enabled-g1");
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+
+		const refreshed = page.waitForResponse(
+			(response) => response.url().includes("/refresh-models") && response.request().method() === "POST",
+		);
+		await page.getByTestId("virtual-provider-refresh-models").click();
+		const refreshResponse = await refreshed;
+		expect(refreshResponse.status(), await refreshResponse.text()).toBe(200);
+
+		const saved = await findVirtualProvider(request, name);
+		const group = saved?.entries.find((entry) => entry.id === "g1");
+		expect(group?.enabled).toBe(false);
+		expect(group?.members?.length).toBeGreaterThanOrEqual(2);
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
 	});
 
 	test("aligns its detail header with the header other providers use", async ({ page, request }) => {
@@ -346,6 +387,33 @@ test.describe("Virtual providers", () => {
 			await page.reload();
 
 			await expect(page.getByTestId("virtual-provider-entry-limit-e1")).toHaveText("Disabled: limit reached");
+		});
+
+		test("toggles an entry's enabled flag and stores it", async ({ page, request }) => {
+			const response = await request.put(`/api/virtual-providers/${encodeURIComponent(providerName)}`, {
+				data: {
+					name: providerName,
+					strategy: "ordered",
+					entries: [{ id: "e1", type: "model", weight: 1, provider: "openai", model: "gpt-4o-mini" }],
+				},
+			});
+			expect(response.status(), await response.text()).toBe(200);
+			await page.reload();
+
+			const toggle = page.getByTestId("virtual-provider-entry-enabled-e1");
+			await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+			await toggle.click();
+			await expect
+				.poll(async () => (await findVirtualProvider(request, providerName))?.entries[0]?.enabled)
+				.toBe(false);
+			await expect(toggle).toHaveAttribute("aria-checked", "false");
+
+			await toggle.click();
+			await expect
+				.poll(async () => (await findVirtualProvider(request, providerName))?.entries[0]?.enabled)
+				.toBe(true);
+			await expect(toggle).toHaveAttribute("aria-checked", "true");
 		});
 
 		test("deletes the virtual provider from its settings sheet", async ({ page, request }) => {

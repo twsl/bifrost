@@ -141,6 +141,19 @@ export function removeEntry(entries: VirtualProviderEntry[], entryId: string): V
 	return entries.filter((entry) => entry.id !== entryId);
 }
 
+/** Whether an entry serves requests. An unset enabled flag means enabled, matching entries stored before it existed. */
+export function isEntryEnabled(entry: VirtualProviderEntry): boolean {
+	return entry.enabled ?? true;
+}
+
+/** The entries with one entry's enabled flag set. Returns the same list when no entry has the id. */
+export function setEntryEnabled(entries: VirtualProviderEntry[], entryId: string, enabled: boolean): VirtualProviderEntry[] {
+	if (!entries.some((entry) => entry.id === entryId)) {
+		return entries;
+	}
+	return entries.map((entry) => (entry.id === entryId ? { ...entry, enabled } : entry));
+}
+
 /** The full PUT body: the server replaces the provider, so unchanged fields are sent back as they are. */
 export function buildProviderUpdate(
 	provider: VirtualProvider,
@@ -180,6 +193,8 @@ export interface EntryFormValues {
 	strategy: VirtualProviderStrategy;
 	members: MemberFormRow[];
 	deployments: DeploymentRow[];
+	/** Carried through the form unchanged: the enable toggle lives on the entry row, not in this sheet. */
+	enabled: boolean;
 }
 
 /** The form's starting values: the entry being edited, or an empty entry of the kind. */
@@ -194,6 +209,7 @@ export function entryToFormValues(kind: VirtualProviderEntryType, entry?: Virtua
 		strategy: "weighted",
 		members: [],
 		deployments: deploymentsToRows(entry?.deployments),
+		enabled: entry?.enabled ?? true,
 	};
 	if (kind === "group") {
 		const members = entry?.members?.length ? entry.members : [];
@@ -250,13 +266,15 @@ export function parseWeight(value: string): number {
 	return Number(value.trim());
 }
 
-/** Builds the entry the form describes, keeping the id it was given. */
+/** Builds the entry the form describes, keeping the id it was given. A disabled entry keeps its flag; an enabled one leaves it out, as stored entries did before the flag existed. */
 export function buildEntryFromForm(id: string, kind: VirtualProviderEntryType, values: EntryFormValues): VirtualProviderEntry {
 	const deployments = rowsToDeployments(values.deployments);
+	const enabled = values.enabled === false ? { enabled: false } : {};
 	if (kind === "group") {
 		return {
 			id,
 			type: "group",
+			...enabled,
 			name: values.name.trim(),
 			weight: parseWeight(values.weight),
 			strategy: values.strategy,
@@ -276,6 +294,7 @@ export function buildEntryFromForm(id: string, kind: VirtualProviderEntryType, v
 	return {
 		id,
 		type: "model",
+		...enabled,
 		weight: parseWeight(values.weight),
 		provider: values.provider,
 		model: values.model,

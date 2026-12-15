@@ -56,6 +56,8 @@ func fixedRandom(value float64) func() float64 {
 	return func() float64 { return value }
 }
 
+func boolPtr(value bool) *bool { return &value }
+
 func chainOf(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) []target {
 	provider, model, fallbacks := req.GetRequestFields()
 	// Core commits the primary's pin from the routing pin context key; the
@@ -1171,6 +1173,194 @@ func TestAutoProviderGroupServesSharedModels(t *testing.T) {
 	}
 	if got := chainOf(ctx, req); len(got) != 1 || got[0] != (target{provider: schemas.ModelProvider(name), model: "only-openai"}) {
 		t.Fatalf("a name no shared entry serves must be untouched: %+v", got)
+	}
+}
+
+// TestDisabledEntriesAreSkippedAndNotExposed pins that a disabled entry —
+// model or group — never enters the chain and its models stop being exposed,
+// while an enabled entry after it still serves.
+func TestDisabledEntriesAreSkippedAndNotExposed(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "disabled-team", Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{ID: "off-model", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o", Enabled: boolPtr(false)},
+			{ID: "on-model", Type: EntryTypeModel, Provider: "anthropic", Model: "claude", Enabled: boolPtr(true)},
+			{ID: "off-group", Type: EntryTypeGroup, Name: "grp", Strategy: StrategyOrdered, Enabled: boolPtr(false),
+				Members: []Member{{Provider: "groq", Model: "llama", Weight: 1}}},
+			{ID: "unset", Type: EntryTypeModel, Provider: "deepseek", Model: "chat"},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider("disabled-team") })
+
+	// A disabled entry serves no requested name, not even its own model.
+	if got := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "gpt-4o"); len(got) != 0 {
+		// The enabled entries have no deployments, so they serve any name; only the disabled ones are out.
+		for _, target := range got {
+			if target.provider == "openai" || target.provider == "groq" {
+				t.Fatalf("disabled entry served %s/%s in %+v", target.provider, target.model, got)
+			}
+		}
+	}
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "anything"), []target{
+		{provider: "anthropic", model: "claude"},
+		{provider: "deepseek", model: "chat"},
+	})
+
+	if got := ExposedModels(settings.Providers[0]); !equalStrings(got, []string{"chat", "claude"}) {
+		t.Fatalf("exposed models = %v, want only the enabled entries' models", got)
+	}
+}
+
+// TestAllEntriesDisabledLeavesTheRequestUntouched pins that a virtual provider
+// whose entries are all disabled does not rotate a request, unlike the
+// all-limited case which keeps its chain.
+func TestAllEntriesDisabledLeavesTheRequestUntouched(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "all-off-team", Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{ID: "a", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o", Enabled: boolPtr(false)},
+		},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider("all-off-team") })
+
+	ctx, req := virtualRequest(t, "all-off-team", "gpt-4o")
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertChain(t, chainOf(ctx, req), []target{{provider: "all-off-team", model: "gpt-4o"}})
+	if rotating, _ := ctx.Value(schemas.BifrostContextKeyRoutingTargetRotation).(bool); rotating {
+		t.Fatal("an all-disabled provider must not mark the request as rotating")
+	}
+}
+
+// TestDisabledEntryStaysOutWhenEveryEnabledTargetIsLimited pins that the
+// all-limited fallback keeps the enabled chain (so its limits are enforced by
+// their owners) without resurrecting a disabled entry.
+func TestDisabledEntryStaysOutWhenEveryEnabledTargetIsLimited(t *testing.T) {
+	gate := fakeGate{"on/m": LimitCooldown}
+	plugin := limitPluginWithName(t, "off-limited-team", StrategyOrdered, gate,
+		Entry{ID: "off", Type: EntryTypeModel, Provider: "off", Model: "m", Weight: 1, Enabled: boolPtr(false)},
+		modelEntry("on", "on", 1))
+	ctx, _ := virtualRequest(t, "off-limited-team", "m")
+	assertChain(t, plugin.plan(ctx, plugin.compiled.Load().providers["off-limited-team"], "m"), []target{
+		{provider: "on", model: "m"},
+	})
+}
+
+// TestEntryEnabledJSONRoundTrip pins that a disabled entry serializes its
+// false flag (a plain bool would be dropped as the zero value) and an unset
+// one stays out of the document.
+func TestEntryEnabledJSONRoundTrip(t *testing.T) {
+	off, err := json.Marshal(Entry{ID: "a", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o", Enabled: boolPtr(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(off), `"enabled":false`) {
+		t.Fatalf("disabled entry marshaled as %s, want enabled:false", off)
+	}
+	var decoded Entry
+	if err := json.Unmarshal(off, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.IsEnabled() {
+		t.Fatal("a decoded disabled entry must report disabled")
+	}
+
+	unset, err := json.Marshal(Entry{ID: "a", Type: EntryTypeModel, Provider: "openai", Model: "gpt-4o"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(unset), "enabled") {
+		t.Fatalf("unset entry marshaled as %s, want no enabled field", unset)
+	}
+	var legacy Entry
+	if err := json.Unmarshal([]byte(`{"id":"a","type":"model","provider":"openai","model":"gpt-4o"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.IsEnabled() {
+		t.Fatal("an entry written before enabled existed must stay enabled")
+	}
+}
+
+// TestRefreshAutoProviderMergesCatalogProposal pins the auto refresh merge: a
+// surviving group keeps its id, enabled flag, weight, strategy and its
+// members' edits while gaining catalog members it lacks and dropping members
+// and groups the catalog no longer serves under a shared name; a manually
+// added model entry and the provider's own order and strategy survive, and a
+// newly shared name arrives as a new group at the end.
+func TestRefreshAutoProviderMergesCatalogProposal(t *testing.T) {
+	disabled := false
+	existing := VirtualProvider{
+		Name: "auto", Blueprint: BlueprintAuto, Strategy: StrategyOrdered,
+		Entries: []Entry{
+			{
+				ID: "g1", Type: EntryTypeGroup, Name: "gpt-4o", Weight: 3, Strategy: StrategyWeighted, Enabled: &disabled,
+				Members: []Member{
+					{Provider: "openai", Model: "gpt-4o", KeyName: "main", Weight: 5, Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+					{Provider: "stale", Model: "gpt-4o-old", Weight: 1, Deployments: map[string]string{"gpt-4o": "gpt-4o-old"}},
+				},
+			},
+			{
+				ID: "g2", Type: EntryTypeGroup, Name: "gone", Weight: 1, Strategy: StrategyOrdered,
+				Members: []Member{
+					{Provider: "openai", Model: "gone", Weight: 1, Deployments: map[string]string{"gone": "gone"}},
+					{Provider: "anthropic", Model: "gone", Weight: 1, Deployments: map[string]string{"gone": "gone"}},
+				},
+			},
+			{ID: "manual", Type: EntryTypeModel, Provider: "openai", Model: "solo-manual", Weight: 1},
+		},
+	}
+	refreshed := RefreshAutoProvider(existing, []CatalogModel{
+		{Provider: "openai", Model: "gpt-4o"},
+		{Provider: "anthropic", Model: "gpt-4o"},
+		{Provider: "groq", Model: "gpt-4o"},
+		{Provider: "openai", Model: "llama-3"},
+		{Provider: "groq", Model: "llama-3"},
+		{Provider: "anthropic", Model: "gone"},
+	})
+
+	if refreshed.Strategy != StrategyOrdered || refreshed.Blueprint != BlueprintAuto || refreshed.Name != "auto" {
+		t.Fatalf("refreshed provider = %+v, want the existing strategy and blueprint kept", refreshed)
+	}
+	if len(refreshed.Entries) != 3 {
+		t.Fatalf("refreshed entries = %+v, want merged gpt-4o, the manual model entry and new llama-3", refreshed.Entries)
+	}
+
+	group := refreshed.Entries[0]
+	if group.ID != "g1" || group.Name != "gpt-4o" || group.Weight != 3 || group.Strategy != StrategyWeighted || group.IsEnabled() {
+		t.Fatalf("merged group = %+v, want the existing id, weight, strategy and disabled state", group)
+	}
+	if len(group.Members) != 3 {
+		t.Fatalf("merged members = %+v, want anthropic, groq and openai, with the stale member dropped", group.Members)
+	}
+	byProvider := map[string]Member{}
+	for _, member := range group.Members {
+		byProvider[member.Provider] = member
+	}
+	if member := byProvider["openai"]; member.Weight != 5 || member.KeyName != "main" {
+		t.Fatalf("surviving member = %+v, want its edited weight and key pin kept", member)
+	}
+	if _, stale := byProvider["stale"]; stale {
+		t.Fatalf("stale member survived the refresh: %+v", group.Members)
+	}
+	if _, added := byProvider["groq"]; !added {
+		t.Fatalf("new catalog member missing after refresh: %+v", group.Members)
+	}
+
+	if manual := refreshed.Entries[1]; manual.ID != "manual" || manual.Type != EntryTypeModel {
+		t.Fatalf("manual entry = %+v, want it kept in place", manual)
+	}
+	latest := refreshed.Entries[2]
+	if latest.Type != EntryTypeGroup || latest.Name != "llama-3" || len(latest.Members) != 2 || !latest.IsEnabled() {
+		t.Fatalf("new group = %+v, want a newly shared llama-3 group appended enabled", latest)
 	}
 }
 

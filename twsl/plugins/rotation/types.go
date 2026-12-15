@@ -78,7 +78,9 @@ type VirtualProvider struct {
 // Entry is one routing target of a virtual provider. Model entries name a
 // provider and model; group entries hold members ordered by their own strategy.
 // Deployments, when set, restrict the entry to the requested models they name
-// and map each one to the upstream model it runs.
+// and map each one to the upstream model it runs. Enabled, when set to false,
+// keeps the entry out of every chain: it stays configured but receives no
+// requests, and the models only it served are no longer exposed.
 type Entry struct {
 	ID          string            `json:"id"`
 	Type        string            `json:"type"`
@@ -91,6 +93,13 @@ type Entry struct {
 	Strategy    string            `json:"strategy,omitempty"`
 	Members     []Member          `json:"members,omitempty"`
 	Deployments map[string]string `json:"deployments,omitempty"`
+	Enabled     *bool             `json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether the entry serves requests. An unset Enabled means
+// enabled, so documents written before the field existed keep routing.
+func (e Entry) IsEnabled() bool {
+	return e.Enabled == nil || *e.Enabled
 }
 
 // Member is one provider/model/key target inside a group entry. A KeyID pins

@@ -34,6 +34,8 @@ export interface VirtualProviderEntry {
 	members?: VirtualProviderMember[];
 	/** Requested model to upstream model. */
 	deployments?: Record<string, string>;
+	/** Set false to keep the entry configured but out of rotation. Unset means enabled. */
+	enabled?: boolean;
 }
 
 export interface VirtualProvider {

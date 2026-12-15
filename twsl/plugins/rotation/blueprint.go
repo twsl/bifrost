@@ -119,6 +119,102 @@ func AutoProvider(name string, models []CatalogModel) VirtualProvider {
 	return provider
 }
 
+// RefreshAutoProvider rebuilds an auto provider's group entries from the
+// current catalog models, the way AutoProvider proposes them, and merges the
+// proposal into the stored provider. Existing entries keep their place in the
+// list, so an operator's order survives, and a surviving group keeps its id,
+// enabled flag, weight, strategy and entry deployments; its members come from
+// the proposal, with a surviving member keeping its weight, key pin and
+// deployments. A group or member the catalog no longer serves under a shared
+// name is dropped, a newly shared name is appended as a new group, and a
+// model entry — which the proposal never produces — is kept as written. The
+// provider's name, strategy and blueprint are the existing ones.
+func RefreshAutoProvider(existing VirtualProvider, models []CatalogModel) VirtualProvider {
+	proposed := AutoProvider(existing.Name, models)
+	proposedByName := make(map[string]int, len(proposed.Entries))
+	for i := range proposed.Entries {
+		if proposed.Entries[i].Type == EntryTypeGroup {
+			proposedByName[proposed.Entries[i].Name] = i
+		}
+	}
+
+	blueprint := existing.Blueprint
+	if blueprint == "" {
+		blueprint = proposed.Blueprint
+	}
+	refreshed := VirtualProvider{
+		Name:      existing.Name,
+		Strategy:  existing.Strategy,
+		Blueprint: blueprint,
+		Entries:   make([]Entry, 0, len(proposed.Entries)+len(existing.Entries)),
+	}
+	consumed := make(map[int]struct{}, len(proposed.Entries))
+	for _, entry := range existing.Entries {
+		if entry.Type != EntryTypeGroup {
+			refreshed.Entries = append(refreshed.Entries, entry)
+			continue
+		}
+		index, ok := proposedByName[entry.Name]
+		if !ok {
+			continue
+		}
+		if _, taken := consumed[index]; taken {
+			continue
+		}
+		consumed[index] = struct{}{}
+		refreshed.Entries = append(refreshed.Entries, mergeAutoGroup(entry, proposed.Entries[index]))
+	}
+	for i := range proposed.Entries {
+		if _, taken := consumed[i]; !taken {
+			refreshed.Entries = append(refreshed.Entries, proposed.Entries[i])
+		}
+	}
+	return refreshed
+}
+
+// mergeAutoGroup lays a catalog member list over the stored group: the
+// proposal decides which members exist and their order, the stored group
+// decides everything an operator edited on the group and on its surviving
+// members.
+func mergeAutoGroup(existing, proposed Entry) Entry {
+	merged := proposed
+	merged.ID = existing.ID
+	merged.Enabled = existing.Enabled
+	merged.Weight = existing.Weight
+	if existing.Strategy != "" {
+		merged.Strategy = existing.Strategy
+	}
+	if len(existing.Deployments) > 0 {
+		merged.Deployments = cloneDeployments(existing.Deployments)
+	}
+
+	// Existing members by provider and model, in list order, so a member an
+	// operator pinned to a key still matches a proposal member that names no
+	// key.
+	pool := make(map[string][]int, len(existing.Members))
+	for i, member := range existing.Members {
+		key := member.Provider + "\x00" + member.Model
+		pool[key] = append(pool[key], i)
+	}
+	members := make([]Member, len(proposed.Members))
+	for i, member := range proposed.Members {
+		key := member.Provider + "\x00" + member.Model
+		if queue := pool[key]; len(queue) > 0 {
+			kept := existing.Members[queue[0]]
+			pool[key] = queue[1:]
+			member.Weight = kept.Weight
+			member.KeyID = kept.KeyID
+			member.KeyName = kept.KeyName
+			if len(kept.Deployments) > 0 {
+				member.Deployments = cloneDeployments(kept.Deployments)
+			}
+		}
+		members[i] = member
+	}
+	merged.Members = members
+	return merged
+}
+
 // groupAutoEntries folds a run of consecutive model entries that each answer
 // one requested name into a single ordered group entry of that name, the
 // shape AutoProvider proposes today. It runs only for the auto blueprint, so
@@ -170,6 +266,7 @@ func groupAutoEntries(provider *VirtualProvider) {
 			Weight:   entry.Weight,
 			Strategy: StrategyOrdered,
 			Members:  members,
+			Enabled:  entry.Enabled,
 		})
 		i += len(run)
 	}

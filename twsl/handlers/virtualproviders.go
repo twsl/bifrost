@@ -69,6 +69,7 @@ func (h *VirtualProvidersHandler) RegisterRoutes(r *router.Router, middlewares .
 	handle(fasthttp.MethodGet, "/api/virtual-providers", h.list)
 	handle(fasthttp.MethodGet, "/api/virtual-providers/proposal", h.proposal)
 	handle(fasthttp.MethodPost, "/api/virtual-providers", h.create)
+	handle(fasthttp.MethodPost, "/api/virtual-providers/{name}/refresh-models", h.refreshModels)
 	handle(fasthttp.MethodPut, "/api/virtual-providers/{name}", h.update)
 	handle(fasthttp.MethodDelete, "/api/virtual-providers/{name}", h.delete)
 }
@@ -359,6 +360,66 @@ func (h *VirtualProvidersHandler) update(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	if !h.reload(ctx, saved, "Virtual provider updated") {
+		return
+	}
+	updated, index := findProvider(saved, name)
+	if index < 0 {
+		ossHandlers.SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("virtual provider %q not found", name))
+		return
+	}
+	rec.SetAfter(updated)
+	ossHandlers.SendJSON(ctx, updated)
+}
+
+// refreshModels answers POST /api/virtual-providers/{name}/refresh-models:
+// it rebuilds an auto provider's entries from the catalog as it stands now
+// and stores the result, keeping the stored provider's strategy and the edits
+// a refresh can keep (see rotation.RefreshAutoProvider). A provider written
+// without the auto blueprint has no proposal to rebuild from.
+func (h *VirtualProvidersHandler) refreshModels(ctx *fasthttp.RequestCtx) {
+	name := pathID(ctx, "name")
+	if h.catalog == nil {
+		ossHandlers.SendError(ctx, fasthttp.StatusNotImplemented, "the model catalog is not available; the auto blueprint cannot rebuild entries")
+		return
+	}
+	h.mu.Lock()
+	settings, version, err := editionstore.GetRotationGroupsAndVersion(ctx, h.configStore)
+	if err != nil {
+		h.mu.Unlock()
+		ossHandlers.SendError(ctx, fasthttp.StatusInternalServerError, fmt.Sprintf("failed to read virtual providers: %v", err))
+		return
+	}
+	stored, index := findProvider(settings, name)
+	if index < 0 {
+		h.mu.Unlock()
+		ossHandlers.SendError(ctx, fasthttp.StatusNotFound, fmt.Sprintf("virtual provider %q not found", name))
+		return
+	}
+	if stored.Blueprint != rotation.BlueprintAuto {
+		h.mu.Unlock()
+		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("virtual provider %q has no %q blueprint to refresh from", name, rotation.BlueprintAuto))
+		return
+	}
+	// The audit snapshot is a copy: the slot it came from is overwritten below.
+	before := *stored
+	provider, err := validateProvider(rotation.RefreshAutoProvider(*stored, h.catalogModels()))
+	if err != nil {
+		h.mu.Unlock()
+		sendInvalidProvider(ctx, err)
+		return
+	}
+	settings.Providers[index] = provider
+	err = editionstore.SetRotationGroupsCAS(ctx, h.configStore, settings, version)
+	h.mu.Unlock()
+	if sendCASConflict(ctx, err, "failed to refresh virtual provider") {
+		return
+	}
+	rec := lib.RecordAuditChange(ctx, "virtual_provider.refreshed", "virtual_provider", name, name, &before, &provider)
+	saved, ok := h.saved(ctx, "Virtual provider refreshed")
+	if !ok {
+		return
+	}
+	if !h.reload(ctx, saved, "Virtual provider refreshed") {
 		return
 	}
 	updated, index := findProvider(saved, name)

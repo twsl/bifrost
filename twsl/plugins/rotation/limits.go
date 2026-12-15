@@ -98,6 +98,9 @@ func (p *Plugin) Limits(ctx *schemas.BifrostContext, providers []VirtualProvider
 	for i := range providers {
 		for j := range providers[i].Entries {
 			entry := &providers[i].Entries[j]
+			if !entry.IsEnabled() {
+				continue
+			}
 			state := EntryLimit{EntryID: entry.ID}
 			check := func(provider, model, keyID, keyName string, deployments map[string]string) {
 				state.Total++

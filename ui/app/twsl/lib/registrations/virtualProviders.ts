@@ -6,6 +6,7 @@ import {
 	useDeleteVirtualProviderMutation,
 	useListVirtualProvidersQuery,
 	useProposeVirtualProviderQuery,
+	useRefreshVirtualProviderModelsMutation,
 	useUpdateVirtualProviderMutation,
 } from "@/app/twsl/lib/store/apis/virtualProvidersApi";
 
@@ -14,5 +15,6 @@ registerVirtualProvidersStore({
 	useProposeVirtualProviderQuery,
 	useCreateVirtualProviderMutation,
 	useUpdateVirtualProviderMutation,
+	useRefreshVirtualProviderModelsMutation,
 	useDeleteVirtualProviderMutation,
 });

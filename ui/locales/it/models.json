@@ -2737,6 +2737,9 @@
 		"saving": "Salvataggio..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "Ricostruisce i gruppi automatici di questo provider dai modelli che i provider configurati servono ora. Le voci disabilitate restano disabilitate e i gruppi esistenti mantengono le modifiche.",
+		"refreshedDescription": "I gruppi sono stati ricostruiti dal catalogo dei modelli. Le voci disabilitate hanno mantenuto il loro stato.",
+		"enableEntryAria": "Abilita {{name}}",
 		"addTitle": "Aggiungi provider virtuale",
 		"addDescription": "Assegna un nome al provider. I suoi modelli e gruppi di modelli si aggiungono dalla sua pagina una volta creato.",
 		"nameLabel": "Nome",

@@ -2735,6 +2735,9 @@
 		"saving": "正在保存..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "根据已配置提供商当前提供的模型重建此提供商的自动分组。禁用的条目保持禁用，仍存在的分组保留其编辑。",
+		"refreshedDescription": "已根据模型目录重建分组。禁用的条目保持原状态。",
+		"enableEntryAria": "启用 {{name}}",
 		"addTitle": "添加虚拟提供商",
 		"addDescription": "为提供商命名。创建后，可在其页面添加模型和模型组。",
 		"nameLabel": "名称",

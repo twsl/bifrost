@@ -23,6 +23,16 @@ export const virtualProvidersApi = baseApi.injectEndpoints({
 			}),
 			invalidatesTags: ["VirtualProviders"],
 		}),
+		// Rebuilds an auto provider's entries from the model catalog as it
+		// stands now. The server merges the proposal into the stored provider,
+		// so disabled entries and other edits it can keep survive the refresh.
+		refreshVirtualProviderModels: builder.mutation<VirtualProvider, string>({
+			query: (name) => ({
+				url: `/virtual-providers/${encodeURIComponent(name)}/refresh-models`,
+				method: "POST",
+			}),
+			invalidatesTags: ["VirtualProviders"],
+		}),
 		deleteVirtualProvider: builder.mutation<{ status: string }, string>({
 			query: (name) => ({
 				url: `/virtual-providers/${encodeURIComponent(name)}`,
@@ -38,5 +48,6 @@ export const {
 	useProposeVirtualProviderQuery,
 	useCreateVirtualProviderMutation,
 	useUpdateVirtualProviderMutation,
+	useRefreshVirtualProviderModelsMutation,
 	useDeleteVirtualProviderMutation,
 } = virtualProvidersApi;
