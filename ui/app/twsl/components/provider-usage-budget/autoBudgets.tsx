@@ -1,4 +1,6 @@
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdownMenu";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { PIN_SHADOW_RIGHT } from "@/components/table/columnPinning";
@@ -6,10 +8,15 @@ import { getLocale } from "@/lib/i18n";
 import { dateFnsLocale } from "@/lib/i18n/dateLocale";
 import { ProviderIconType, RenderProviderIcon } from "@/lib/constants/icons";
 import { ProviderLabels, ProviderName } from "@/lib/constants/logs";
+import { getErrorMessage } from "@/lib/store/apis/baseApi";
 import { cn } from "@/lib/utils";
+import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { formatDistanceToNow } from "date-fns";
+import { MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BudgetDeleteButton } from "./budgetWindows";
+import { toast } from "sonner";
+import { BudgetDeleteDialog } from "./budgetWindows";
 import {
 	budgetKeyLabel,
 	budgetStatusKind,
@@ -20,11 +27,22 @@ import {
 	windowUsageText,
 	type BudgetStatusKind,
 } from "./budgetDisplay.utils";
-import { useListAutoBudgetsQuery, type RegisteredBudget, type UsageWindow } from "./providerUsageBudgetApi";
+import {
+	useListAutoBudgetsQuery,
+	useRefreshProviderUsageBudgetMutation,
+	type RegisteredBudget,
+	type UsageWindow,
+} from "./providerUsageBudgetApi";
 
 export { filterAutoBudgets } from "./budgetDisplay.utils";
 
 const AUTO_BUDGETS_POLL_MS = 5000;
+
+const toTestIdPart = (value: string) =>
+	value
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-|-$/g, "");
 
 const modeLabelKeys = {
 	mirror: "modeMirror",
@@ -71,17 +89,9 @@ export function AutoBudgetRows({ budgets }: { budgets: RegisteredBudget[] }) {
 function AutoBudgetRow({ budget }: { budget: RegisteredBudget }) {
 	const { t } = useTranslation("twsl");
 	const { t: tm } = useTranslation("models");
-	const locale = getLocale();
 	const kind = budgetStatusKind(budget);
 	const status = kind === "active" ? null : statusBadge[kind];
 	const providerLabel = ProviderLabels[budget.provider as ProviderName] ?? budget.provider;
-	const source = budget.source || budget.snapshot?.source;
-	const fetchedAt = budget.snapshot?.fetched_at;
-	const relative = (value: string) => formatDistanceToNow(new Date(value), { addSuffix: true, locale: dateFnsLocale(locale) });
-	const hasRefreshMeta =
-		(!!fetchedAt && hasResetTime(fetchedAt)) ||
-		(!!budget.refresh_interval_seconds && budget.refresh_interval_seconds > 0) ||
-		(!!budget.refresh_after_requests && budget.refresh_after_requests > 0);
 
 	return (
 		<TableRow
@@ -90,23 +100,17 @@ function AutoBudgetRow({ budget }: { budget: RegisteredBudget }) {
 			className={cn("group transition-colors", budget.exhausted && "bg-red-500/5 hover:bg-red-500/10")}
 		>
 			<TableCell className="max-w-[280px] py-3">
-				<div className="flex flex-col gap-1">
-					<div className="flex flex-wrap items-center gap-2">
-						<span className="truncate font-mono text-sm font-medium">{tm("modelLimits.allModels")}</span>
-						<Badge variant="outline" className="shrink-0 text-[10px]" data-testid="auto-budget-badge">
-							{t("automaticBadge")}
-						</Badge>
-					</div>
+				<div className="flex flex-col gap-2">
+					<span className="truncate font-mono text-sm font-medium">{tm("modelLimits.allModels")}</span>
 					{status && (
 						<Badge variant={status.variant} className="w-fit text-xs" data-testid="auto-budget-status">
 							{t(status.labelKey)}
 						</Badge>
 					)}
-					{(budget.mode || budget.usage_type || source) && (
+					{(budget.mode || budget.usage_type) && (
 						<div className="text-muted-foreground flex flex-wrap gap-x-2 text-xs">
 							{budget.mode && <span>{t(modeLabelKeys[budget.mode])}</span>}
 							{budget.usage_type && <span>{t("usageTypeLabel", { type: budget.usage_type })}</span>}
-							{source && <span>{t("sourceLabel", { source })}</span>}
 						</div>
 					)}
 				</div>
@@ -125,19 +129,8 @@ function AutoBudgetRow({ budget }: { budget: RegisteredBudget }) {
 					<span className="truncate">{budgetKeyLabel(budget)}</span>
 				</Badge>
 			</TableCell>
-			<TableCell className="min-w-[240px] whitespace-normal">
+			<TableCell className="min-w-[320px] whitespace-normal">
 				<AutoBudgetCell budget={budget} />
-				{hasRefreshMeta && (
-					<div className="text-muted-foreground mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
-						{fetchedAt && hasResetTime(fetchedAt) && <span>{t("fetchedAgo", { time: relative(fetchedAt) })}</span>}
-						{!!budget.refresh_interval_seconds && budget.refresh_interval_seconds > 0 && (
-							<span>{t("refreshEvery", { seconds: budget.refresh_interval_seconds })}</span>
-						)}
-						{!!budget.refresh_after_requests && budget.refresh_after_requests > 0 && (
-							<span>{t("refreshAfterRequests", { count: budget.refresh_after_requests })}</span>
-						)}
-					</div>
-				)}
 			</TableCell>
 			<TableCell>
 				<span className="text-muted-foreground text-sm">-</span>
@@ -150,10 +143,84 @@ function AutoBudgetRow({ budget }: { budget: RegisteredBudget }) {
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="flex items-center justify-center">
-					<BudgetDeleteButton budget={budget} />
+					<AutoBudgetActionsMenu budget={budget} />
 				</div>
 			</TableCell>
 		</TableRow>
+	);
+}
+
+// The row's actions, behind the same overflow menu as a regular model limit:
+// refresh the provider usage now, or turn the automatic budget off.
+function AutoBudgetActionsMenu({ budget }: { budget: RegisteredBudget }) {
+	const { t } = useTranslation("twsl");
+	const { t: tm } = useTranslation("models");
+	const hasUpdateAccess = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
+	const [isOpen, setIsOpen] = useState(false);
+	const [deleteOpen, setDeleteOpen] = useState(false);
+	const [refreshBudget, { isLoading: isRefreshing }] = useRefreshProviderUsageBudgetMutation();
+	const canDelete = hasUpdateAccess && budget.editable;
+	const canRefresh = budget.available && !isRefreshing;
+
+	const handleRefresh = async () => {
+		setIsOpen(false);
+		try {
+			const status = await refreshBudget(budget.key_id).unwrap();
+			if (status.refresh_failed) {
+				toast.error(t("refreshFailed"));
+			} else {
+				toast.success(t("budgetRefreshed"));
+			}
+		} catch (error) {
+			toast.error(t("refreshFailed"), { description: getErrorMessage(error) });
+		}
+	};
+
+	return (
+		<>
+			<DropdownMenu open={isOpen} onOpenChange={setIsOpen}>
+				<DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+					<Button
+						variant="ghost"
+						size="icon"
+						className="h-8 w-8"
+						aria-label={tm("modelLimits.actionsAria", { name: budgetKeyLabel(budget) })}
+						data-testid={`auto-budget-button-actions-${toTestIdPart(budgetKeyLabel(budget))}-${toTestIdPart(budget.provider || "all")}`}
+					>
+						<MoreHorizontal className="h-4 w-4" />
+					</Button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="end">
+					<DropdownMenuItem
+						className="cursor-pointer"
+						data-testid="auto-budget-refresh-btn"
+						disabled={!canRefresh}
+						onSelect={(e) => {
+							e.preventDefault();
+							void handleRefresh();
+						}}
+					>
+						<RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+						{t("refreshBudget")}
+					</DropdownMenuItem>
+					<DropdownMenuItem
+						variant="destructive"
+						className="cursor-pointer"
+						data-testid="auto-budget-delete-btn"
+						disabled={!canDelete}
+						onSelect={(e) => {
+							e.preventDefault();
+							setIsOpen(false);
+							setDeleteOpen(true);
+						}}
+					>
+						<Trash2 className="h-4 w-4" />
+						{t("deleteBudget")}
+					</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
+			<BudgetDeleteDialog budget={budget} open={deleteOpen} onOpenChange={setDeleteOpen} />
+		</>
 	);
 }
 
@@ -163,8 +230,10 @@ function AutoBudgetCell({ budget }: { budget: RegisteredBudget }) {
 	if (windows.length === 0) {
 		return <span className="text-muted-foreground text-sm">{budget.refresh_failed ? t("refreshFailed") : t("awaitingUsage")}</span>;
 	}
+	// One grid for every window, so the name, usage and reset columns line up
+	// across windows; each window's progress bar spans the full budget column.
 	return (
-		<div className="flex flex-col gap-1.5">
+		<div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-xs">
 			{windows.map((window, index) => (
 				<AutoBudgetWindow key={`${window.name}-${window.unit}-${index}`} window={window} />
 			))}
@@ -203,21 +272,19 @@ function AutoBudgetWindow({ window }: { window: UsageWindow }) {
 	const resetDate = new Date(window.reset_at);
 
 	return (
-		<div className="space-y-1" title={showReset ? resetDate.toLocaleString(locale) : undefined}>
-			<div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-				<span className="font-medium">{window.name}</span>
-				<span className="flex flex-wrap items-baseline gap-x-2">
-					<span className="tabular-nums">{usageText}</span>
-					{showReset && (
-						<span className="text-muted-foreground">
-							{t("windowResetsAt", { time: formatDistanceToNow(resetDate, { addSuffix: true, locale: dateFnsLocale(locale) }) })}
-						</span>
-					)}
-				</span>
-			</div>
+		<Fragment>
+			<span className="min-w-0 truncate font-medium">{window.name}</span>
+			<span className="whitespace-nowrap tabular-nums">{usageText}</span>
+			<span className="text-muted-foreground min-w-0 truncate" title={showReset ? resetDate.toLocaleString(locale) : undefined}>
+				{showReset && t("windowResetsAt", { time: formatDistanceToNow(resetDate, { addSuffix: true, locale: dateFnsLocale(locale) }) })}
+			</span>
 			{hasLimit && (
-				<Progress aria-label={window.name} value={percent} className={cn("bg-muted/70 dark:bg-muted/30 h-1", severityBarClass[severity])} />
+				<Progress
+					aria-label={window.name}
+					value={percent}
+					className={cn("bg-muted/70 dark:bg-muted/30 col-span-3 h-1 w-full", severityBarClass[severity])}
+				/>
 			)}
-		</div>
+		</Fragment>
 	);
 }
