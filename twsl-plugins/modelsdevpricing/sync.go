@@ -27,7 +27,7 @@ const (
 type Catalog interface {
 	ConfiguredProviders() []schemas.ModelProvider
 	GetModelsForProvider(provider schemas.ModelProvider) []string
-	GetPricingEntryForModel(model string, provider schemas.ModelProvider) *datasheet.Entry
+	GetUpstreamPricingEntry(model string, provider schemas.ModelProvider, mode string) *datasheet.Entry
 	SaveDatasheetOverride(ctx context.Context, row *configstoreTables.TableDatasheetOverride) error
 	DeleteDatasheetOverride(ctx context.Context, id string) error
 }
@@ -168,7 +168,11 @@ func (p *Plugin) syncOnce(ctx context.Context) {
 }
 
 // desiredOverrides builds one entry override per (provider, model, mode) the
-// gateway can actually serve and models.dev has a text price for.
+// gateway can actually serve, models.dev has a text price for, and the
+// upstream datasheet carries a row for. A model the datasheet does not list
+// for a mode is ignored for that mode, and a patch keeps only the fields
+// whose models.dev value differs from the upstream row, so a model already
+// priced identically produces no override.
 func (p *Plugin) desiredOverrides(payload modelsDevPayload) (map[string]configstoreTables.TableDatasheetOverride, error) {
 	desired := make(map[string]configstoreTables.TableDatasheetOverride)
 	modes := make([]string, 0, len(p.cfg.Modes))
@@ -199,18 +203,24 @@ func (p *Plugin) desiredOverrides(payload modelsDevPayload) (map[string]configst
 			if len(patch) == 0 {
 				continue
 			}
-			raw, err := marshalPatch(patch)
-			if err != nil {
-				return nil, err
-			}
-			isCustom := p.catalog.GetPricingEntryForModel(model, provider) == nil
 			for _, mode := range modes {
+				upstream := p.catalog.GetUpstreamPricingEntry(model, provider, mode)
+				if upstream == nil {
+					continue
+				}
+				diff := differingPatch(patch, upstream)
+				if len(diff) == 0 {
+					continue
+				}
+				raw, err := marshalPatch(diff)
+				if err != nil {
+					return nil, err
+				}
 				row := configstoreTables.TableDatasheetOverride{
 					ID:           overrideID(string(provider), model, mode),
 					Provider:     string(provider),
 					Model:        model,
 					Mode:         mode,
-					IsCustom:     isCustom,
 					PricingPatch: raw,
 				}
 				desired[targetKey(row)] = row
