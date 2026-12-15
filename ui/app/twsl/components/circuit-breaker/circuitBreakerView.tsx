@@ -204,9 +204,7 @@ function CircuitBreakerViewWithStore({ store }: { store: CircuitBreakerStore }) 
 										<TableCell>
 											{policy.primary_provider} / {policy.primary_model}
 										</TableCell>
-										<TableCell>
-											{policy.fallback_provider} / {policy.fallback_model}
-										</TableCell>
+										<TableCell>{policy.fallback_provider ? `${policy.fallback_provider} / ${policy.fallback_model}` : "—"}</TableCell>
 										<TableCell>
 											{policy.condition.operator} · {policy.condition.signals.length}
 										</TableCell>

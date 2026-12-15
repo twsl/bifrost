@@ -105,6 +105,8 @@
 		"fallback": "Route di fallback",
 		"fallbackProvider": "Provider di fallback",
 		"fallbackModel": "Modello di fallback",
+		"fallbackTogether": "Imposta provider e modello di fallback, oppure lascia entrambi vuoti",
+		"fallbackHelp": "Lascia entrambi vuoti affinché un provider virtuale avanzi alla destinazione successiva mentre il circuit breaker è aperto.",
 		"providerRequired": "Seleziona un provider",
 		"modelRequired": "Inserisci un modello",
 		"keyIds": "ID delle chiavi primarie",

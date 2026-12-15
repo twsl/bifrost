@@ -105,6 +105,8 @@
 		"fallback": "备用路由",
 		"fallbackProvider": "备用提供商",
 		"fallbackModel": "备用模型",
+		"fallbackTogether": "同时设置备用提供商和备用模型，或将两者留空",
+		"fallbackHelp": "将两者留空，熔断器打开时虚拟提供商将前进到下一个目标。",
 		"providerRequired": "选择提供商",
 		"modelRequired": "请输入模型",
 		"keyIds": "主密钥 ID",

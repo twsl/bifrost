@@ -435,9 +435,18 @@ prepaid DeepSeek keys across four `flash` and five `deepseek-*` models:
 - Setting the provider to `weighted` mixes the two **groups** by their weights while
   leaving each group's own member strategy intact.
 - `circuit-breaker` policies cool a provider/model on a 429 or a quota/balance
-  header and take the cooldown from `retry-after-ms` when the upstream supplies
-  it, otherwise `default_cooldown` (30s). The automatic rotation path also cools
-  a single key whenever a failed attempt reports `quota` or `rate_limit`.
+  header and take the cooldown from the named `cooldown_header` (milliseconds,
+  a duration, or a reset time), else `retry-after-ms`, else `Retry-After`
+  (seconds or an HTTP date), else the rate-limit window resets, otherwise
+  `default_cooldown` (30s); every hint is clamped to 24h. Several policies may
+  share one provider/model route, and each is evaluated on its own. A policy
+  may leave its fallback empty (both fields, never one): the open circuit then
+  refuses the attempt with fallbacks allowed, so a virtual provider advances
+  to its next target and the member is skipped while it cools. The automatic
+  rotation path also cools a single key whenever a failed attempt reports
+  `quota`, `rate_limit` or `timeout`, and parks the served key until its
+  window reset when a response already reports zero remaining requests or
+  tokens.
 - `provider-usage-budget` entries register all five keys; exhausted prepaid or
   request budgets short-circuit that member with a fallback-eligible 429.
 

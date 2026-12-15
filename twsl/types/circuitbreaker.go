@@ -140,8 +140,14 @@ func ValidateCircuitBreakerPolicy(p *CircuitBreakerPolicy) error {
 	if p.Name == "" {
 		return fmt.Errorf("policy needs a name")
 	}
-	if p.PrimaryProvider == "" || p.PrimaryModel == "" || p.FallbackProvider == "" || p.FallbackModel == "" {
-		return fmt.Errorf("policy %q needs a primary and a fallback provider and model", p.Name)
+	if p.PrimaryProvider == "" || p.PrimaryModel == "" {
+		return fmt.Errorf("policy %q needs a primary provider and model", p.Name)
+	}
+	// The fallback is optional: a policy configured per model for a virtual
+	// provider leaves both fields empty and lets the rotation supply the next
+	// target. Naming only one half cannot describe a route.
+	if (p.FallbackProvider == "") != (p.FallbackModel == "") {
+		return fmt.Errorf("policy %q fallback provider and model must be set together", p.Name)
 	}
 	p.Condition.Operator = strings.ToUpper(strings.TrimSpace(p.Condition.Operator))
 	if p.Condition.Operator == "" {

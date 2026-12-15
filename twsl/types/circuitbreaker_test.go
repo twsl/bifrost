@@ -110,6 +110,34 @@ func TestValidateCircuitBreakerSignalSources(t *testing.T) {
 	}
 }
 
+// TestValidateCircuitBreakerFallbackOptional pins the fallback contract: a
+// policy may name no fallback (a virtual provider supplies the next target),
+// but naming only one half of the fallback route is invalid.
+func TestValidateCircuitBreakerFallbackOptional(t *testing.T) {
+	signal := CircuitBreakerSignal{Source: CircuitBreakerSourceStatus, StatusCode: 429}
+
+	policy := validPolicy(signal)
+	policy.FallbackProvider = ""
+	policy.FallbackModel = ""
+	if err := ValidateCircuitBreakerPolicy(&policy); err != nil {
+		t.Fatalf("a fallbackless policy should validate: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*CircuitBreakerPolicy){
+		"provider only": func(p *CircuitBreakerPolicy) { p.FallbackModel = "" },
+		"model only":    func(p *CircuitBreakerPolicy) { p.FallbackProvider = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			policy := validPolicy(signal)
+			mutate(&policy)
+			err := ValidateCircuitBreakerPolicy(&policy)
+			if err == nil || !strings.Contains(err.Error(), "set together") {
+				t.Fatalf("error = %v, want one containing %q", err, "set together")
+			}
+		})
+	}
+}
+
 func TestIsCircuitBreakerLimitSource(t *testing.T) {
 	for _, source := range []string{CircuitBreakerSourceUsageBudget, CircuitBreakerSourceGovernanceLimit} {
 		if !IsCircuitBreakerLimitSource(source) {

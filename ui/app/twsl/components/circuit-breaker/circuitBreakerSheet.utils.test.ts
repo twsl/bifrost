@@ -64,6 +64,18 @@ describe("circuit breaker signal form conversions", () => {
 		expect(toRequest(form).condition.signals).toEqual([{ source: "usage_budget_reached" }]);
 	});
 
+	it("round trips a policy with no fallback route", () => {
+		const original = policy([{ source: "response_status", status_code: 429 }]);
+		original.fallback_provider = "";
+		original.fallback_model = "";
+		const form = formDefaults(original);
+		expect(form.fallback_provider).toBe("");
+		expect(form.fallback_model).toBe("");
+		const request = toRequest(form);
+		expect(request.fallback_provider).toBe("");
+		expect(request.fallback_model).toBe("");
+	});
+
 	it("omits empty range bounds instead of sending zero", () => {
 		const form = formDefaults(null);
 		form.signals = [

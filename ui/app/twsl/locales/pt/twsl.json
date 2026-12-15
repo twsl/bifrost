@@ -105,6 +105,8 @@
 		"fallback": "Rota de fallback",
 		"fallbackProvider": "Provedor de fallback",
 		"fallbackModel": "Modelo de fallback",
+		"fallbackTogether": "Defina o provedor e o modelo de fallback, ou deixe ambos vazios",
+		"fallbackHelp": "Deixe ambos vazios para que um provedor virtual avance para o próximo destino enquanto o circuit breaker está aberto.",
 		"providerRequired": "Selecione um provedor",
 		"modelRequired": "Informe um modelo",
 		"keyIds": "IDs das chaves principais",
