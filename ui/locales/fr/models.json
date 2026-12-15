@@ -1437,6 +1437,7 @@
 		"scopeTarget": "Cible de la portée",
 		"budget": "Budget alloué",
 		"rateLimit": "Limite de débit",
+		"budgetResets": "Réinitialisation",
 		"status": "Statut",
 		"actions": "Opérations",
 		"deleteTitle": "Supprimer la limite",

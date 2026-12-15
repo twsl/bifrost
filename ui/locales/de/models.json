@@ -1437,6 +1437,7 @@
 		"scopeTarget": "Scope-Ziel",
 		"budget": "Budget",
 		"rateLimit": "Ratenbegrenzung",
+		"budgetResets": "Reset",
 		"status": "Status",
 		"actions": "Aktionen",
 		"deleteTitle": "Limit löschen",

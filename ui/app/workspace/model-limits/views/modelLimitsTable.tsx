@@ -11,11 +11,12 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alertDialog";
+import { BudgetEntriesCell, BudgetResetsCell, type BudgetEntry } from "@/components/budgetEntryCells";
+import { RateLimitDisplay } from "@/components/rateLimitDisplay";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdownMenu";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
 import { ProviderSelector } from "@/components/ui/providerSelector";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -375,6 +376,7 @@ export default function ModelLimitsTable({
 								<TableHead className="font-medium">{t("modelLimits.scope")}</TableHead>
 								<TableHead className="font-medium">{t("modelLimits.scopeTarget")}</TableHead>
 								<TableHead className="font-medium">{t("modelLimits.budget")}</TableHead>
+								<TableHead className="font-medium">{t("modelLimits.budgetResets")}</TableHead>
 								<TableHead className="font-medium">{t("modelLimits.rateLimit")}</TableHead>
 								<TableHead className={`bg-muted sticky right-0 z-30 w-[50px] text-right ${PIN_SHADOW_RIGHT}`}></TableHead>
 							</TableRow>
@@ -383,7 +385,7 @@ export default function ModelLimitsTable({
 							<AutoBudgetRows budgets={visibleAutoBudgets} />
 							{modelConfigs.length === 0 && visibleAutoBudgets.length === 0 ? (
 								<TableRow>
-									<TableCell colSpan={7} className="h-24 text-center">
+									<TableCell colSpan={8} className="h-24 text-center">
 										<span className="text-muted-foreground text-sm">
 											{isLoading || isAutoBudgetsLoading ? t("modelLimits.loading") : t("modelLimits.noMatching")}
 										</span>
@@ -403,15 +405,23 @@ export default function ModelLimitsTable({
 											config.rate_limit.request_current_usage >= config.rate_limit.request_max_limit);
 									const isExhausted = isBudgetExhausted || isRateLimitExhausted;
 
-									// Compute safe percentages to avoid division by zero
-									const tokenPercentage =
-										config.rate_limit?.token_max_limit && config.rate_limit.token_max_limit > 0
-											? Math.min((config.rate_limit.token_current_usage / config.rate_limit.token_max_limit) * 100, 100)
-											: 0;
-									const requestPercentage =
-										config.rate_limit?.request_max_limit && config.rate_limit.request_max_limit > 0
-											? Math.min((config.rate_limit.request_current_usage / config.rate_limit.request_max_limit) * 100, 100)
-											: 0;
+									// One entry per budget, drawn by the same cells the automatic
+									// budget rows use: usage figure and severity bar in the budget
+									// cell, the reset period alone in the resets column.
+									const budgetEntries: BudgetEntry[] = budgets.map((b, idx) => {
+										const percent = b.max_limit > 0 ? Math.min((b.current_usage / b.max_limit) * 100, 100) : null;
+										const exhausted = b.max_limit > 0 && b.current_usage >= b.max_limit;
+										return {
+											id: b.id ?? String(idx),
+											usageText: `${formatCurrency(b.current_usage)} / ${formatCurrency(b.max_limit)}`,
+											percent,
+											severity: exhausted ? "destructive" : (percent ?? 0) > 80 ? "warning" : "normal",
+											usageExhausted: exhausted,
+											resetText: `${formatResetDuration(b.reset_duration)}${
+												config.calendar_aligned && supportsCalendarAlignment(b.reset_duration) ? t("virtualKeys.calendarSuffix") : ""
+											}`,
+										};
+									});
 
 									return (
 										<TableRow
@@ -419,7 +429,7 @@ export default function ModelLimitsTable({
 											data-testid={`model-limit-row-${toTestIdPart(config.model_name)}-${toTestIdPart(config.provider || "all")}`}
 											className={cn("group transition-colors", isExhausted && "bg-red-500/5 hover:bg-red-500/10")}
 										>
-											<TableCell className="max-w-[280px] py-4">
+											<TableCell className="max-w-[280px] py-3">
 												<div className="flex flex-col gap-2">
 													<span className="truncate font-mono text-sm font-medium">
 														{config.model_name === "*" ? t("modelLimits.allModels") : config.model_name}
@@ -486,126 +496,14 @@ export default function ModelLimitsTable({
 													})()}
 												</div>
 											</TableCell>
-											<TableCell className="min-w-[180px]">
-												{budgets.length > 0 ? (
-													<div className="flex flex-col gap-1">
-														{budgets.map((b, idx) => (
-															<div key={b.id ?? idx} className="flex flex-col">
-																<span
-																	className={cn("font-mono text-sm", b.max_limit > 0 && b.current_usage >= b.max_limit && "text-red-400")}
-																>
-																	{formatCurrency(b.current_usage)} / {formatCurrency(b.max_limit)}
-																</span>
-																<span className="text-muted-foreground text-xs">
-																	{t("modelLimits.resets", { period: formatResetDuration(b.reset_duration) })}
-																	{config.calendar_aligned &&
-																		supportsCalendarAlignment(b.reset_duration) &&
-																		t("virtualKeys.calendarSuffix")}
-																</span>
-															</div>
-														))}
-													</div>
-												) : (
-													<span className="text-muted-foreground text-sm">-</span>
-												)}
+											<TableCell className="min-w-[260px]">
+												<BudgetEntriesCell entries={budgetEntries} testId="model-limit-budget-cell" />
+											</TableCell>
+											<TableCell>
+												<BudgetResetsCell entries={budgetEntries} testId="model-limit-resets-cell" />
 											</TableCell>
 											<TableCell className="min-w-[180px]">
-												{config.rate_limit ? (
-													<div className="space-y-2.5">
-														{config.rate_limit.token_max_limit && (
-															<TooltipProvider>
-																<Tooltip>
-																	<TooltipTrigger asChild>
-																		<div className="space-y-1.5">
-																			<div className="flex items-center justify-between gap-4 text-xs">
-																				<span className="font-medium">
-																					{t("modelLimits.tokensCount", {
-																						value: config.rate_limit.token_max_limit.toLocaleString(getLocale()),
-																					})}
-																				</span>
-																				<span className="text-muted-foreground">
-																					{formatResetDuration(config.rate_limit.token_reset_duration || "1h")}
-																				</span>
-																			</div>
-																			<Progress
-																				aria-label={t("modelLimits.tokenUsageAria")}
-																				value={tokenPercentage}
-																				className={cn(
-																					"bg-muted/70 dark:bg-muted/30 h-1",
-																					config.rate_limit.token_current_usage >= config.rate_limit.token_max_limit
-																						? "[&>div]:bg-red-500/70"
-																						: tokenPercentage > 80
-																							? "[&>div]:bg-amber-500/70"
-																							: "[&>div]:bg-emerald-500/70",
-																				)}
-																			/>
-																		</div>
-																	</TooltipTrigger>
-																	<TooltipContent>
-																		<p className="font-medium">
-																			{t("modelLimits.usageTokens", {
-																				used: config.rate_limit.token_current_usage.toLocaleString(getLocale()),
-																				max: config.rate_limit.token_max_limit.toLocaleString(getLocale()),
-																			})}
-																		</p>
-																		<p className="text-primary-foreground/80 text-xs">
-																			{t("modelLimits.resets", {
-																				period: formatResetDuration(config.rate_limit.token_reset_duration || "1h"),
-																			})}
-																		</p>
-																	</TooltipContent>
-																</Tooltip>
-															</TooltipProvider>
-														)}
-														{config.rate_limit.request_max_limit && (
-															<TooltipProvider>
-																<Tooltip>
-																	<TooltipTrigger asChild>
-																		<div className="space-y-1.5">
-																			<div className="flex items-center justify-between gap-4 text-xs">
-																				<span className="font-medium">
-																					{t("modelLimits.reqCount", {
-																						value: config.rate_limit.request_max_limit.toLocaleString(getLocale()),
-																					})}
-																				</span>
-																				<span className="text-muted-foreground">
-																					{formatResetDuration(config.rate_limit.request_reset_duration || "1h")}
-																				</span>
-																			</div>
-																			<Progress
-																				aria-label={t("modelLimits.requestUsageAria")}
-																				value={requestPercentage}
-																				className={cn(
-																					"bg-muted/70 dark:bg-muted/30 h-1",
-																					config.rate_limit.request_current_usage >= config.rate_limit.request_max_limit
-																						? "[&>div]:bg-red-500/70"
-																						: requestPercentage > 80
-																							? "[&>div]:bg-amber-500/70"
-																							: "[&>div]:bg-emerald-500/70",
-																				)}
-																			/>
-																		</div>
-																	</TooltipTrigger>
-																	<TooltipContent>
-																		<p className="font-medium">
-																			{t("modelLimits.usageRequests", {
-																				used: config.rate_limit.request_current_usage.toLocaleString(getLocale()),
-																				max: config.rate_limit.request_max_limit.toLocaleString(getLocale()),
-																			})}
-																		</p>
-																		<p className="text-primary-foreground/80 text-xs">
-																			{t("modelLimits.resets", {
-																				period: formatResetDuration(config.rate_limit.request_reset_duration || "1h"),
-																			})}
-																		</p>
-																	</TooltipContent>
-																</Tooltip>
-															</TooltipProvider>
-														)}
-													</div>
-												) : (
-													<span className="text-muted-foreground text-sm">-</span>
-												)}
+												<RateLimitDisplay rateLimits={config.rate_limit} calendarAligned={config.calendar_aligned} />
 											</TableCell>
 											<TableCell
 												className={cn(

@@ -1437,6 +1437,7 @@
 		"scopeTarget": "作用域目标",
 		"budget": "预算",
 		"rateLimit": "速率限制",
+		"budgetResets": "重置",
 		"status": "状态",
 		"actions": "操作",
 		"deleteTitle": "删除限额",

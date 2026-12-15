@@ -1467,6 +1467,7 @@
 		"scopeTarget": "Цель области",
 		"budget": "Бюджет",
 		"rateLimit": "Лимит скорости",
+		"budgetResets": "Сбросы",
 		"status": "Статус",
 		"actions": "Действия",
 		"deleteTitle": "Удалить лимит",

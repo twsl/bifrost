@@ -55,6 +55,10 @@ export class ModelLimitsPage extends BasePage {
     return this.page.getByTestId(`model-limit-row-${toTestIdPart(modelName)}-${toTestIdPart(provider)}`)
   }
 
+  getBudgetResetsCell(modelName: string, provider: string = 'all'): Locator {
+    return this.getModelLimitRow(modelName, provider).getByTestId('model-limit-resets-cell')
+  }
+
   async modelLimitExists(modelName: string, provider: string = 'all'): Promise<boolean> {
     const row = this.getModelLimitRow(modelName, provider)
     return await row.isVisible({ timeout: 5000 }).catch(() => false)

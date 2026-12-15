@@ -1437,6 +1437,7 @@
 		"scopeTarget": "Target dello scope",
 		"budget": "Budget",
 		"rateLimit": "Limite di frequenza",
+		"budgetResets": "Azzeramento",
 		"status": "Stato",
 		"actions": "Azioni",
 		"deleteTitle": "Elimina limite",

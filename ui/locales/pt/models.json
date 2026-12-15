@@ -1437,6 +1437,7 @@
 		"scopeTarget": "Objectivo",
 		"budget": "Orçamento",
 		"rateLimit": "Limite de taxa",
+		"budgetResets": "Redefinições",
 		"status": "Estado",
 		"actions": "Ações",
 		"deleteTitle": "Apagar o Limite",

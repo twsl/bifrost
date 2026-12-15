@@ -1437,6 +1437,7 @@
 		"scopeTarget": "Scope Target",
 		"budget": "Budget",
 		"rateLimit": "Rate Limit",
+		"budgetResets": "Resets",
 		"status": "Status",
 		"actions": "Actions",
 		"deleteTitle": "Delete Limit",
