@@ -162,6 +162,60 @@ func TestPricingReadsMatchModelCaseInsensitively(t *testing.T) {
 	}
 }
 
+// GetUpstreamPricingEntry returns the row as the datasheet holds it, before
+// any entry override: the recorded upstream row for a patched model, the
+// effective row when nothing patched it, and nil for a custom-only row, an
+// unknown model, or a mode the datasheet does not carry.
+func TestGetUpstreamPricingEntry(t *testing.T) {
+	s := testStore(t, nil)
+	upstreamCost, effectiveCost := 0.000002, 0.000009
+	plainCost := 0.000003
+
+	patchedKey := makeKeyNormalized("patched", "openai", "chat")
+	s.pricingData.Put(patchedKey, configstoreTables.TableModelPricing{
+		Model: "patched", Provider: "openai", Mode: "chat", InputCostPerToken: &effectiveCost,
+	})
+	s.pricingUpstream.Put(patchedKey, configstoreTables.TableModelPricing{
+		Model: "patched", Provider: "openai", Mode: "chat", InputCostPerToken: &upstreamCost,
+	})
+
+	plainKey := makeKeyNormalized("plain", "openai", "chat")
+	s.pricingData.Put(plainKey, configstoreTables.TableModelPricing{
+		Model: "plain", Provider: "openai", Mode: "chat", InputCostPerToken: &plainCost,
+	})
+
+	customKey := makeKeyNormalized("custom-only", "openai", "chat")
+	s.pricingData.Put(customKey, configstoreTables.TableModelPricing{
+		Model: "custom-only", Provider: "openai", Mode: "chat", InputCostPerToken: &effectiveCost,
+	})
+	s.customPricingKeys.Put(customKey, struct{}{})
+
+	entry := s.GetUpstreamPricingEntry("patched", schemas.OpenAI, "chat")
+	if entry == nil || entry.InputCostPerToken == nil || *entry.InputCostPerToken != upstreamCost {
+		t.Fatalf("patched model: GetUpstreamPricingEntry() = %#v, want the upstream cost %v", entry, upstreamCost)
+	}
+
+	entry = s.GetUpstreamPricingEntry("plain", schemas.OpenAI, "chat")
+	if entry == nil || entry.InputCostPerToken == nil || *entry.InputCostPerToken != plainCost {
+		t.Fatalf("plain model: GetUpstreamPricingEntry() = %#v, want %v", entry, plainCost)
+	}
+
+	if entry := s.GetUpstreamPricingEntry("custom-only", schemas.OpenAI, "chat"); entry != nil {
+		t.Fatalf("custom-only model: GetUpstreamPricingEntry() = %#v, want nil", entry)
+	}
+	if entry := s.GetUpstreamPricingEntry("unknown", schemas.OpenAI, "chat"); entry != nil {
+		t.Fatalf("unknown model: GetUpstreamPricingEntry() = %#v, want nil", entry)
+	}
+	if entry := s.GetUpstreamPricingEntry("plain", schemas.OpenAI, "responses"); entry != nil {
+		t.Fatalf("mode the datasheet does not carry: GetUpstreamPricingEntry() = %#v, want nil", entry)
+	}
+
+	entry = s.GetUpstreamPricingEntry("plain", schemas.OpenAI, "")
+	if entry == nil || entry.InputCostPerToken == nil || *entry.InputCostPerToken != plainCost {
+		t.Fatalf("any mode: GetUpstreamPricingEntry() = %#v, want %v", entry, plainCost)
+	}
+}
+
 // Rows that lose the lowercase key are not priced from, but the datasheet view
 // still lists every spelling and indexes its base model.
 func TestSetPricingRowsKeepsEverySpellingInDatasheetView(t *testing.T) {

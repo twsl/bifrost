@@ -1,8 +1,9 @@
 // Package modelsdevpricing implements a background Bifrost plugin that creates
 // datasheet entry overrides from https://models.dev/api.json for the models
-// each configured provider can actually serve. Overrides replace the upstream
-// base price and survive every datasheet sync; user edits on the same target
-// are replaced on the next successful sync.
+// each configured provider can actually serve. Only fields whose models.dev
+// value differs from the upstream datasheet row are overridden, and models
+// with no upstream row are ignored. Overrides survive every datasheet sync;
+// user edits on the same target are replaced on the next successful sync.
 package modelsdevpricing
 
 import (
