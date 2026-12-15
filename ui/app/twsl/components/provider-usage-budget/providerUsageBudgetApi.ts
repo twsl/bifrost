@@ -28,6 +28,17 @@ export type UsageStatus = {
 		fetched_at: string;
 		windows: UsageWindow[];
 	};
+	cooldown?: {
+		provider: string;
+		model?: string;
+		key_id: string;
+		until: string;
+		duration_ms: number;
+		source: string;
+		status_code?: number;
+		observed_at: string;
+		failure_class?: string;
+	};
 };
 
 export type RegisteredBudget = UsageStatus & { provider: string; key_id: string; key_name: string };
