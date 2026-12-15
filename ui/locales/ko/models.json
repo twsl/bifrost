@@ -1439,6 +1439,7 @@
 		"scopeTarget": "범위 대상",
 		"budget": "예산",
 		"rateLimit": "비율 제한",
+		"budgetResets": "재설정",
 		"status": "상태",
 		"actions": "작업",
 		"deleteTitle": "삭제 한도",

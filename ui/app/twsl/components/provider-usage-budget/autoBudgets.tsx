@@ -1,7 +1,7 @@
+import { BudgetEntriesCell, BudgetResetsCell, type BudgetEntry } from "@/components/budgetEntryCells";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdownMenu";
-import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { PIN_SHADOW_RIGHT } from "@/components/table/columnPinning";
 import { getLocale } from "@/lib/i18n";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { formatDistanceToNow } from "date-fns";
 import { MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { BudgetDeleteDialog } from "./budgetWindows";
@@ -27,12 +27,7 @@ import {
 	windowUsageText,
 	type BudgetStatusKind,
 } from "./budgetDisplay.utils";
-import {
-	useListAutoBudgetsQuery,
-	useRefreshProviderUsageBudgetMutation,
-	type RegisteredBudget,
-	type UsageWindow,
-} from "./providerUsageBudgetApi";
+import { useListAutoBudgetsQuery, useRefreshProviderUsageBudgetMutation, type RegisteredBudget } from "./providerUsageBudgetApi";
 
 export { filterAutoBudgets } from "./budgetDisplay.utils";
 
@@ -129,9 +124,7 @@ function AutoBudgetRow({ budget }: { budget: RegisteredBudget }) {
 					<span className="truncate">{budgetKeyLabel(budget)}</span>
 				</Badge>
 			</TableCell>
-			<TableCell className="min-w-[320px] whitespace-normal">
-				<AutoBudgetCell budget={budget} />
-			</TableCell>
+			<AutoBudgetBudgetCells budget={budget} />
 			<TableCell>
 				<span className="text-muted-foreground text-sm">-</span>
 			</TableCell>
@@ -224,67 +217,63 @@ function AutoBudgetActionsMenu({ budget }: { budget: RegisteredBudget }) {
 	);
 }
 
-function AutoBudgetCell({ budget }: { budget: RegisteredBudget }) {
-	const { t } = useTranslation("twsl");
-	const windows = budget.snapshot?.windows ?? [];
-	if (windows.length === 0) {
-		return <span className="text-muted-foreground text-sm">{budget.refresh_failed ? t("refreshFailed") : t("awaitingUsage")}</span>;
-	}
-	// One grid for every window, so the name, usage and reset columns line up
-	// across windows; each window's progress bar spans the full budget column.
-	return (
-		<div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-xs">
-			{windows.map((window, index) => (
-				<AutoBudgetWindow key={`${window.name}-${window.unit}-${index}`} window={window} />
-			))}
-		</div>
-	);
-}
-
-const severityBarClass = {
-	normal: "[&>div]:bg-emerald-500/70",
-	warning: "[&>div]:bg-amber-500/70",
-	destructive: "[&>div]:bg-red-500/70",
-} as const;
-
-function AutoBudgetWindow({ window }: { window: UsageWindow }) {
+// The budget and resets cells, built from one entry per provider window so each
+// line's reset sits in the resets column on the same baseline as its usage. A
+// window with no limit or no reset still takes its line in both cells.
+function AutoBudgetBudgetCells({ budget }: { budget: RegisteredBudget }) {
 	const { t } = useTranslation("twsl");
 	const locale = getLocale();
-	const usage = windowUsageText(window);
-	const hasLimit = usage.kind === "usage" && usage.limit > 0;
-	const percent = usage.kind === "usage" ? usagePercentage(usage.used, usage.limit) : 0;
-	const severity = usage.kind === "usage" ? usageSeverity(usage.used, usage.limit) : "normal";
-
-	let usageText: string;
-	if (usage.kind === "remaining") {
-		usageText = t("remainingBalance", { amount: formatBudgetNumber(usage.amount, locale), unit: usage.unit });
-	} else if (usage.limit > 0) {
-		usageText = t("windowUsage", {
-			used: formatBudgetNumber(usage.used, locale),
-			limit: formatBudgetNumber(usage.limit, locale),
-			unit: usage.unit,
-		}).trim();
-	} else {
-		usageText = t("windowUsageNoLimit", { used: formatBudgetNumber(usage.used, locale), unit: usage.unit }).trim();
+	const windows = budget.snapshot?.windows ?? [];
+	if (windows.length === 0) {
+		return (
+			<>
+				<TableCell className="min-w-[260px]">
+					<span className="text-muted-foreground text-sm">{budget.refresh_failed ? t("refreshFailed") : t("awaitingUsage")}</span>
+				</TableCell>
+				<TableCell>
+					<BudgetResetsCell entries={[]} />
+				</TableCell>
+			</>
+		);
 	}
+	const entries: BudgetEntry[] = windows.map((window, index) => {
+		const usage = windowUsageText(window);
+		const hasLimit = usage.kind === "usage" && usage.limit > 0;
 
-	const showReset = hasResetTime(window.reset_at);
-	const resetDate = new Date(window.reset_at);
+		let usageText: string;
+		if (usage.kind === "remaining") {
+			usageText = t("remainingBalance", { amount: formatBudgetNumber(usage.amount, locale), unit: usage.unit });
+		} else if (usage.limit > 0) {
+			usageText = t("windowUsage", {
+				used: formatBudgetNumber(usage.used, locale),
+				limit: formatBudgetNumber(usage.limit, locale),
+				unit: usage.unit,
+			}).trim();
+		} else {
+			usageText = t("windowUsageNoLimit", { used: formatBudgetNumber(usage.used, locale), unit: usage.unit }).trim();
+		}
 
+		const showReset = hasResetTime(window.reset_at);
+		const resetDate = new Date(window.reset_at);
+
+		return {
+			id: `${window.name}-${window.unit}-${index}`,
+			name: window.name,
+			usageText,
+			percent: hasLimit ? usagePercentage(usage.used, usage.limit) : null,
+			severity: hasLimit ? usageSeverity(usage.used, usage.limit) : "normal",
+			resetText: showReset ? formatDistanceToNow(resetDate, { addSuffix: true, locale: dateFnsLocale(locale) }) : "",
+			resetTitle: showReset ? resetDate.toLocaleString(locale) : undefined,
+		};
+	});
 	return (
-		<Fragment>
-			<span className="min-w-0 truncate font-medium">{window.name}</span>
-			<span className="whitespace-nowrap tabular-nums">{usageText}</span>
-			<span className="text-muted-foreground min-w-0 truncate" title={showReset ? resetDate.toLocaleString(locale) : undefined}>
-				{showReset && t("windowResetsAt", { time: formatDistanceToNow(resetDate, { addSuffix: true, locale: dateFnsLocale(locale) }) })}
-			</span>
-			{hasLimit && (
-				<Progress
-					aria-label={window.name}
-					value={percent}
-					className={cn("bg-muted/70 dark:bg-muted/30 col-span-3 h-1 w-full", severityBarClass[severity])}
-				/>
-			)}
-		</Fragment>
+		<>
+			<TableCell className="min-w-[260px]">
+				<BudgetEntriesCell entries={entries} testId="auto-budget-cell" />
+			</TableCell>
+			<TableCell>
+				<BudgetResetsCell entries={entries} testId="auto-budget-resets-cell" />
+			</TableCell>
+		</>
 	);
 }

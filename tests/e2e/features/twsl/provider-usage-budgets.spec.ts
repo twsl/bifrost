@@ -127,6 +127,7 @@ test("lists every key with its budget state and refreshes usage in the Budgets t
     await expect(automaticBudget).toContainText("All Models");
     await expect(automaticBudget).not.toContainText("Automatic");
     await expect(automaticBudget).toContainText("2 / 5 requests");
+    await expect(automaticBudget.getByTestId("auto-budget-resets-cell")).toBeVisible();
     await page.getByTestId("model-limits-search-input").fill("no-such-key");
     await expect(automaticBudget).toHaveCount(0);
     await page.getByTestId("model-limits-search-input").fill(keyData.name);

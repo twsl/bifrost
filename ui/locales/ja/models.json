@@ -1439,6 +1439,7 @@
 		"scopeTarget": "スコープターゲット",
 		"budget": "予算",
 		"rateLimit": "レート制限",
+		"budgetResets": "リセット",
 		"status": "ステータス",
 		"actions": "操作",
 		"deleteTitle": "削除制限",

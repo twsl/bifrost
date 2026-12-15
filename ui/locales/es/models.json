@@ -1439,6 +1439,7 @@
 		"scopeTarget": "Objetivo de alcance",
 		"budget": "Presupuesto",
 		"rateLimit": "Límite de tarifas",
+		"budgetResets": "Reinicios",
 		"status": "Situación",
 		"actions": "Acciones",
 		"deleteTitle": "Suprímase el límite",
