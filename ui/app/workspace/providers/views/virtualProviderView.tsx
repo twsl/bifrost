@@ -123,8 +123,16 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 		}
 	};
 
+	// Clearing an auto provider's entries rebuilds them from the catalog, so its last entry cannot be deleted.
+	const soleAutoEntry = provider.blueprint === "auto" && (provider.entries ?? []).length <= 1;
+
 	const handleDeleteEntry = async () => {
 		if (!deleteEntryTarget) return;
+		if (soleAutoEntry) {
+			toast.error(t("virtualProviders.deleteLastAutoEntry"));
+			setDeleteEntryTarget(null);
+			return;
+		}
 		setDeletingEntry(true);
 		const saved = await saveEntries(removeEntry(provider.entries ?? [], deleteEntryTarget.id));
 		setDeletingEntry(false);
@@ -185,6 +193,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							handleRef={handleRef}
 							canUpdate={canUpdate}
 							canDelete={canDelete}
+							soleAutoEntry={soleAutoEntry}
 							togglingEnabled={togglingEntryIds.has(entry.id) || isBusy}
 							onToggleEnabled={(checked) => handleToggleEntry(entry, checked)}
 							onEdit={() => openEntrySheet(entry.type, entry.id)}
@@ -202,6 +211,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 					handleRef={null}
 					canUpdate={canUpdate}
 					canDelete={canDelete}
+					soleAutoEntry={soleAutoEntry}
 					togglingEnabled={togglingEntryIds.has(entry.id) || isBusy}
 					onToggleEnabled={(checked) => handleToggleEntry(entry, checked)}
 					onEdit={() => openEntrySheet(entry.type, entry.id)}
@@ -220,19 +230,21 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 						{provider.blueprint === "auto" && canUpdate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button
-										variant="outline"
-										className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
-										disabled={isBusy}
-										data-testid="virtual-provider-refresh-models"
-										aria-label={isRefreshing ? t("providers.refreshingModelList") : t("providers.refreshModelList")}
-										onClick={() => void handleRefreshModels()}
-									>
-										<RefreshCwIcon className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-										<span className="hidden @3xl/card-header:inline">
-											{isRefreshing ? t("providers.refreshing") : t("providers.refreshModelList")}
-										</span>
-									</Button>
+									<span className="inline-flex">
+										<Button
+											variant="outline"
+											className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
+											disabled={isBusy}
+											data-testid="virtual-provider-refresh-models"
+											aria-label={isRefreshing ? t("providers.refreshingModelList") : t("providers.refreshModelList")}
+											onClick={() => void handleRefreshModels()}
+										>
+											<RefreshCwIcon className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+											<span className="hidden @3xl/card-header:inline">
+												{isRefreshing ? t("providers.refreshing") : t("providers.refreshModelList")}
+											</span>
+										</Button>
+									</span>
 								</TooltipTrigger>
 								<TooltipContent className="max-w-xs">{t("virtualProviders.refreshAutoTooltip")}</TooltipContent>
 							</Tooltip>
@@ -254,18 +266,20 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 						</Tooltip>
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button
-									disabled={!canUpdate}
-									data-testid="virtual-provider-add-btn"
-									aria-label={t("providers.addEntity", { entity: t("providers.entityModelCap") })}
-									className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
-									onClick={() => openEntrySheet("group", null)}
-								>
-									<PlusIcon className="h-4 w-4" />
-									<span className="hidden @3xl/card-header:inline">
-										{t("providers.addEntity", { entity: t("providers.entityModelCap") })}
-									</span>
-								</Button>
+								<span className="inline-flex">
+									<Button
+										disabled={!canUpdate}
+										data-testid="virtual-provider-add-btn"
+										aria-label={t("providers.addEntity", { entity: t("providers.entityModelCap") })}
+										className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
+										onClick={() => openEntrySheet("group", null)}
+									>
+										<PlusIcon className="h-4 w-4" />
+										<span className="hidden @3xl/card-header:inline">
+											{t("providers.addEntity", { entity: t("providers.entityModelCap") })}
+										</span>
+									</Button>
+								</span>
 							</TooltipTrigger>
 							<TooltipContent>{t("providers.addEntity", { entity: t("providers.entityModelCap") })}</TooltipContent>
 						</Tooltip>
@@ -306,7 +320,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 										{reorderable && <TableHead aria-label={t("virtualProviders.dragHandleAria")} />}
 										<TableHead>{t("providers.colModel")}</TableHead>
 										<TableHead>{t("providers.weight")}</TableHead>
-										<TableHead>{t("virtualProviders.columns.models")}</TableHead>
+										<TableHead>{t("providers.models")}</TableHead>
 										<TableHead>{t("virtualProviders.columns.deployments")}</TableHead>
 										<TableHead>{t("providers.enabled")}</TableHead>
 										<TableHead className="text-right"></TableHead>
@@ -384,6 +398,7 @@ function EntryRowCells({
 	handleRef,
 	canUpdate,
 	canDelete,
+	soleAutoEntry,
 	togglingEnabled,
 	onToggleEnabled,
 	onEdit,
@@ -394,6 +409,7 @@ function EntryRowCells({
 	handleRef: ((element: Element | null) => void) | null;
 	canUpdate: boolean;
 	canDelete: boolean;
+	soleAutoEntry: boolean;
 	togglingEnabled: boolean;
 	onToggleEnabled: (checked: boolean) => Promise<void>;
 	onEdit: () => void;
@@ -453,7 +469,10 @@ function EntryRowCells({
 			<TableCell data-testid={`virtual-provider-entry-weight-${entry.id}`}>
 				<span className="font-mono text-sm">{weightFormatter.format(entry.weight)}</span>
 			</TableCell>
-			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-models-${entry.id}`}>
+			<TableCell
+				title={(isGroup ? membersTitle : entryLabel(entry)) || undefined}
+				data-testid={`virtual-provider-entry-models-${entry.id}`}
+			>
 				{configuredModelCount(entry)}
 			</TableCell>
 			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-deployments-${entry.id}`}>
@@ -495,7 +514,7 @@ function EntryRowCells({
 						</DropdownMenuItem>
 						<DropdownMenuItem
 							variant="destructive"
-							disabled={!canDelete}
+							disabled={!canDelete || soleAutoEntry}
 							onSelect={() => {
 								setMenuOpen(false);
 								onDelete();

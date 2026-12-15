@@ -2746,6 +2746,7 @@
 		"namePlaceholder": "Zum Beispiel: team",
 		"nameRequired": "Name ist erforderlich",
 		"nameInvalid": "Verwende nur Buchstaben, Ziffern, Bindestriche und Unterstriche",
+		"groupNameInvalid": "Verwende nur Buchstaben, Ziffern, Bindestriche, Unterstriche, Punkte, Schrägstriche und Doppelpunkte",
 		"nameTaken": "Ein Provider mit diesem Namen existiert bereits",
 		"create": "Provider erstellen",
 		"createFailed": "Virtueller Provider konnte nicht erstellt werden",
@@ -2786,7 +2787,6 @@
 			"type": "Typ",
 			"target": "Ziel",
 			"weight": "Gewicht",
-			"models": "Modelle",
 			"deployments": "Deployments"
 		},
 		"typeModel": "Modell",
@@ -2802,12 +2802,11 @@
 		"entryActionsAria": "Aktionen für den Eintrag",
 		"dragHandleAria": "Zum Sortieren ziehen",
 		"entryDeleted": "Eintrag gelöscht",
+		"deleteLastAutoEntry": "Ein Auto-Provider behält seine Modelle immer. Aktualisiere ihn aus dem Katalog, anstatt sein letztes Modell zu löschen.",
 		"deleteEntryTitle": "Eintrag löschen",
 		"deleteEntryDescription": "{{name}} aus diesem virtuellen Provider entfernen? Anfragen nutzen ihn danach nicht mehr.",
 		"entrySheet": {
-			"addModelTitle": "Modell hinzufügen",
 			"addGroupTitle": "Modell hinzufügen",
-			"editModelTitle": "Modell bearbeiten",
 			"editGroupTitle": "Modell bearbeiten"
 		},
 		"weightInvalid": "Das Gewicht muss eine Zahl von 0 oder mehr sein",

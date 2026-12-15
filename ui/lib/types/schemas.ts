@@ -3432,8 +3432,8 @@ export function virtualProviderEntryFormSchema(kind: "model" | "group") {
 			} else {
 				if (!values.name.trim()) {
 					ctx.addIssue({ code: "custom", path: ["name"], message: i18n.t("virtualProviders.nameRequired", { ns: "models" }) });
-				} else if (!/^[A-Za-z0-9_-]+$/.test(values.name.trim())) {
-					ctx.addIssue({ code: "custom", path: ["name"], message: i18n.t("virtualProviders.nameInvalid", { ns: "models" }) });
+				} else if (!/^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/.test(values.name.trim())) {
+					ctx.addIssue({ code: "custom", path: ["name"], message: i18n.t("virtualProviders.groupNameInvalid", { ns: "models" }) });
 				}
 				requireWeight(values.weight, ["weight"]);
 				if (values.members.length === 0) {

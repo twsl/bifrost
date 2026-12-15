@@ -261,10 +261,11 @@ providers. Register one from **Providers → Add provider → Virtual provider**
 dialog asks only for a name and a blueprint, and the new provider starts with no
 entries. Then add models from its page with **Add model**: each model is registered
 with a name, like a key on a regular provider, and holds a named list of members,
-each with its own provider, model, optional key and weight. The **Refresh model
-list** button beside it re-reads the stored models; on an auto provider it instead
-recreates them from the catalog, so a model now served by more than one provider
-appears.
+each with its own provider, model, optional key and weight. On an auto provider,
+the **Refresh model list** button beside it instead merges the catalog's current
+proposal into the stored entries: a model now served by more than one provider
+appears, while a disabled entry and edits on a surviving group are kept. Manual
+providers have no refresh button.
 
 The **auto blueprint** proposes the entries instead. The dialog previews the
 proposal (`GET /api/virtual-providers/proposal?blueprint=auto`), which searches

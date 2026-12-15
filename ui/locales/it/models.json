@@ -2746,6 +2746,7 @@
 		"namePlaceholder": "Ad esempio: team",
 		"nameRequired": "Il nome è obbligatorio",
 		"nameInvalid": "Usa solo lettere, cifre, trattini e trattini bassi",
+		"groupNameInvalid": "Usa solo lettere, cifre, trattini, trattini bassi, punti, barre e due punti",
 		"nameTaken": "Esiste già un provider con questo nome",
 		"create": "Crea provider",
 		"createFailed": "Impossibile creare il provider virtuale",
@@ -2786,7 +2787,6 @@
 			"type": "Tipo",
 			"target": "Destinazione",
 			"weight": "Peso",
-			"models": "Modelli",
 			"deployments": "Distribuzioni"
 		},
 		"typeModel": "Modello",
@@ -2802,12 +2802,11 @@
 		"entryActionsAria": "Azioni sulla voce",
 		"dragHandleAria": "Trascina per riordinare",
 		"entryDeleted": "Voce eliminata",
+		"deleteLastAutoEntry": "Un provider automatico conserva sempre i suoi modelli. Aggiornalo dal catalogo invece di eliminare il suo ultimo modello.",
 		"deleteEntryTitle": "Elimina voce",
 		"deleteEntryDescription": "Eliminare {{name}} da questo provider virtuale? Le richieste non lo useranno più.",
 		"entrySheet": {
-			"addModelTitle": "Aggiungi modello",
 			"addGroupTitle": "Aggiungi modello",
-			"editModelTitle": "Modifica modello",
 			"editGroupTitle": "Modifica modello"
 		},
 		"weightInvalid": "Il peso deve essere un numero maggiore o uguale a 0",

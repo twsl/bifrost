@@ -2746,6 +2746,7 @@
 		"namePlaceholder": "For example: team",
 		"nameRequired": "Name is required",
 		"nameInvalid": "Use only letters, digits, hyphens and underscores",
+		"groupNameInvalid": "Use only letters, digits, hyphens, underscores, dots, slashes and colons",
 		"nameTaken": "A provider with this name already exists",
 		"create": "Create provider",
 		"createFailed": "Failed to create virtual provider",
@@ -2786,7 +2787,6 @@
 			"type": "Type",
 			"target": "Target",
 			"weight": "Weight",
-			"models": "Models",
 			"deployments": "Deployments"
 		},
 		"typeModel": "Model",
@@ -2802,12 +2802,11 @@
 		"entryActionsAria": "Entry actions",
 		"dragHandleAria": "Drag to reorder",
 		"entryDeleted": "Entry deleted",
+		"deleteLastAutoEntry": "An auto provider always keeps its models. Refresh it from the catalog instead of deleting its last model.",
 		"deleteEntryTitle": "Delete entry",
 		"deleteEntryDescription": "Delete {{name}} from this virtual provider? Requests will no longer use it.",
 		"entrySheet": {
-			"addModelTitle": "Add model",
 			"addGroupTitle": "Add model",
-			"editModelTitle": "Edit model",
 			"editGroupTitle": "Edit model"
 		},
 		"weightInvalid": "Weight must be a number of 0 or more",

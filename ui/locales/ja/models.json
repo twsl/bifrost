@@ -2744,6 +2744,7 @@
 		"namePlaceholder": "例: team",
 		"nameRequired": "名前は必須です",
 		"nameInvalid": "使用できるのは英字、数字、ハイフン、アンダースコアのみです",
+		"groupNameInvalid": "英数字、ハイフン、アンダースコア、ドット、スラッシュ、コロンのみ使用できます",
 		"nameTaken": "この名前のプロバイダーは既に存在します",
 		"create": "プロバイダーを作成",
 		"createFailed": "仮想プロバイダーの作成に失敗しました",
@@ -2784,7 +2785,6 @@
 			"type": "種類",
 			"target": "ターゲット",
 			"weight": "重み",
-			"models": "モデル",
 			"deployments": "デプロイ"
 		},
 		"typeModel": "モデル",
@@ -2800,12 +2800,11 @@
 		"entryActionsAria": "エントリーの操作",
 		"dragHandleAria": "ドラッグして並べ替え",
 		"entryDeleted": "エントリーを削除しました",
+		"deleteLastAutoEntry": "Auto プロバイダーは常にモデルを保持します。最後のモデルを削除する代わりに、カタログから更新してください。",
 		"deleteEntryTitle": "エントリーを削除",
 		"deleteEntryDescription": "この仮想プロバイダーから {{name}} を削除しますか？ 以後、リクエストはこれを使用しません。",
 		"entrySheet": {
-			"addModelTitle": "モデルを追加",
 			"addGroupTitle": "モデルを追加",
-			"editModelTitle": "モデルを編集",
 			"editGroupTitle": "モデルを編集"
 		},
 		"weightInvalid": "重みは0以上の数値で指定してください",

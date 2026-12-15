@@ -2746,6 +2746,7 @@
 		"namePlaceholder": "Par exemple : team",
 		"nameRequired": "Le nom est requis",
 		"nameInvalid": "Utilisez uniquement des lettres, des chiffres, des tirets et des tirets bas",
+		"groupNameInvalid": "Utilisez uniquement des lettres, des chiffres, des tirets, des traits de soulignement, des points, des barres obliques et des deux-points",
 		"nameTaken": "Un fournisseur portant ce nom existe déjà",
 		"create": "Créer le fournisseur",
 		"createFailed": "Échec de la création du fournisseur virtuel",
@@ -2786,7 +2787,6 @@
 			"type": "Type",
 			"target": "Cible",
 			"weight": "Poids",
-			"models": "Modèles",
 			"deployments": "Déploiements"
 		},
 		"typeModel": "Modèle",
@@ -2802,12 +2802,11 @@
 		"entryActionsAria": "Actions sur l'entrée",
 		"dragHandleAria": "Glisser pour réordonner",
 		"entryDeleted": "Entrée supprimée",
+		"deleteLastAutoEntry": "Un fournisseur automatique conserve toujours ses modèles. Actualisez-le depuis le catalogue au lieu de supprimer son dernier modèle.",
 		"deleteEntryTitle": "Supprimer l'entrée",
 		"deleteEntryDescription": "Supprimer {{name}} de ce fournisseur virtuel ? Les requêtes ne l'utiliseront plus.",
 		"entrySheet": {
-			"addModelTitle": "Ajouter un modèle",
 			"addGroupTitle": "Ajouter un modèle",
-			"editModelTitle": "Modifier le modèle",
 			"editGroupTitle": "Modifier le modèle"
 		},
 		"weightInvalid": "Le poids doit être un nombre supérieur ou égal à 0",

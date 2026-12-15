@@ -9,7 +9,6 @@ import {
 	deploymentsToRows,
 	entryLabel,
 	entryToFormValues,
-	groupMemberCount,
 	isEntryEnabled,
 	isEntryReorderable,
 	removeEntry,
@@ -83,11 +82,6 @@ describe("entryLabel", () => {
 });
 
 describe("counts", () => {
-	it("counts group members and ignores model entries", () => {
-		expect(groupMemberCount(groupEntry)).toBe(2);
-		expect(groupMemberCount(modelEntry)).toBe(0);
-	});
-
 	it("counts deployments, treating a missing map as empty", () => {
 		expect(deploymentCount(modelEntry)).toBe(2);
 		expect(deploymentCount(groupEntry)).toBe(0);
@@ -126,9 +120,9 @@ describe("strategy-dependent controls", () => {
 		expect(showWeightColumn("fill-first")).toBe(false);
 	});
 
-	it("allows reordering only while the provider is ordered", () => {
+	it("allows reordering only for the strategies that walk entries in listed order", () => {
 		expect(isEntryReorderable("ordered")).toBe(true);
-		expect(isEntryReorderable("fill-first")).toBe(false);
+		expect(isEntryReorderable("fill-first")).toBe(true);
 		expect(isEntryReorderable("weighted")).toBe(false);
 		expect(isEntryReorderable("round-robin")).toBe(false);
 		expect(isEntryReorderable("weighted-round-robin")).toBe(false);
@@ -347,8 +341,8 @@ describe("buildEntryFromForm", () => {
 		expect(entry.name).toBe("subs");
 		expect(entry.strategy).toBe("ordered");
 		expect(entry.members).toEqual([
-			{ provider: "opencode-go", model: "flash", key_name: "sub-1", key_id: "k9", weight: 1 },
-			{ provider: "deepseek", model: "deepseek-chat", weight: 2 },
+			{ provider: "opencode-go", model: "flash", key_name: "sub-1", key_id: "k9", weight: 1, deployments: { subs: "flash" } },
+			{ provider: "deepseek", model: "deepseek-chat", weight: 2, deployments: { subs: "deepseek-chat" } },
 		]);
 	});
 

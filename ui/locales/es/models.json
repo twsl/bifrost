@@ -2746,6 +2746,7 @@
 		"namePlaceholder": "Por ejemplo: equipo",
 		"nameRequired": "El nombre es obligatorio",
 		"nameInvalid": "Usa solo letras, dígitos, guiones y guiones bajos",
+		"groupNameInvalid": "Usa solo letras, dígitos, guiones, guiones bajos, puntos, barras y dos puntos",
 		"nameTaken": "Ya existe un proveedor con este nombre",
 		"create": "Crear proveedor",
 		"createFailed": "No se pudo crear el proveedor virtual",
@@ -2786,7 +2787,6 @@
 			"type": "Tipo",
 			"target": "Destino",
 			"weight": "Peso",
-			"models": "Modelos",
 			"deployments": "Despliegues"
 		},
 		"typeModel": "Modelo",
@@ -2802,12 +2802,11 @@
 		"entryActionsAria": "Acciones de la entrada",
 		"dragHandleAria": "Arrastra para reordenar",
 		"entryDeleted": "Entrada eliminada",
+		"deleteLastAutoEntry": "Un proveedor automático conserva siempre sus modelos. Actualízalo desde el catálogo en lugar de eliminar su último modelo.",
 		"deleteEntryTitle": "Eliminar entrada",
 		"deleteEntryDescription": "¿Eliminar {{name}} de este proveedor virtual? Las solicitudes dejarán de usarlo.",
 		"entrySheet": {
-			"addModelTitle": "Añadir modelo",
 			"addGroupTitle": "Añadir modelo",
-			"editModelTitle": "Editar modelo",
 			"editGroupTitle": "Editar modelo"
 		},
 		"weightInvalid": "El peso debe ser un número mayor o igual que 0",

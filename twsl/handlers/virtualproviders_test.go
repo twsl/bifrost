@@ -368,8 +368,8 @@ func TestVirtualProvidersHandlerAutoBlueprintUpdateWithoutEntriesRebuilds(t *tes
 	catalog.models["openai"] = append(catalog.models["openai"], "claude-sonnet")
 	catalog.models["anthropic"] = append(catalog.models["anthropic"], "claude-sonnet")
 
-	// Refreshing an auto provider clears its entries; the server rebuilds them
-	// from the catalog, keeping the strategy the provider already has.
+	// Rebuilding an auto provider by clearing its entries takes the strategy
+	// the write names.
 	update := virtualProviderCtx(`{"name":"auto","blueprint":"auto","strategy":"ordered","entries":[]}`, "auto")
 	h.update(update)
 	require.Equal(t, fasthttp.StatusOK, update.Response.StatusCode(), string(update.Response.Body()))
@@ -384,6 +384,15 @@ func TestVirtualProvidersHandlerAutoBlueprintUpdateWithoutEntriesRebuilds(t *tes
 		require.Equal(t, rotation.EntryTypeGroup, entry.Type)
 		require.Len(t, entry.Members, 2)
 	}
+
+	// A rebuild write that names no strategy takes the proposal default
+	// round-robin, not the stored strategy.
+	update = virtualProviderCtx(`{"name":"auto","blueprint":"auto","entries":[]}`, "auto")
+	h.update(update)
+	require.Equal(t, fasthttp.StatusOK, update.Response.StatusCode(), string(update.Response.Body()))
+	require.NoError(t, json.Unmarshal(update.Response.Body(), &refreshed))
+	require.Equal(t, rotation.StrategyRoundRobin, refreshed.Strategy)
+	require.Len(t, refreshed.Entries, 2)
 }
 
 func TestVirtualProvidersHandlerAutoBlueprintFailures(t *testing.T) {
@@ -525,6 +534,36 @@ func TestVirtualProvidersHandlerRefreshModelsRejectsNonAutoAndMissing(t *testing
 	ctx := virtualProviderCtx("", "team-flash")
 	noCatalog.refreshModels(ctx)
 	require.Equal(t, fasthttp.StatusNotImplemented, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+}
+
+func TestVirtualProvidersHandlerRefreshModelsKeepsEntriesWhenProposalEmpty(t *testing.T) {
+	// No model name is shared between two providers, so a refresh has nothing
+	// to propose and must fail without dropping the stored entries.
+	catalog := &fakeVirtualProvidersCatalog{
+		providers: []schemas.ModelProvider{"openai", "anthropic"},
+		models: map[schemas.ModelProvider][]string{
+			"openai":    {"gpt-4o"},
+			"anthropic": {"claude-sonnet"},
+		},
+	}
+	h, manager, store := newVirtualProvidersTestHandlerWithCatalog(t, catalog)
+	body := `{"name":"auto","blueprint":"auto","strategy":"ordered","entries":[` +
+		`{"id":"g1","type":"group","name":"gpt-4o","weight":1,"strategy":"ordered","members":[` +
+		`{"provider":"openai","model":"gpt-4o","weight":1}]}]}`
+	create := virtualProviderCtx(body, "")
+	h.create(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), string(create.Response.Body()))
+
+	ctx := virtualProviderCtx("", "auto")
+	h.refreshModels(ctx)
+	require.Equal(t, fasthttp.StatusBadRequest, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+
+	settings, err := editionstore.GetRotationGroups(context.Background(), store)
+	require.NoError(t, err)
+	require.Len(t, settings.Providers, 1)
+	require.Len(t, settings.Providers[0].Entries, 1, "the stored entry survives a failed refresh")
+	require.Equal(t, "g1", settings.Providers[0].Entries[0].ID)
+	require.Len(t, manager.settings, 1, "only the create reloads")
 }
 
 func TestVirtualProvidersHandlerUpdateRebuildsAutoBlueprint(t *testing.T) {

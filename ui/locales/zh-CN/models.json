@@ -2744,6 +2744,7 @@
 		"namePlaceholder": "例如：team",
 		"nameRequired": "名称为必填项",
 		"nameInvalid": "只能使用字母、数字、连字符和下划线",
+		"groupNameInvalid": "只能使用字母、数字、连字符、下划线、点、斜杠和冒号",
 		"nameTaken": "已存在同名提供商",
 		"create": "创建提供商",
 		"createFailed": "创建虚拟提供商失败",
@@ -2784,7 +2785,6 @@
 			"type": "类型",
 			"target": "目标",
 			"weight": "权重",
-			"models": "模型",
 			"deployments": "部署"
 		},
 		"typeModel": "模型",
@@ -2800,12 +2800,11 @@
 		"entryActionsAria": "条目操作",
 		"dragHandleAria": "拖动以重新排序",
 		"entryDeleted": "条目已删除",
+		"deleteLastAutoEntry": "自动提供商始终保留其模型。请从目录刷新，而不是删除其最后一个模型。",
 		"deleteEntryTitle": "删除条目",
 		"deleteEntryDescription": "从此虚拟提供商中删除 {{name}}？之后的请求将不再使用它。",
 		"entrySheet": {
-			"addModelTitle": "添加模型",
 			"addGroupTitle": "添加模型",
-			"editModelTitle": "编辑模型",
 			"editGroupTitle": "编辑模型"
 		},
 		"weightInvalid": "权重必须是不小于 0 的数字",

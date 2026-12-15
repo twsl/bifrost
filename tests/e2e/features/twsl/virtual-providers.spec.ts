@@ -60,6 +60,15 @@ async function dragHandleOnto(page: Page, source: Locator, target: Locator): Pro
 	});
 }
 
+/** Picks the OpenAI model matching a search term for the member row at index in the entry sheet. */
+async function selectMember(page: Page, index: number, modelSearch: string): Promise<void> {
+	await page.getByTestId(`vp-member-provider-${index}`).click();
+	await page.getByRole("option", { name: "OpenAI", exact: true }).click();
+	await page.getByTestId(`vp-member-model-${index}`).click();
+	await page.getByPlaceholder("Search models").fill(modelSearch);
+	await page.getByRole("option", { name: new RegExp(modelSearch) }).first().click();
+}
+
 async function createVirtualProviderViaApi(request: APIRequestContext, name: string): Promise<void> {
 	const response = await request.post("/api/virtual-providers", {
 		data: { name, strategy: "ordered", entries: [] },
@@ -219,11 +228,7 @@ test.describe("Virtual providers", () => {
 			await expect(page.getByTestId("vp-entry-sheet")).toBeVisible();
 
 			await page.getByTestId("vp-group-name").fill("gpt-4o-mini");
-			await page.getByTestId("vp-member-provider-0").click();
-			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
-			await page.getByTestId("vp-member-model-0").click();
-			await page.getByPlaceholder("Search models").fill("gpt-4o-mini");
-			await page.getByRole("option", { name: /gpt-4o-mini/ }).first().click();
+			await selectMember(page, 0, "gpt-4o-mini");
 
 			// The provider is ordered, so the entry weight is shown but disabled.
 			await expect(page.getByTestId("vp-entry-weight")).toBeDisabled();
@@ -249,18 +254,10 @@ test.describe("Virtual providers", () => {
 			await page.getByTestId("vp-group-strategy").click();
 			await page.getByRole("option", { name: "Ordered", exact: true }).click();
 
-			await page.getByTestId("vp-member-provider-0").click();
-			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
-			await page.getByTestId("vp-member-model-0").click();
-			await page.getByPlaceholder("Search models").fill("first-model");
-			await page.getByRole("option", { name: /first-model/ }).first().click();
+			await selectMember(page, 0, "first-model");
 
 			await page.getByTestId("vp-add-member-btn").click();
-			await page.getByTestId("vp-member-provider-1").click();
-			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
-			await page.getByTestId("vp-member-model-1").click();
-			await page.getByPlaceholder("Search models").fill("second-model");
-			await page.getByRole("option", { name: /second-model/ }).first().click();
+			await selectMember(page, 1, "second-model");
 
 			// Ordered group: member weights are shown but disabled.
 			await expect(page.getByTestId("vp-member-weight-0")).toBeDisabled();
@@ -319,11 +316,7 @@ test.describe("Virtual providers", () => {
 			await page.getByTestId("virtual-provider-add-btn").click();
 
 			await page.getByTestId("vp-group-name").fill("subs");
-			await page.getByTestId("vp-member-provider-0").click();
-			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
-			await page.getByTestId("vp-member-model-0").click();
-			await page.getByPlaceholder("Search models").fill("gpt-4o");
-			await page.getByRole("option", { name: /gpt-4o/ }).first().click();
+			await selectMember(page, 0, "gpt-4o");
 
 			await page.getByTestId("vp-deployments-toggle").click();
 			await page.getByTestId("vp-deployment-add-btn").click();
@@ -341,11 +334,7 @@ test.describe("Virtual providers", () => {
 			await page.getByTestId("virtual-provider-add-btn").click();
 
 			await page.getByTestId("vp-group-name").fill("subs");
-			await page.getByTestId("vp-member-provider-0").click();
-			await page.getByRole("option", { name: "OpenAI", exact: true }).click();
-			await page.getByTestId("vp-member-model-0").click();
-			await page.getByPlaceholder("Search models").fill("gpt-4o");
-			await page.getByRole("option", { name: /gpt-4o/ }).first().click();
+			await selectMember(page, 0, "gpt-4o");
 
 			await page.getByTestId("vp-deployments-toggle").click();
 			await page.getByTestId("vp-deployment-add-btn").click();
@@ -413,8 +402,43 @@ test.describe("Virtual providers", () => {
 			await page.getByTestId("virtual-provider-settings-save-btn").click();
 			await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
 
-			// No longer ordered: the drag handles go away.
+			// Weighted: the drag handles go away.
 			await expect(page.locator('[data-testid^="virtual-provider-entry-handle-"]')).toHaveCount(0);
+
+			await page.getByTestId("virtual-provider-settings-btn").click();
+			await page.getByTestId("virtual-provider-strategy-select").click();
+			await page.getByTestId("virtual-provider-strategy-fill-first").click();
+			await page.getByTestId("virtual-provider-settings-save-btn").click();
+			await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
+
+			// Fill-first also walks entries in listed order, so the handles return.
+			await expect(page.getByTestId("virtual-provider-entry-handle-e-a")).toBeVisible();
+		});
+
+		test("does not offer to delete the last entry of an auto provider", async ({ page, request }) => {
+			const response = await request.put(`/api/virtual-providers/${encodeURIComponent(providerName)}`, {
+				data: {
+					name: providerName,
+					blueprint: "auto",
+					strategy: "ordered",
+					entries: [
+						{
+							id: "only",
+							type: "group",
+							name: "gpt-4o",
+							weight: 1,
+							strategy: "ordered",
+							members: [{ provider: "openai", model: "gpt-4o", weight: 1 }],
+						},
+					],
+				},
+			});
+			expect(response.status(), await response.text()).toBe(200);
+			await page.reload();
+
+			// Clearing an auto provider rebuilds it, so deleting its only entry is not offered.
+			await page.getByTestId("virtual-provider-entry-actions-only").click();
+			await expect(page.getByTestId("virtual-provider-entry-delete-only")).toBeDisabled();
 		});
 
 		test("marks an entry that has reached a limit", async ({ page, request }) => {
