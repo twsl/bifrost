@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,11 +56,15 @@ func testUsagePlugin(t testing.TB) *Plugin {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cooldowns, err := live.NewTable[string, *Cooldown](t.Context(), "test_cooldowns")
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy := Policy{Enabled: true}
 	settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{provider: policy}})
 	key, _ := live.Collections.ProviderKeys.Get("a")
 	readings.Put("a", &reading{key: key, policy: policy, snapshot: &Snapshot{Windows: []Window{{Status: "rate-limited"}}}})
-	return &Plugin{live: live, settings: settings, preferences: preferences, providerPreferences: providerPreferences, readings: readings, requests: requests}
+	return &Plugin{live: live, settings: settings, preferences: preferences, providerPreferences: providerPreferences, readings: readings, requests: requests, cooldowns: cooldowns}
 }
 
 func TestUsageBudgetIntersectsGovernanceKeyRestrictions(t *testing.T) {
@@ -396,6 +401,7 @@ func TestUsageBudgetCopilotIsSupportedAndAvailable(t *testing.T) {
 }
 
 func TestUsageBudgetDefaultsOnOnlyForPresentAvailableProviders(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
 	p := testMultiProviderPlugin(t)
 	p.settings.Put(PluginName, Settings{})
 
@@ -411,6 +417,7 @@ func TestUsageBudgetDefaultsOnOnlyForPresentAvailableProviders(t *testing.T) {
 }
 
 func TestUsageBudgetProviderStatus(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
 	p := testUsagePlugin(t)
 	p.settings.Put(PluginName, Settings{})
 
@@ -435,6 +442,10 @@ func TestUsageBudgetProviderStatus(t *testing.T) {
 	p.settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{schemas.Perplexity: {SessionCookie: "cookie"}}})
 	if got := p.ProviderStatus(schemas.Perplexity); !got.Available {
 		t.Fatalf("perplexity with a cookie should be available: %+v", got)
+	}
+	p.settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{schemas.Perplexity: {AnalyticsAPIKey: "analytics-secret"}}})
+	if got := p.ProviderStatus(schemas.Perplexity); !got.Available {
+		t.Fatalf("perplexity with an analytics key should be available: %+v", got)
 	}
 
 	encoded, err := json.Marshal(p.ProviderStatus(schemas.OpencodeGo))
@@ -533,8 +544,12 @@ func testMultiProviderPlugin(t testing.TB) *Plugin {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cooldowns, err := live.NewTable[string, *Cooldown](t.Context(), "test_multi_cooldowns")
+	if err != nil {
+		t.Fatal(err)
+	}
 	settings.Put(PluginName, Settings{Providers: map[schemas.ModelProvider]Policy{schemas.OpencodeGo: {Enabled: true}}})
-	return &Plugin{live: live, settings: settings, preferences: preferences, providerPreferences: providerPreferences, readings: readings, requests: requests}
+	return &Plugin{live: live, settings: settings, preferences: preferences, providerPreferences: providerPreferences, readings: readings, requests: requests, cooldowns: cooldowns}
 }
 
 func TestUsageBudgetListAllAcrossProviders(t *testing.T) {
@@ -645,5 +660,208 @@ func TestUsageBudgetLimitsOnlySpentKeys(t *testing.T) {
 	p.SetPreference("a", false)
 	if got := p.Limited(ctx, schemas.OpencodeGo, "m", "a"); got != "" {
 		t.Fatalf("budget switched off: reason = %q, want none", got)
+	}
+}
+
+func TestParseCooldownHint(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		headers    map[string]string
+		errMs      int64
+		wantDur    time.Duration
+		wantSource string
+		wantOK     bool
+	}{
+		{name: "error hint wins over headers", headers: map[string]string{"Retry-After": "9"}, errMs: 7000, wantDur: 7 * time.Second, wantSource: "retry_after_ms", wantOK: true},
+		{name: "retry-after-ms is milliseconds", headers: map[string]string{"retry-after-ms": "2500"}, wantDur: 2500 * time.Millisecond, wantSource: "retry-after-ms", wantOK: true},
+		{name: "retry-after seconds", headers: map[string]string{"Retry-After": "120"}, wantDur: 2 * time.Minute, wantSource: "Retry-After", wantOK: true},
+		{name: "retry-after fractional seconds", headers: map[string]string{"Retry-After": "1.5"}, wantDur: 1500 * time.Millisecond, wantSource: "Retry-After", wantOK: true},
+		{name: "retry-after http date", headers: map[string]string{"Retry-After": now.Add(time.Minute).Format(http.TimeFormat)}, wantDur: time.Minute, wantSource: "Retry-After", wantOK: true},
+		{name: "huge hint clamps to a day", headers: map[string]string{"Retry-After": "999999999"}, wantDur: maxCooldown, wantSource: "Retry-After", wantOK: true},
+		{name: "sub-second hint clamps to a second", headers: map[string]string{"retry-after-ms": "10"}, wantDur: time.Second, wantSource: "retry-after-ms", wantOK: true},
+		{name: "no hint", headers: map[string]string{"x-ratelimit-limit": "10"}, wantOK: false},
+		{name: "bad hint", headers: map[string]string{"Retry-After": "soon"}, wantOK: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dur, source, ok := parseCooldownHint(test.headers, test.errMs, now)
+			if ok != test.wantOK || dur != test.wantDur || source != test.wantSource {
+				t.Fatalf("parseCooldownHint() = %v, %q, %v; want %v, %q, %v", dur, source, ok, test.wantDur, test.wantSource, test.wantOK)
+			}
+		})
+	}
+}
+
+func TestRateLimitWindowsFromHeaders(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	reset := now.Add(90 * time.Second)
+
+	t.Run("perplexity un-suffixed request limit with unix reset", func(t *testing.T) {
+		windows := rateLimitWindows(map[string]string{
+			"x-ratelimit-limit": "33", "x-ratelimit-remaining": "0", "x-ratelimit-used": "33",
+			"x-ratelimit-reset": strconv.FormatInt(reset.Unix(), 10),
+		}, now)
+		if len(windows) != 1 {
+			t.Fatalf("windows = %+v, want one", windows)
+		}
+		w := windows[0]
+		if w.Name != "requests" || w.Unit != "requests" || w.Used != 33 || w.Limit != 33 || w.Status != "rate-limited" || !w.ResetAt.Equal(reset) {
+			t.Fatalf("window = %+v", w)
+		}
+	})
+
+	t.Run("suffixed requests and tokens families", func(t *testing.T) {
+		windows := rateLimitWindows(map[string]string{
+			"x-ratelimit-limit-requests": "100", "x-ratelimit-remaining-requests": "40", "x-ratelimit-reset-requests": "20s",
+			"x-ratelimit-limit-tokens": "10000", "x-ratelimit-remaining-tokens": "9000",
+		}, now)
+		if len(windows) != 2 {
+			t.Fatalf("windows = %+v, want two", windows)
+		}
+		byName := map[string]Window{}
+		for _, w := range windows {
+			byName[w.Name] = w
+		}
+		if w := byName["requests"]; w.Used != 60 || w.Limit != 100 || !w.ResetAt.Equal(now.Add(20*time.Second)) || w.Status != "" {
+			t.Errorf("requests window = %+v", w)
+		}
+		if w := byName["tokens"]; w.Used != 1000 || w.Limit != 10000 || w.Unit != "tokens" {
+			t.Errorf("tokens window = %+v", w)
+		}
+	})
+
+	t.Run("anthropic families with rfc3339 reset", func(t *testing.T) {
+		windows := rateLimitWindows(map[string]string{
+			"anthropic-ratelimit-requests-limit": "50", "anthropic-ratelimit-requests-remaining": "0",
+			"anthropic-ratelimit-requests-reset": reset.Format(time.RFC3339),
+		}, now)
+		if len(windows) != 1 || windows[0].Name != "requests" || windows[0].Used != 50 || windows[0].Status != "rate-limited" || !windows[0].ResetAt.Equal(reset) {
+			t.Fatalf("windows = %+v", windows)
+		}
+	})
+
+	t.Run("no rate limit headers", func(t *testing.T) {
+		if windows := rateLimitWindows(map[string]string{"content-type": "application/json"}, now); windows != nil {
+			t.Fatalf("windows = %+v, want nil", windows)
+		}
+	})
+}
+
+func TestUsageBudgetSavesCooldownFromRefusal(t *testing.T) {
+	reason := "rate limited"
+	p := testUsagePlugin(t)
+	p.readings.Delete("a")
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo, Model: "sonar"}}
+	if _, short, err := p.PreLLMHook(ctx, req); short != nil || err != nil {
+		t.Fatalf("PreLLMHook: %v, %v", short, err)
+	}
+	ctx.SetValue(schemas.BifrostContextKeyProviderResponseHeaders, map[string]string{"Retry-After": "120"})
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{
+		KeyID: "a", FailReason: &reason, FailureClass: schemas.FailureClassRateLimit, RetryAfter: 0,
+		StatusCode: schemas.Ptr(429),
+	}})
+	code := 429
+	bifrostErr := &schemas.BifrostError{IsBifrostError: true, StatusCode: &code, Error: &schemas.ErrorField{Message: "rate limited"}}
+	before := time.Now()
+	if _, _, err := p.PostLLMHook(ctx, nil, bifrostErr); err != nil {
+		t.Fatalf("PostLLMHook: %v", err)
+	}
+	status, ok := p.Status("a")
+	if !ok || status.Cooldown == nil {
+		t.Fatalf("status after refusal = %+v, %v; want a saved cooldown", status, ok)
+	}
+	if status.Cooldown.Source != "Retry-After" || status.Cooldown.Model != "sonar" || status.Cooldown.KeyID != "a" ||
+		status.Cooldown.Until.Before(before.Add(119*time.Second)) || status.Cooldown.Until.After(time.Now().Add(121*time.Second)) {
+		t.Fatalf("cooldown = %+v", status.Cooldown)
+	}
+	if !status.Exhausted {
+		t.Fatal("a key inside its saved cooldown must report exhausted")
+	}
+	if got := p.Limited(ctx, schemas.OpencodeGo, "sonar", "a"); got != rotation.LimitUsageBudget {
+		t.Fatalf("Limited(sonar) = %q, want usage budget", got)
+	}
+	if got := p.Limited(ctx, schemas.OpencodeGo, "other", "a"); got != "" {
+		t.Fatalf("Limited(other) = %q, want none for a model-scoped cooldown", got)
+	}
+	ctx.SetFallbackPinnedAPIKeyID("a")
+	pinned := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo, Model: "sonar"}}
+	if _, short, _ := p.PreLLMHook(ctx, pinned); short == nil || short.Error == nil || short.Error.StatusCode == nil || *short.Error.StatusCode != 429 {
+		t.Fatalf("pinned key inside its cooldown: short = %+v, want 429", short)
+	}
+}
+
+// A quota refusal covers every model, so its cooldown parks the whole key.
+func TestUsageBudgetQuotaCooldownCoversAllModels(t *testing.T) {
+	reason := "quota exceeded"
+	p := testUsagePlugin(t)
+	p.readings.Delete("b")
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo, Model: "sonar"}}
+	if _, short, err := p.PreLLMHook(ctx, req); short != nil || err != nil {
+		t.Fatalf("PreLLMHook: %v, %v", short, err)
+	}
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{
+		KeyID: "b", FailReason: &reason, FailureClass: schemas.FailureClassQuota, RetryAfter: 60000,
+		StatusCode: schemas.Ptr(429),
+	}})
+	code := 429
+	bifrostErr := &schemas.BifrostError{IsBifrostError: true, StatusCode: &code, Error: &schemas.ErrorField{Message: "quota"}}
+	if _, _, err := p.PostLLMHook(ctx, nil, bifrostErr); err != nil {
+		t.Fatalf("PostLLMHook: %v", err)
+	}
+	status, _ := p.Status("b")
+	if status.Cooldown == nil || status.Cooldown.Model != "" || status.Cooldown.Source != "retry_after_ms" {
+		t.Fatalf("cooldown = %+v, want a key-wide retry_after_ms cooldown", status.Cooldown)
+	}
+	if got := p.Limited(ctx, schemas.OpencodeGo, "any-model", "b"); got != rotation.LimitUsageBudget {
+		t.Fatalf("Limited(any-model) = %q, want usage budget for a key-wide cooldown", got)
+	}
+}
+
+func TestUsageBudgetSavesRateLimitWindowsAndParksKey(t *testing.T) {
+	p := testUsagePlugin(t)
+	p.readings.Delete("a")
+	reset := time.Now().Add(time.Minute).Unix()
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo, Model: "sonar"}}
+	if _, short, err := p.PreLLMHook(ctx, req); short != nil || err != nil {
+		t.Fatalf("PreLLMHook: %v, %v", short, err)
+	}
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{KeyID: "a"}})
+	resp := &schemas.BifrostResponse{
+		ChatResponse: &schemas.BifrostChatResponse{},
+	}
+	resp.ChatResponse.ExtraFields.ProviderResponseHeaders = map[string]string{
+		"x-ratelimit-limit": "33", "x-ratelimit-remaining": "0", "x-ratelimit-used": "33",
+		"x-ratelimit-reset": strconv.FormatInt(reset, 10),
+	}
+	if _, _, err := p.PostLLMHook(ctx, resp, nil); err != nil {
+		t.Fatalf("PostLLMHook: %v", err)
+	}
+	status, _ := p.Status("a")
+	if status.Snapshot == nil || len(status.Snapshot.Windows) != 1 {
+		t.Fatalf("snapshot = %+v, want the observed requests window", status.Snapshot)
+	}
+	window := status.Snapshot.Windows[0]
+	if window.Name != "requests" || window.Used != 33 || window.Limit != 33 || window.Status != "rate-limited" || !window.ResetAt.Equal(time.Unix(reset, 0).UTC()) {
+		t.Fatalf("observed window = %+v", window)
+	}
+	if status.Cooldown == nil || status.Cooldown.Source != "x-ratelimit-reset" || !status.Cooldown.Until.Equal(time.Unix(reset, 0).UTC()) {
+		t.Fatalf("cooldown = %+v, want parked until the window reset", status.Cooldown)
+	}
+	if got := p.Limited(ctx, schemas.OpencodeGo, "sonar", "a"); got != rotation.LimitUsageBudget {
+		t.Fatalf("Limited(sonar) = %q, want usage budget", got)
+	}
+}
+
+func BenchmarkParseCooldownHint(b *testing.B) {
+	now := time.Now()
+	headers := map[string]string{"Retry-After": "120", "x-ratelimit-limit": "33", "x-ratelimit-remaining": "0"}
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _, _ = parseCooldownHint(headers, 0, now)
+		_ = rateLimitWindows(headers, now)
 	}
 }

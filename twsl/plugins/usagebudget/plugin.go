@@ -28,6 +28,7 @@ type Policy struct {
 	Source               string `json:"source"`
 	Endpoint             string `json:"endpoint"`
 	SessionCookie        string `json:"session_cookie"`
+	AnalyticsAPIKey      string `json:"analytics_api_key"`
 	RefreshSeconds       int    `json:"refresh_interval_seconds"`
 	RefreshAfterRequests uint64 `json:"refresh_after_requests"`
 }
@@ -65,6 +66,9 @@ type Status struct {
 	LastAttemptAt time.Time `json:"last_attempt_at,omitzero"`
 	Snapshot      *Snapshot `json:"snapshot,omitempty"`
 	RefreshFailed bool      `json:"refresh_failed,omitempty"`
+	// Cooldown is the saved provider wait still in force for this key, when one
+	// was observed from a refused or rate-limited response.
+	Cooldown *Cooldown `json:"cooldown,omitempty"`
 }
 
 // ProviderStatus is the provider-level switch for usage-synced budgets. Enabled
@@ -111,9 +115,20 @@ type reading struct {
 	snapshot           *Snapshot
 	attemptedAt        time.Time
 	failed             bool
+	// observedWindows are the rate-limit windows parsed from the last
+	// response's headers; observedAt is when they were read. They replace a
+	// polled window of the same name only while they are fresher than the
+	// polled snapshot.
+	observedWindows []Window
+	observedAt      time.Time
 }
 
 type attemptKey struct{}
+
+// attemptModelKey carries the attempt's requested model from PreLLMHook to
+// PostLLMHook so a saved cooldown is scoped to the model that was refused.
+// It holds one small string, never stream-sized data.
+type attemptModelKey struct{}
 
 type costCalculator interface {
 	CalculateRequestCost(*schemas.BifrostContext, *schemas.BifrostResponse) float64
@@ -128,6 +143,7 @@ type Plugin struct {
 	providerPreferences *livestore.Table[string, bool]
 	readings            *livestore.Table[string, *reading]
 	requests            *livestore.Table[string, *counters]
+	cooldowns           *livestore.Table[string, *Cooldown]
 	editable            bool
 	cancel              context.CancelFunc
 	wg                  sync.WaitGroup
@@ -167,6 +183,10 @@ func Init(ctx context.Context, live *livestore.Store, logger schemas.Logger, set
 	if err != nil {
 		return nil, err
 	}
+	cooldowns, err := live.NewTable[string, *Cooldown](ctx, "twsl_usage_budget_cooldowns")
+	if err != nil {
+		return nil, err
+	}
 	config.Put(PluginName, settings)
 	for id, enabled := range preferences {
 		prefs.Put(id, enabled)
@@ -175,7 +195,7 @@ func Init(ctx context.Context, live *livestore.Store, logger schemas.Logger, set
 		providerPrefs.Put(provider, enabled)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	p := &Plugin{cost: cost, logger: logger, live: live, settings: config, preferences: prefs, providerPreferences: providerPrefs, readings: readings, requests: requests, editable: editable, cancel: cancel}
+	p := &Plugin{cost: cost, logger: logger, live: live, settings: config, preferences: prefs, providerPreferences: providerPrefs, readings: readings, requests: requests, cooldowns: cooldowns, editable: editable, cancel: cancel}
 	p.wg.Go(func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -243,7 +263,7 @@ func (p *Plugin) resolve(provider schemas.ModelProvider, key *registry.ProviderK
 	}
 	res := resolution{
 		policy:      policy,
-		cfg:         Config{Provider: provider, Source: policy.Source, Endpoint: policy.Endpoint, SessionCookie: policy.SessionCookie},
+		cfg:         Config{Provider: provider, Source: policy.Source, Endpoint: policy.Endpoint, SessionCookie: policy.SessionCookie, AnalyticsAPIKey: policy.AnalyticsAPIKey},
 		supported:   providerConfigured || keyConfigured || inferSource(provider) != "generic",
 		keyEligible: true,
 	}
@@ -340,7 +360,10 @@ func (p *Plugin) ForgetProvider(provider string, keyIDs []string) {
 }
 
 // ForgetKey drops one key's switch from memory after its row was deleted.
-func (p *Plugin) ForgetKey(id string) { p.preferences.Delete(id) }
+func (p *Plugin) ForgetKey(id string) {
+	p.preferences.Delete(id)
+	p.deleteCooldowns(id)
+}
 
 // SetProviderPreference stores the provider-level switch. It takes effect
 // immediately for every key of the provider.
@@ -394,7 +417,7 @@ func sourceAvailable(cfg Config) bool {
 	case "opencode", "opencode-go", "opencode-zen", "deepseek", "copilot", "github-copilot", "githubcopilot":
 		return true
 	case "perplexity":
-		return cfg.resolvedCookie() != ""
+		return cfg.resolvedCookie() != "" || cfg.resolvedAnalyticsKey() != ""
 	case "generic", "custom":
 		return strings.TrimSpace(cfg.Endpoint) != ""
 	default:
@@ -430,6 +453,11 @@ func (p *Plugin) statusOf(key *registry.ProviderKey) Status {
 		status.Snapshot, status.RefreshFailed = r.projectedSnapshot(time.Now()), r.failed
 		status.Exhausted = policy.Enabled && exhausted(r, time.Now())
 		status.LastAttemptAt = r.attemptedAt
+	}
+	now := time.Now()
+	status.Cooldown = p.activeCooldown(key.Key.ID, now)
+	if status.Cooldown != nil && policy.Enabled {
+		status.Exhausted = true
 	}
 	return status
 }
@@ -486,9 +514,73 @@ func (r *reading) localUsage(unit string) float64 {
 	}
 }
 
-func (r *reading) projectedSnapshot(now time.Time) *Snapshot {
-	if r.snapshot == nil || !r.policy.tracksLocalUsage() {
+// mergedWindows returns base with the header-observed windows applied: an
+// observed window replaces a polled window of the same name while it is
+// fresher than the polled snapshot, and is appended when the snapshot has no
+// window of that name.
+func (r *reading) mergedWindows(base []Window) []Window {
+	if len(r.observedWindows) == 0 {
+		return base
+	}
+	fresher := r.snapshot == nil || !r.observedAt.Before(r.snapshot.FetchedAt)
+	out := slices.Clone(base)
+	for _, observed := range r.observedWindows {
+		replaced := false
+		for i := range out {
+			if out[i].Name == observed.Name {
+				if fresher {
+					out[i] = observed
+				}
+				replaced = true
+				break
+			}
+		}
+		if !replaced && (fresher || !observed.ResetAt.IsZero()) {
+			// A stale observation with no reset would exhaust the key
+			// forever: no new response arrives to replace it while the
+			// key is parked. Reset-bearing windows expire on their own.
+			out = append(out, observed)
+		}
+	}
+	return out
+}
+
+func (r *reading) effectiveSnapshot() *Snapshot {
+	if r.snapshot != nil {
 		return r.snapshot
+	}
+	if len(r.observedWindows) == 0 {
+		return nil
+	}
+	source := "generic"
+	var provider schemas.ModelProvider
+	if r.key != nil {
+		provider = r.key.Provider
+		source = sourceName(Config{Provider: provider, Source: r.policy.Source})
+	}
+	return &Snapshot{Provider: provider, Source: source, Windows: r.observedWindows, FetchedAt: r.observedAt}
+}
+
+func (r *reading) projectedSnapshot(now time.Time) *Snapshot {
+	if r.snapshot == nil {
+		if len(r.observedWindows) == 0 {
+			return nil
+		}
+		snapshot := r.effectiveSnapshot()
+		if snapshot == nil {
+			return nil
+		}
+		merged := *snapshot
+		merged.Windows = r.mergedWindows(nil)
+		return &merged
+	}
+	if !r.policy.tracksLocalUsage() {
+		if len(r.observedWindows) == 0 {
+			return r.snapshot
+		}
+		merged := *r.snapshot
+		merged.Windows = r.mergedWindows(r.snapshot.Windows)
+		return &merged
 	}
 	snapshot := *r.snapshot
 	snapshot.Windows = slices.Clone(snapshot.Windows)
@@ -507,6 +599,7 @@ func (r *reading) projectedSnapshot(now time.Time) *Snapshot {
 			window.Used = math.Max(0, window.Used-usage)
 		}
 	}
+	snapshot.Windows = r.mergedWindows(snapshot.Windows)
 	return &snapshot
 }
 
@@ -552,9 +645,19 @@ func (p *Plugin) refresh(ctx context.Context) {
 		if _, ok := p.live.Collections.ProviderKeys.Get(id); !ok {
 			p.readings.Delete(id)
 			p.requests.Delete(id)
+			p.deleteCooldowns(id)
 		}
 		return true
 	})
+	if p.cooldowns != nil {
+		now := time.Now()
+		p.cooldowns.Range(func(id string, cooldown *Cooldown) bool {
+			if cooldown == nil || !now.Before(cooldown.Until) {
+				p.cooldowns.Delete(id)
+			}
+			return true
+		})
+	}
 }
 
 func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey, force bool) {
@@ -565,6 +668,7 @@ func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey, forc
 	if !policy.Enabled || (key.Key.Enabled != nil && !*key.Key.Enabled) {
 		p.readings.Delete(id)
 		p.requests.Delete(id)
+		p.deleteCooldowns(id)
 		return
 	}
 	now := time.Now()
@@ -597,6 +701,8 @@ func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey, forc
 		result.requestBase = old.requestBase
 		result.tokenBase = old.tokenBase
 		result.costBase = old.costBase
+		result.observedWindows = old.observedWindows
+		result.observedAt = old.observedAt
 	}
 	source, err := New(cfg)
 	if err == nil {
@@ -629,11 +735,11 @@ func (p *Plugin) counter(id string) *counters {
 }
 
 func exhausted(r *reading, now time.Time) bool {
-	snapshot := r.snapshot
+	snapshot := r.effectiveSnapshot()
 	if snapshot == nil {
 		return false
 	}
-	for _, window := range snapshot.Windows {
+	for _, window := range r.mergedWindows(snapshot.Windows) {
 		if r.policy.Mode != "prepaid" && !window.ResetAt.IsZero() && !now.Before(window.ResetAt) {
 			continue
 		}
@@ -673,16 +779,93 @@ func sameUnit(kind, unit string) bool {
 	}
 }
 
-// spent reports whether the key's current reading has no usage left.
-func (p *Plugin) spent(record *registry.ProviderKey, policy Policy, now time.Time) bool {
+// spentFor reports whether the key has no usage left for model: its reading
+// is exhausted, or a saved cooldown is still running. A key-wide cooldown
+// applies to every model, a model-scoped one only to its model.
+func (p *Plugin) spentFor(record *registry.ProviderKey, policy Policy, model string, now time.Time) bool {
+	if _, ok := p.cooldownFor(record.Key.ID, model, now); ok {
+		return true
+	}
 	r, ok := p.readings.Get(record.Key.ID)
 	return ok && r.key == record && policy == r.policy && exhausted(r, now)
 }
 
+func cooldownTableKey(keyID, model string) string {
+	return livestore.EncodeKey(keyID, model)
+}
+
+// saveCooldown stores a provider wait, keeping a longer active wait over a
+// shorter new one so a brief hint cannot shorten a park already in force.
+func (p *Plugin) saveCooldown(cooldown *Cooldown) {
+	if p.cooldowns == nil || cooldown == nil {
+		return
+	}
+	now := time.Now()
+	if !cooldown.Until.After(now) {
+		return
+	}
+	tableKey := cooldownTableKey(cooldown.KeyID, cooldown.Model)
+	if existing, ok := p.cooldowns.Get(tableKey); ok && existing != nil && existing.Until.After(cooldown.Until) {
+		return
+	}
+	p.cooldowns.PutWithTTL(tableKey, cooldown, cooldown.Until.Sub(now))
+}
+
+// cooldownFor returns the active cooldown for a key and model, falling back
+// to the key-wide entry.
+func (p *Plugin) cooldownFor(keyID, model string, now time.Time) (*Cooldown, bool) {
+	if p.cooldowns == nil {
+		return nil, false
+	}
+	if cooldown, ok := p.cooldowns.Get(cooldownTableKey(keyID, model)); ok && cooldown != nil && now.Before(cooldown.Until) {
+		return cooldown, true
+	}
+	if model != "" {
+		if cooldown, ok := p.cooldowns.Get(cooldownTableKey(keyID, "")); ok && cooldown != nil && now.Before(cooldown.Until) {
+			return cooldown, true
+		}
+	}
+	return nil, false
+}
+
+// activeCooldown returns the key-wide cooldown still in force, else the
+// model-scoped one that ends latest.
+func (p *Plugin) activeCooldown(keyID string, now time.Time) *Cooldown {
+	if cooldown, ok := p.cooldownFor(keyID, "", now); ok {
+		return cooldown
+	}
+	if p.cooldowns == nil {
+		return nil
+	}
+	var best *Cooldown
+	p.cooldowns.Range(func(_ string, cooldown *Cooldown) bool {
+		if cooldown != nil && cooldown.KeyID == keyID && now.Before(cooldown.Until) &&
+			(best == nil || cooldown.Until.After(best.Until)) {
+			best = cooldown
+		}
+		return true
+	})
+	return best
+}
+
+func (p *Plugin) deleteCooldowns(keyID string) {
+	if p.cooldowns == nil {
+		return
+	}
+	p.cooldowns.Delete(cooldownTableKey(keyID, ""))
+	p.cooldowns.Range(func(tableKey string, cooldown *Cooldown) bool {
+		if cooldown != nil && cooldown.KeyID == keyID {
+			p.cooldowns.Delete(tableKey)
+		}
+		return true
+	})
+}
+
 // Limited implements rotation.Gate: a virtual provider leaves a key out of its
-// rotation while its budget is spent. Budgets belong to keys, so a question
-// about a provider and model as a whole is never limited.
-func (p *Plugin) Limited(_ *schemas.BifrostContext, _ schemas.ModelProvider, _, keyID string) rotation.LimitReason {
+// rotation while its budget is spent or its saved cooldown is still running.
+// Budgets belong to keys, so a question about a provider as a whole is never
+// limited; a model-scoped cooldown limits only its model.
+func (p *Plugin) Limited(_ *schemas.BifrostContext, _ schemas.ModelProvider, model, keyID string) rotation.LimitReason {
 	if keyID == "" {
 		return ""
 	}
@@ -690,7 +873,7 @@ func (p *Plugin) Limited(_ *schemas.BifrostContext, _ schemas.ModelProvider, _, 
 	if !ok {
 		return ""
 	}
-	if policy, _, configured := p.policy(record); configured && policy.Enabled && p.spent(record, policy, time.Now()) {
+	if policy, _, configured := p.policy(record); configured && policy.Enabled && p.spentFor(record, policy, model, time.Now()) {
 		return rotation.LimitUsageBudget
 	}
 	return ""
@@ -705,7 +888,7 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 	if _, direct := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); direct {
 		return req, nil, nil
 	}
-	provider, _, _ := req.GetRequestFields()
+	provider, model, _ := req.GetRequestFields()
 	settings, _ := p.settings.Get(PluginName)
 	if _, configured := settings.Providers[provider]; !configured && len(settings.Keys) == 0 && inferSource(provider) == "generic" && !p.providerPreferred(provider) {
 		return req, nil, nil
@@ -738,7 +921,7 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 			policy, _, configured := p.policy(record)
 			if configured && policy.Enabled {
 				active = true
-				if p.spent(record, policy, now) {
+				if p.spentFor(record, policy, model, now) {
 					if filtered == nil {
 						filtered = make([]string, 0, len(*keys)-1)
 						for _, previous := range (*keys)[:i] {
@@ -766,8 +949,14 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 	}
 	if active {
 		ctx.SetValue(attemptKey{}, true)
+		if model != "" {
+			ctx.SetValue(attemptModelKey{}, model)
+		} else {
+			ctx.ClearValue(attemptModelKey{})
+		}
 	} else {
 		ctx.ClearValue(attemptKey{})
+		ctx.ClearValue(attemptModelKey{})
 	}
 	return req, nil, nil
 }
@@ -805,6 +994,8 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 	if !configured || !policy.Enabled {
 		return resp, bifrostErr, nil
 	}
+	model, _ := ctx.Value(attemptModelKey{}).(string)
+	p.observeResponse(ctx, resp, bifrostErr, trail, model)
 	count := p.counter(key.Key.ID)
 	if resp != nil && bifrostErr == nil && policy.tracksLocalUsage() {
 		if policy.tracksUnit("tokens") {
@@ -818,6 +1009,131 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 	}
 	count.requests.Add(1)
 	return resp, bifrostErr, nil
+}
+
+// observeResponse saves what the provider said about its limits on this
+// attempt: the rate-limit windows its headers carry, and a cooldown for every
+// refused key the provider gave a wait for. A window whose remaining count is
+// zero also parks its key until the window refills. Headers belong to the
+// last attempt core ran, so the windows are saved on that attempt's key.
+func (p *Plugin) observeResponse(ctx *schemas.BifrostContext, resp *schemas.BifrostResponse, bifrostErr *schemas.BifrostError, trail []schemas.KeyAttemptRecord, model string) {
+	now := time.Now()
+	headers, _ := ctx.Value(schemas.BifrostContextKeyProviderResponseHeaders).(map[string]string)
+	if len(headers) == 0 && resp != nil {
+		if fields := resp.GetExtraFields(); fields != nil {
+			headers = fields.ProviderResponseHeaders
+		}
+	}
+	windows := rateLimitWindows(headers, now)
+
+	var errRetryAfterMs int64
+	statusCode := 0
+	if bifrostErr != nil {
+		errRetryAfterMs = bifrostErr.ExtraFields.RetryAfter
+		if bifrostErr.StatusCode != nil {
+			statusCode = *bifrostErr.StatusCode
+		}
+	}
+
+	// Rate-limit windows describe the account behind the last attempt's key.
+	if len(trail) > 0 && len(windows) > 0 {
+		p.saveObservedWindows(trail[len(trail)-1].KeyID, windows, now)
+	}
+
+	for _, attempt := range trail {
+		if attempt.FailReason == nil {
+			continue
+		}
+		quotaOrRateLimit := attempt.FailureClass == schemas.FailureClassQuota || attempt.FailureClass == schemas.FailureClassRateLimit
+		if !quotaOrRateLimit && attempt.RetryAfter <= 0 && errRetryAfterMs <= 0 {
+			continue
+		}
+		duration, source, ok := parseCooldownHint(headers, attempt.RetryAfter, now)
+		if !ok && quotaOrRateLimit {
+			// The provider refused for quota or rate but gave no wait:
+			// hold the key briefly rather than retrying it at once.
+			duration, source, ok = defaultRefusalCooldown, "default", true
+		}
+		if !ok {
+			continue
+		}
+		scopeModel := model
+		if attempt.FailureClass.CoversAllModels() {
+			scopeModel = ""
+		}
+		code := statusCode
+		if attempt.StatusCode != nil {
+			code = *attempt.StatusCode
+		}
+		record, present := p.live.Collections.ProviderKeys.Get(attempt.KeyID)
+		if !present {
+			continue
+		}
+		p.saveCooldown(&Cooldown{
+			Provider:     string(record.Provider),
+			Model:        scopeModel,
+			KeyID:        attempt.KeyID,
+			Until:        now.Add(duration),
+			DurationMs:   duration.Milliseconds(),
+			Source:       source,
+			StatusCode:   code,
+			ObservedAt:   now,
+			FailureClass: string(attempt.FailureClass),
+		})
+	}
+
+	// A successful response can still report an exhausted window (remaining
+	// zero until its reset); park the served key until then.
+	if bifrostErr == nil && len(trail) > 0 {
+		servedID := trail[len(trail)-1].KeyID
+		for _, window := range windows {
+			if window.Status != "rate-limited" || window.ResetAt.IsZero() || !window.ResetAt.After(now) {
+				continue
+			}
+			record, present := p.live.Collections.ProviderKeys.Get(servedID)
+			if !present {
+				continue
+			}
+			p.saveCooldown(&Cooldown{
+				Provider:   string(record.Provider),
+				Model:      model,
+				KeyID:      servedID,
+				Until:      window.ResetAt,
+				DurationMs: window.ResetAt.Sub(now).Milliseconds(),
+				Source:     "x-ratelimit-reset",
+				StatusCode: 429,
+				ObservedAt: now,
+			})
+		}
+	}
+}
+
+// saveObservedWindows stores the header windows on the key's current reading,
+// replacing any earlier observation. A key with no reading yet (its first
+// attempt raced the polling refresh) gets one holding only the observation.
+func (p *Plugin) saveObservedWindows(keyID string, windows []Window, now time.Time) {
+	if p.readings == nil {
+		return
+	}
+	record, present := p.live.Collections.ProviderKeys.Get(keyID)
+	if !present {
+		return
+	}
+	policy, _, _ := p.policy(record)
+	if current, ok := p.readings.Get(keyID); ok && current.key == record && current.policy == policy {
+		next := *current
+		next.observedWindows = windows
+		next.observedAt = now
+		p.readings.Put(keyID, &next)
+		return
+	}
+	p.readings.Put(keyID, &reading{
+		key:             record,
+		policy:          policy,
+		counters:        p.counter(keyID),
+		observedWindows: windows,
+		observedAt:      now,
+	})
 }
 
 func responseTokens(resp *schemas.BifrostResponse) int {

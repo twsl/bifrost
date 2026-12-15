@@ -44,11 +44,12 @@ const (
 
 // Config selects a usage source and supplies the values it needs.
 type Config struct {
-	Provider      schemas.ModelProvider
-	Source        string
-	Endpoint      string
-	BaseURL       string
-	SessionCookie string
+	Provider        schemas.ModelProvider
+	Source          string
+	Endpoint        string
+	BaseURL         string
+	SessionCookie   string
+	AnalyticsAPIKey string
 }
 
 // Source fetches a usage snapshot from a provider-specific API.
@@ -59,11 +60,25 @@ type Source interface {
 
 // resolvedCookie resolves an env.NAME reference to its environment value.
 func (c Config) resolvedCookie() string {
-	cookie := strings.TrimSpace(c.SessionCookie)
-	if strings.HasPrefix(cookie, "env.") {
-		return os.Getenv(strings.TrimSpace(strings.TrimPrefix(cookie, "env.")))
+	return resolveEnvRef(c.SessionCookie)
+}
+
+// resolvedAnalyticsKey resolves the Perplexity analytics key the same way,
+// falling back to PERPLEXITY_ANALYTICS_API_KEY from the environment when the
+// policy does not name one.
+func (c Config) resolvedAnalyticsKey() string {
+	if key := resolveEnvRef(c.AnalyticsAPIKey); key != "" {
+		return key
 	}
-	return cookie
+	return strings.TrimSpace(os.Getenv("PERPLEXITY_ANALYTICS_API_KEY"))
+}
+
+func resolveEnvRef(value string) string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "env.") {
+		return strings.TrimSpace(os.Getenv(strings.TrimSpace(strings.TrimPrefix(value, "env."))))
+	}
+	return value
 }
 
 // New builds the source named by cfg.Source, or infers it from cfg.Provider.

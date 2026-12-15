@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -195,6 +196,7 @@ func TestDeepSeekUnavailable(t *testing.T) {
 }
 
 func TestPerplexityFetch(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
 	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Cookie"); got != "__Secure-next-auth.session-token=sess-abc" {
 			t.Errorf("Cookie = %q", got)
@@ -207,6 +209,31 @@ func TestPerplexityFetch(t *testing.T) {
 			_, _ = w.Write([]byte(`{"groups":[{"id":"other","is_default_org":false},{"id":"org-123","is_default_org":true}]}`))
 		case "/rest/pplx-api/v2/groups/org-123":
 			_, _ = w.Write([]byte(`{"customerInfo":{"balance":42.5,"pending_balance":1.25,"spend":{"total_spend":7.75},"auto_top_up_amount":10,"auto_top_up_threshold":5}}`))
+		case "/api/auth/session":
+			if got := r.Header.Get("Cookie"); got != "__Secure-next-auth.session-token=sess-abc" {
+				t.Errorf("session Cookie = %q", got)
+			}
+			if r.URL.Query().Get("version") != "2.18" || r.URL.Query().Get("source") != "default" {
+				t.Errorf("session query = %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"user":{"id":"acct-123"}}`))
+		case "/rest/rate-limit/all":
+			if got := r.Header.Get("Cookie"); got != "__Secure-next-auth.session-token=sess-abc" {
+				t.Errorf("rate-limit Cookie = %q", got)
+			}
+			if got := r.Header.Get("x-pplx-account"); got != "acct-123" {
+				t.Errorf("rate-limit x-pplx-account = %q, want the session user id", got)
+			}
+			if got := r.Header.Get("x-app-apiclient"); got != "default" {
+				t.Errorf("rate-limit x-app-apiclient = %q", got)
+			}
+			if got := r.Header.Get("x-app-apiversion"); got != "2.18" {
+				t.Errorf("rate-limit x-app-apiversion = %q", got)
+			}
+			if r.URL.Query().Get("version") != "2.18" || r.URL.Query().Get("source") != "default" {
+				t.Errorf("rate-limit query = %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"free_queries":{"available":true,"remaining_detail":{"kind":"not_provided"}},"model_specific_limits":{"sonar":{"remaining":80,"limit":100}},"remaining_agentic_research":0,"remaining_labs":0,"remaining_pro":12,"remaining_research":3,"sources":{"source_to_limit":{"web":{"monthly_limit":null,"remaining":null},"notion_mcp_merge":{"monthly_limit":10,"remaining":4},"github_mcp_direct":{"monthly_limit":0,"remaining":0}}}}`))
 		default:
 			t.Errorf("unexpected path %q", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -229,10 +256,164 @@ func TestPerplexityFetch(t *testing.T) {
 		{name: "balance", used: 42.5, unit: "USD"},
 		{name: "auto_top_up_amount", used: 10, unit: "USD"},
 		{name: "auto_top_up_threshold", used: 5, unit: "USD"},
+		{name: "remaining_pro", used: 12, unit: "requests"},
+		{name: "remaining_research", used: 3, unit: "requests"},
+		{name: "remaining_labs", used: 0, unit: "requests"},
+		{name: "remaining_agentic_research", used: 0, unit: "requests"},
+		{name: "model:sonar", used: 20, limit: 100, unit: "requests"},
+		{name: "source:notion_mcp_merge", used: 6, limit: 10, unit: "requests"},
 	}, time.Now())
 }
 
+// The www quotas are a second reading: their failure keeps the balance
+// windows instead of failing the refresh.
+func TestPerplexityRateLimitFailureKeepsBalance(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
+	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/pplx-api/v2/groups":
+			_, _ = w.Write([]byte(`{"groups":[{"id":"org-1","is_default_org":true}]}`))
+		case "/rest/pplx-api/v2/groups/org-1":
+			_, _ = w.Write([]byte(`{"customerInfo":{"balance":9.5}}`))
+		case "/api/auth/session":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/rest/rate-limit/all":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	snapshot, err := (&perplexitySource{}).Fetch(context.Background(), Config{
+		Provider:      schemas.Perplexity,
+		BaseURL:       server.URL,
+		SessionCookie: "sess-abc",
+	}, schemas.Key{})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "balance", used: 9.5, unit: "USD"},
+	}, time.Now())
+}
+
+// A session that resolves to no account still fetches the quotas, just
+// without the account header (the anonymous reading).
+func TestPerplexityRateLimitsWithoutAccount(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
+	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/pplx-api/v2/groups":
+			_, _ = w.Write([]byte(`{"groups":[{"id":"org-1","is_default_org":true}]}`))
+		case "/rest/pplx-api/v2/groups/org-1":
+			_, _ = w.Write([]byte(`{"customerInfo":{"balance":3}}`))
+		case "/api/auth/session":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/rest/rate-limit/all":
+			if got := r.Header.Get("x-pplx-account"); got != "" {
+				t.Errorf("x-pplx-account = %q, want none when the session fails", got)
+			}
+			_, _ = w.Write([]byte(`{"remaining_pro":5,"remaining_research":2,"remaining_labs":1,"remaining_agentic_research":7,"model_specific_limits":{},"sources":{"source_to_limit":{}}}`))
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	snapshot, err := (&perplexitySource{}).Fetch(context.Background(), Config{
+		Provider:      schemas.Perplexity,
+		BaseURL:       server.URL,
+		SessionCookie: "sess-abc",
+	}, schemas.Key{})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "balance", used: 3, unit: "USD"},
+		{name: "remaining_pro", used: 5, unit: "requests"},
+		{name: "remaining_research", used: 2, unit: "requests"},
+		{name: "remaining_labs", used: 1, unit: "requests"},
+		{name: "remaining_agentic_research", used: 7, unit: "requests"},
+	}, time.Now())
+}
+
+// The Analytics API reports organization usage (credits and queries over
+// complete days) under its own analytics-only key; no session cookie is
+// involved. Buckets are summed across pages, with the Model breakdown of
+// credit usage summed per model.
+func TestPerplexityAnalyticsFetch(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
+	server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/analytics/computer/usage" {
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer analytics-secret" {
+			t.Errorf("Authorization = %q, want the analytics key", got)
+		}
+		query := r.URL.Query()
+		if query.Get("bucket_width") != "1d" {
+			t.Errorf("bucket_width = %q", query.Get("bucket_width"))
+		}
+		start, _ := strconv.ParseInt(query.Get("start_time"), 10, 64)
+		end, _ := strconv.ParseInt(query.Get("end_time"), 10, 64)
+		if end-start != 7*86400 {
+			t.Errorf("window = %d..%d, want seven days", start, end)
+		}
+		switch query.Get("dataset") {
+		case "credit_usage":
+			if query.Get("page") == "" {
+				_, _ = w.Write([]byte(`{"categories":["Model"],"data":[{"start_time":1746057600,"end_time":1746144000,"count":350,"by_categories":{"Model":[{"category":"claude-opus-5-5","count":210},{"category":"claude-sonnet-5-5","count":120}]}}],"has_more":true,"next_page":"tok-2"}`))
+			} else if query.Get("page") == "tok-2" {
+				_, _ = w.Write([]byte(`{"categories":["Model"],"data":[{"start_time":1746144000,"end_time":1746230400,"count":10,"by_categories":{"Model":[{"category":"claude-opus-5-5","count":10}]}}],"has_more":false,"next_page":null}`))
+			} else {
+				t.Errorf("unexpected page %q", query.Get("page"))
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		case "query_volume":
+			_, _ = w.Write([]byte(`{"categories":["Feature"],"data":[{"start_time":1746057600,"end_time":1746144000,"count":30,"by_categories":{"Feature":[{"category":"Search","count":20},{"category":"Computer","count":10}]}}],"has_more":false,"next_page":null}`))
+		default:
+			t.Errorf("unexpected dataset %q", query.Get("dataset"))
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+
+	snapshot, err := (&perplexitySource{}).Fetch(context.Background(), Config{
+		Provider:        schemas.Perplexity,
+		BaseURL:         server.URL,
+		AnalyticsAPIKey: "analytics-secret",
+	}, schemas.Key{})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	if snapshot.Source != "perplexity" || snapshot.Provider != schemas.Perplexity {
+		t.Errorf("snapshot provider/source = %q/%q", snapshot.Provider, snapshot.Source)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "credit_usage", used: 360, unit: "credits"},
+		{name: "query_volume", used: 30, unit: "queries"},
+		{name: "credit_model:claude-opus-5-5", used: 220, unit: "credits"},
+		{name: "credit_model:claude-sonnet-5-5", used: 120, unit: "credits"},
+	}, time.Now())
+}
+
+func TestResolvedAnalyticsKey(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "from-env")
+	if got := (Config{}).resolvedAnalyticsKey(); got != "from-env" {
+		t.Errorf("environment fallback = %q, want from-env", got)
+	}
+	if got := (Config{AnalyticsAPIKey: "env.PERPLEXITY_ANALYTICS_API_KEY"}).resolvedAnalyticsKey(); got != "from-env" {
+		t.Errorf("env reference = %q, want from-env", got)
+	}
+	if got := (Config{AnalyticsAPIKey: "explicit"}).resolvedAnalyticsKey(); got != "explicit" {
+		t.Errorf("explicit key = %q, want explicit", got)
+	}
+}
+
 func TestPerplexityRequiresCookie(t *testing.T) {
+	t.Setenv("PERPLEXITY_ANALYTICS_API_KEY", "")
 	_, err := (&perplexitySource{}).Fetch(context.Background(), Config{Provider: schemas.Perplexity}, schemas.Key{})
 	if err == nil || !strings.Contains(err.Error(), "session cookie") {
 		t.Fatalf("Fetch() error = %v, want a missing-cookie error", err)

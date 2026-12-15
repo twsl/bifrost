@@ -187,15 +187,44 @@ boot.
 The edition reports per-window usage, limits, reset times, and provider status.
 OpenCode rolling, weekly, and monthly quotas are supported. DeepSeek uses its
 balance endpoint. Perplexity requires a console session cookie configured as an
-environment reference such as `env.PERPLEXITY_SESSION_COOKIE`. GitHub Copilot
-reads its seat quota with the key's GitHub token (a fine-grained personal
-access token or a Sign in with GitHub token) and reports the premium-interaction
-and chat quotas; the inline-completions quota is not reported, since Bifrost
-never serves inline completions. For a generic source,
-configure `source: "generic"` and an operator-trusted `endpoint` returning a JSON
-`windows` array. The plugin sends the provider key to that endpoint. A generic
-prepaid balance can use a window named `balance` with `used` holding the current
-balance, a currency or quota unit, and a zero or omitted `limit`.
+environment reference such as `env.PERPLEXITY_SESSION_COOKIE`: the console balance
+endpoint and the `www.perplexity.ai/rest/rate-limit/all` consumer quotas both
+take that session cookie, and neither accepts the provider API key (the key is
+ignored by the www endpoint and refused by the console), so an API-key-only
+Perplexity provider has no polled source. The www fetch resolves the session's
+user id from `/api/auth/session` and sends it as `x-pplx-account` with the
+versioned `x-app-apiclient`/`x-app-apiversion` headers; without the account
+header that endpoint answers the anonymous quotas (every remaining count zero).
+Enterprise organizations can instead configure the Analytics API key
+(`analytics_api_key`, e.g. `env.PERPLEXITY_ANALYTICS_API_KEY` — the separate
+org-scoped analytics key, never the standard provider key, which it refuses):
+the plugin then also reads organization credit and query usage for the last
+seven complete days, with the per-model credit breakdown. Analytics reports
+usage only, never remaining limits, so those windows are informational unless a
+local `remaining`/`prepaid` policy consumes them. Its usage-tier limits are
+likewise not exposed by any endpoint; they are enforced from its responses
+instead (below).
+For a generic source, configure `source: "generic"` and an operator-trusted
+`endpoint` returning a JSON `windows` array. The plugin sends the provider key to
+that endpoint. A generic prepaid balance can use a window named `balance` with
+`used` holding the current balance, a currency or quota unit, and a zero or
+omitted `limit`.
+
+On every completed attempt of an enabled budget the plugin also saves what the
+provider's response headers say, per provider key: the rate-limit windows
+(`x-ratelimit-limit`/`-remaining`/`-used`/`-reset` and the `-requests`/`-tokens`
+and Anthropic spellings, with resets as Unix seconds, RFC 3339 times, or
+durations) merge into the key's snapshot, fresher than the polled reading, and a
+refusal's wait — the retry hint core stamped on the error, else `retry-after-ms`,
+else `Retry-After` seconds or an HTTP date, clamped to 1s–24h — is saved as a
+cooldown. A quota refusal parks the key for every model; a rate-limit refusal
+parks it only for the refused model; a successful response whose remaining count
+is zero parks it until the window's reset. While a cooldown runs the key is
+exhausted: direct requests are refused with a fallback-eligible 429 and virtual
+providers leave it out of rotation. The status API reports the active cooldown
+as `cooldown` with its `until`, `source` header, and scope. Cooldowns and
+header windows are per-node live-store state, rebuilt from responses after a
+restart, like the polled readings.
 
 The default `mirror` mode (also called `usage`) uses the provider's figures.
 It schedules a refresh after a request, coalesced by the five-second polling
