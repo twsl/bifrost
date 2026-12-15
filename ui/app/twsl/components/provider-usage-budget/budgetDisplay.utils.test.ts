@@ -3,6 +3,7 @@ import {
 	budgetKeyLabel,
 	budgetStatusKind,
 	filterAutoBudgets,
+	formatBudgetNumber,
 	hasResetTime,
 	isBalanceWindow,
 	usagePercentage,
@@ -19,6 +20,24 @@ const window = (overrides: Partial<UsageWindow> = {}): UsageWindow => ({
 	status: "",
 	reset_at: "0001-01-01T00:00:00Z",
 	...overrides,
+});
+
+describe("formatBudgetNumber", () => {
+	it("keeps fractional credits as floats", () => {
+		expect(formatBudgetNumber(0.7, "en-US")).toBe("0.7");
+		expect(formatBudgetNumber(1499.3, "en-US")).toBe("1,499.3");
+		expect(formatBudgetNumber(0.25, "en-US")).toBe("0.25");
+	});
+
+	it("trims trailing zeros from whole amounts", () => {
+		expect(formatBudgetNumber(1500, "en-US")).toBe("1,500");
+		expect(formatBudgetNumber(1500.0, "en-US")).toBe("1,500");
+		expect(formatBudgetNumber(0, "en-US")).toBe("0");
+	});
+
+	it("does not surface float noise from derived amounts", () => {
+		expect(formatBudgetNumber(1500 - 1499.3, "en-US")).toBe("0.7");
+	});
 });
 
 describe("usagePercentage", () => {

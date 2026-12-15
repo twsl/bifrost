@@ -2,6 +2,7 @@ package usagebudget
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -296,8 +297,8 @@ func TestCopilotFetchUnlimitedAndPercentOnly(t *testing.T) {
 		t.Fatalf("Fetch() error: %v", err)
 	}
 	checkWindows(t, snapshot.Windows, []expectedWindow{
-		{name: "premium_interactions", used: 0, limit: 0, unit: "requests", status: "ok"},
 		{name: "ai_credits", used: 75, limit: 100, unit: "percent", status: "ok"},
+		{name: "premium_interactions", used: 0, limit: 0, unit: "requests", status: "ok"},
 	}, time.Now())
 	if exhausted(&reading{counters: &counters{}, snapshot: snapshot}, time.Now()) {
 		t.Fatal("an unlimited quota must never exhaust the key")
@@ -317,6 +318,85 @@ func TestCopilotParseDedupsSharedQuotaAndExhaustsAtZeroRemaining(t *testing.T) {
 	}
 	if exhausted(r, now.AddDate(2, 0, 0)) {
 		t.Fatal("the quota must stop exhausting the key after its reset date")
+	}
+}
+
+func TestCopilotCreditsAreFloatAndSupersedeLegacyPremium(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	root := gjson.Parse(`{"copilot_plan":"individual","quota_reset_date":"2027-01-01","quota_snapshots":{"premium_interactions":{"entitlement":300,"remaining":300,"percent_remaining":100,"quota_id":"premium_interactions","unlimited":false},"ai_credits":{"entitlement":1500,"remaining":1499.3,"percent_remaining":99.95,"quota_id":"ai_credits","unlimited":false}}}`)
+	windows := parseCopilotWindows(root, now)
+	if len(windows) != 1 {
+		t.Fatalf("windows = %+v, want only the credits window (the legacy premium mirror is superseded)", windows)
+	}
+	window := windows[0]
+	if window.Name != "ai_credits" || window.Unit != "credits" || window.Limit != 1500 || window.Used != 0.7 {
+		t.Fatalf("window = %+v, want ai_credits used 0.7 of 1500 credits", window)
+	}
+	encoded, err := json.Marshal(window.Used)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != "0.7" {
+		t.Fatalf("used marshals as %s, want 0.7", encoded)
+	}
+}
+
+func TestCopilotFractionalPremiumIsCredits(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	root := gjson.Parse(`{"copilot_plan":"individual","quota_snapshots":{"premium_interactions":{"entitlement":1500,"remaining":1499.3,"quota_id":"premium_interactions","unlimited":false}}}`)
+	windows := parseCopilotWindows(root, now)
+	if len(windows) != 1 || windows[0].Unit != "credits" || windows[0].Used != 0.7 || windows[0].Limit != 1500 {
+		t.Fatalf("windows = %+v, want one credits window used 0.7 of 1500", windows)
+	}
+}
+
+func TestCopilotPlanDrivesFallbackLimit(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		body       string
+		windowName string
+		used       float64
+		limit      float64
+		unit       string
+	}{
+		{
+			name:       "pro account percent-only credits use the pro allowance",
+			body:       `{"copilot_plan":"individual","quota_snapshots":{"ai_credits":{"percent_remaining":50,"quota_id":"ai_credits","unlimited":false}}}`,
+			windowName: "ai_credits", used: 750, limit: 1500, unit: "credits",
+		},
+		{
+			name:       "free account percent-only premium uses the free premium limit",
+			body:       `{"copilot_plan":"free","quota_snapshots":{"premium_interactions":{"percent_remaining":50,"quota_id":"premium_interactions","unlimited":false}}}`,
+			windowName: "premium_interactions", used: 25, limit: 50, unit: "requests",
+		},
+		{
+			name:       "pro account percent-only premium uses the pro premium limit",
+			body:       `{"copilot_plan":"individual","quota_snapshots":{"premium_interactions":{"percent_remaining":50,"quota_id":"premium_interactions","unlimited":false}}}`,
+			windowName: "premium_interactions", used: 150, limit: 300, unit: "requests",
+		},
+		{
+			name:       "free account percent-only credits stay a percent window",
+			body:       `{"copilot_plan":"free","quota_snapshots":{"ai_credits":{"percent_remaining":50,"quota_id":"ai_credits","unlimited":false}}}`,
+			windowName: "ai_credits", used: 50, limit: 100, unit: "percent",
+		},
+		{
+			name:       "pro account remaining-only credits use the pro allowance",
+			body:       `{"copilot_plan":"individual","quota_snapshots":{"ai_credits":{"remaining":1499.3,"quota_id":"ai_credits","unlimited":false}}}`,
+			windowName: "ai_credits", used: 0.7, limit: 1500, unit: "credits",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			windows := parseCopilotWindows(gjson.Parse(test.body), now)
+			if len(windows) != 1 {
+				t.Fatalf("windows = %+v, want one window", windows)
+			}
+			window := windows[0]
+			if window.Name != test.windowName || window.Used != test.used || window.Limit != test.limit || window.Unit != test.unit {
+				t.Fatalf("window = %+v, want used %v of %v %s", window, test.used, test.limit, test.unit)
+			}
+		})
 	}
 }
 

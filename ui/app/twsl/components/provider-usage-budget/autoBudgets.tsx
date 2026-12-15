@@ -13,6 +13,7 @@ import { BudgetDeleteButton } from "./budgetWindows";
 import {
 	budgetKeyLabel,
 	budgetStatusKind,
+	formatBudgetNumber,
 	hasResetTime,
 	usagePercentage,
 	usageSeverity,
@@ -180,7 +181,6 @@ const severityBarClass = {
 function AutoBudgetWindow({ window }: { window: UsageWindow }) {
 	const { t } = useTranslation("twsl");
 	const locale = getLocale();
-	const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
 	const usage = windowUsageText(window);
 	const hasLimit = usage.kind === "usage" && usage.limit > 0;
 	const percent = usage.kind === "usage" ? usagePercentage(usage.used, usage.limit) : 0;
@@ -188,11 +188,15 @@ function AutoBudgetWindow({ window }: { window: UsageWindow }) {
 
 	let usageText: string;
 	if (usage.kind === "remaining") {
-		usageText = t("remainingBalance", { amount: number.format(usage.amount), unit: usage.unit });
+		usageText = t("remainingBalance", { amount: formatBudgetNumber(usage.amount, locale), unit: usage.unit });
 	} else if (usage.limit > 0) {
-		usageText = t("windowUsage", { used: number.format(usage.used), limit: number.format(usage.limit), unit: usage.unit }).trim();
+		usageText = t("windowUsage", {
+			used: formatBudgetNumber(usage.used, locale),
+			limit: formatBudgetNumber(usage.limit, locale),
+			unit: usage.unit,
+		}).trim();
 	} else {
-		usageText = t("windowUsageNoLimit", { used: number.format(usage.used), unit: usage.unit }).trim();
+		usageText = t("windowUsageNoLimit", { used: formatBudgetNumber(usage.used, locale), unit: usage.unit }).trim();
 	}
 
 	const showReset = hasResetTime(window.reset_at);

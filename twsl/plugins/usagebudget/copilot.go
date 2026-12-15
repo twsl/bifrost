@@ -3,6 +3,7 @@ package usagebudget
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -84,12 +85,20 @@ func isGitHubToken(value string) bool {
 // Bifrost never serves inline completions, so its exhaustion must not retire
 // a key whose chat quota is healthy. The reset time falls back to the
 // response-level quota_reset_date when a snapshot carries none of its own.
+//
+// Copilot now bills chat in AI credits (1 credit = $0.01) rather than premium
+// requests, and a credit balance moves in fractions — one interaction can cost
+// 0.7 credits. Credits are therefore float end to end, never rounded to whole
+// requests. When a credits snapshot carries a real limit it supersedes the
+// legacy premium-interactions mirror of the same pool, and a finite chat
+// snapshot mirroring that pool is dropped with it.
 func parseCopilotWindows(root gjson.Result, now time.Time) []Window {
 	snapshots := root.Get("quota_snapshots")
 	if !snapshots.Exists() {
 		return nil
 	}
 	topReset := copilotResetAt(root, now)
+	plan := copilotPlanOf(root)
 
 	var entries []copilotEntry
 	snapshots.ForEach(func(key, detail gjson.Result) bool {
@@ -101,18 +110,35 @@ func parseCopilotWindows(root gjson.Result, now time.Time) []Window {
 		return copilotRank(a) - copilotRank(b)
 	})
 
+	type parsed struct {
+		entry  copilotEntry
+		window Window
+	}
 	seen := make(map[string]bool)
-	var windows []Window
+	var parsedWindows []parsed
 	for _, entry := range entries {
 		if hasChatQuota && entry.isCompletions() {
 			continue
 		}
-		window, ok := entry.window(topReset, now)
+		window, ok := entry.window(topReset, now, plan)
 		if !ok || seen[window.Name] {
 			continue
 		}
 		seen[window.Name] = true
-		windows = append(windows, window)
+		parsedWindows = append(parsedWindows, parsed{entry: entry, window: window})
+	}
+	hasCreditsLimit := slices.ContainsFunc(parsedWindows, func(p parsed) bool {
+		return p.entry.isCredits() && p.window.Unit == "credits" && p.window.Limit > 0
+	})
+	windows := make([]Window, 0, len(parsedWindows))
+	for _, p := range parsedWindows {
+		if hasCreditsLimit && p.entry.isPremium() {
+			continue
+		}
+		if hasCreditsLimit && p.entry.isChat() && p.window.Limit > 0 {
+			continue
+		}
+		windows = append(windows, p.window)
 	}
 	return windows
 }
@@ -130,20 +156,136 @@ func (e copilotEntry) isCompletions() bool {
 	return e.name == "completions" || e.quotaID() == "completions"
 }
 
+func (e copilotEntry) isCredits() bool {
+	return strings.Contains(e.name, "credit") || strings.Contains(e.quotaID(), "credit")
+}
+
+func (e copilotEntry) isPremium() bool {
+	return e.name == "premium_interactions" || e.quotaID() == "premium_interactions"
+}
+
+func (e copilotEntry) isChat() bool {
+	return e.name == "chat" || e.quotaID() == "chat"
+}
+
 // copilotRank orders the snapshots that bind Bifrost requests first, so a
-// duplicated quota keeps the premium-interactions reading.
+// duplicated quota keeps the credits reading, then the legacy
+// premium-interactions one.
 func copilotRank(e copilotEntry) int {
 	switch {
-	case e.name == "premium_interactions" || e.quotaID() == "premium_interactions":
+	case e.isCredits():
 		return 0
-	case e.name == "chat" || e.quotaID() == "chat":
+	case e.isPremium():
 		return 1
-	default:
+	case e.isChat():
 		return 2
+	default:
+		return 3
 	}
 }
 
-func (e copilotEntry) window(topReset, now time.Time) (Window, bool) {
+// copilotPlan is the account tier the seat response reports. The plan only
+// supplies a limit when a snapshot carries none of its own; an entitlement the
+// seat reports always wins, since it already reflects the plan, any flex
+// allotment and any pooled org allowance.
+type copilotPlan string
+
+const (
+	copilotPlanUnknown    copilotPlan = ""
+	copilotPlanFree       copilotPlan = "free"
+	copilotPlanPro        copilotPlan = "pro"
+	copilotPlanProPlus    copilotPlan = "pro_plus"
+	copilotPlanMax        copilotPlan = "max"
+	copilotPlanStudent    copilotPlan = "student"
+	copilotPlanBusiness   copilotPlan = "business"
+	copilotPlanEnterprise copilotPlan = "enterprise"
+)
+
+// Monthly AI-credit allowances by plan, base plus flex allotment. Free and
+// Student allowances are not published, so they get no fallback limit and a
+// credits snapshot without an entitlement stays a percent window.
+var copilotCreditsByPlan = map[copilotPlan]float64{
+	copilotPlanPro:        1500,
+	copilotPlanProPlus:    7000,
+	copilotPlanMax:        20000,
+	copilotPlanBusiness:   1900,
+	copilotPlanEnterprise: 3900,
+}
+
+// Legacy monthly premium-request allowances by plan, used only when a
+// premium-interactions snapshot reports a percent and no entitlement.
+var copilotPremiumByPlan = map[copilotPlan]float64{
+	copilotPlanFree:       50,
+	copilotPlanPro:        300,
+	copilotPlanProPlus:    1500,
+	copilotPlanMax:        1500,
+	copilotPlanStudent:    300,
+	copilotPlanBusiness:   300,
+	copilotPlanEnterprise: 300,
+}
+
+func copilotPlanOf(root gjson.Result) copilotPlan {
+	for _, field := range []string{"copilot_plan", "plan", "access_type_sku", "sku", "subscription_plan"} {
+		plan := copilotPlanFromText(root.Get(field).String())
+		if plan != copilotPlanUnknown {
+			return plan
+		}
+	}
+	return copilotPlanUnknown
+}
+
+func copilotPlanFromText(text string) copilotPlan {
+	normalized := strings.ToLower(strings.TrimSpace(text))
+	normalized = strings.ReplaceAll(normalized, "-", "_")
+	normalized = strings.ReplaceAll(normalized, " ", "_")
+	switch {
+	case normalized == "":
+		return copilotPlanUnknown
+	case strings.Contains(normalized, "enterprise"):
+		return copilotPlanEnterprise
+	case strings.Contains(normalized, "business"):
+		return copilotPlanBusiness
+	case strings.Contains(normalized, "max"):
+		return copilotPlanMax
+	case strings.Contains(normalized, "pro_plus") || strings.Contains(normalized, "proplus"):
+		return copilotPlanProPlus
+	case strings.Contains(normalized, "student") || strings.Contains(normalized, "academic"):
+		return copilotPlanStudent
+	case strings.Contains(normalized, "free"):
+		return copilotPlanFree
+	case strings.Contains(normalized, "pro") || normalized == "individual" || strings.Contains(normalized, "individual"):
+		// The seat reports a paid individual subscription as "individual".
+		return copilotPlanPro
+	default:
+		return copilotPlanUnknown
+	}
+}
+
+// planLimit is the fallback limit for a snapshot that reports usage but no
+// entitlement of its own: the plan's credit allowance for a credits snapshot,
+// its legacy premium allowance for a premium one, and nothing for any other.
+func (e copilotEntry) planLimit(plan copilotPlan) float64 {
+	switch {
+	case e.isCredits():
+		return copilotCreditsByPlan[plan]
+	case e.isPremium():
+		return copilotPremiumByPlan[plan]
+	default:
+		return 0
+	}
+}
+
+// roundCopilotAmount keeps derived credit arithmetic (1500 - 1499.3) from
+// surfacing binary float noise (0.7000000000000455) in the API and the UI.
+func roundCopilotAmount(value float64) float64 {
+	return math.Round(value*1e6) / 1e6
+}
+
+func isFractional(value float64) bool {
+	return value != math.Trunc(value)
+}
+
+func (e copilotEntry) window(topReset, now time.Time, plan copilotPlan) (Window, bool) {
 	name := e.quotaID()
 	if name == "" {
 		name = e.name
@@ -156,9 +298,13 @@ func (e copilotEntry) window(topReset, now time.Time) (Window, bool) {
 		resetAt = topReset
 	}
 	window := Window{Name: name, ResetAt: resetAt, Status: "ok"}
+	unit := "requests"
+	if e.isCredits() {
+		unit = "credits"
+	}
 
 	if unlimited := e.detail.Get("unlimited"); unlimited.Exists() && isAvailable(unlimited) {
-		window.Unit = "requests"
+		window.Unit = unit
 		return window, true
 	}
 
@@ -168,24 +314,34 @@ func (e copilotEntry) window(topReset, now time.Time) (Window, bool) {
 		remaining = e.detail.Get("quota_remaining")
 	}
 	percent := e.detail.Get("percent_remaining")
+	// A premium snapshot whose numbers move in fractions is a credit balance
+	// under its legacy name: premium requests are whole counts, credits are
+	// not (an interaction can cost 0.7 credits).
+	if !e.isCredits() && (isFractional(entitlement) || (remaining.Exists() && isFractional(numberValue(remaining)))) {
+		unit = "credits"
+	}
+	limit := entitlement
+	if limit <= 0 {
+		limit = e.planLimit(plan)
+	}
 
 	switch {
-	case entitlement > 0 && remaining.Exists():
-		window.Limit = entitlement
-		window.Unit = "requests"
+	case limit > 0 && remaining.Exists():
+		window.Limit = roundCopilotAmount(limit)
+		window.Unit = unit
 		left := numberValue(remaining)
-		window.Used = entitlement - left
+		window.Used = roundCopilotAmount(limit - left)
 		if window.Used < 0 {
 			window.Used = 0
 		}
 		if left <= 0 {
 			window.Status = "rate-limited"
 		}
-	case entitlement > 0 && percent.Exists():
-		window.Limit = entitlement
-		window.Unit = "requests"
-		left := entitlement * numberValue(percent) / 100
-		window.Used = entitlement - left
+	case limit > 0 && percent.Exists():
+		window.Limit = roundCopilotAmount(limit)
+		window.Unit = unit
+		left := limit * numberValue(percent) / 100
+		window.Used = roundCopilotAmount(limit - left)
 		if window.Used < 0 {
 			window.Used = 0
 		}
@@ -195,7 +351,7 @@ func (e copilotEntry) window(topReset, now time.Time) (Window, bool) {
 	case percent.Exists():
 		window.Limit = 100
 		window.Unit = "percent"
-		window.Used = 100 - numberValue(percent)
+		window.Used = roundCopilotAmount(100 - numberValue(percent))
 		if window.Used < 0 {
 			window.Used = 0
 		}
