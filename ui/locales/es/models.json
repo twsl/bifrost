@@ -2704,6 +2704,9 @@
 		"saving": "Guardando..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "Reconstruye los grupos automáticos de este proveedor a partir de los modelos que los proveedores configurados sirven ahora. Las entradas deshabilitadas siguen deshabilitadas y los grupos que siguen existiendo conservan sus cambios.",
+		"refreshedDescription": "Los grupos se reconstruyeron desde el catálogo de modelos. Las entradas deshabilitadas conservaron su estado.",
+		"enableEntryAria": "Habilitar {{name}}",
 		"addTitle": "Añadir proveedor virtual",
 		"addDescription": "Pon nombre al proveedor. Sus modelos y grupos de modelos se añaden desde su página una vez creado.",
 		"nameLabel": "Nombre",

@@ -20,6 +20,7 @@ export interface VirtualProvidersStore {
 	useProposeVirtualProviderQuery: VirtualProviderQueryHook<VirtualProvider, string>;
 	useCreateVirtualProviderMutation: VirtualProviderMutationHook<VirtualProvider, VirtualProvider>;
 	useUpdateVirtualProviderMutation: VirtualProviderMutationHook<VirtualProvider, { name: string; data: VirtualProvider }>;
+	useRefreshVirtualProviderModelsMutation: VirtualProviderMutationHook<VirtualProvider, string>;
 	useDeleteVirtualProviderMutation: VirtualProviderMutationHook<{ status: string }, string>;
 }
 
@@ -77,6 +78,11 @@ export function useVirtualProviderUpdate() {
 	const useUpdate =
 		store?.useUpdateVirtualProviderMutation ?? unavailableMutation<VirtualProvider, { name: string; data: VirtualProvider }>;
 	return useUpdate();
+}
+
+export function useVirtualProviderRefresh() {
+	const useRefresh = store?.useRefreshVirtualProviderModelsMutation ?? unavailableMutation<VirtualProvider, string>;
+	return useRefresh();
 }
 
 export function useVirtualProviderDelete() {

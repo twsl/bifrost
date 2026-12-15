@@ -137,6 +137,22 @@ func TestLimitsReportsEntriesOutOfRotation(t *testing.T) {
 	}
 }
 
+// TestLimitsIgnoresDisabledEntries pins that a disabled entry is not reported
+// as limited: it is out by the operator's choice, not by a limit.
+func TestLimitsIgnoresDisabledEntries(t *testing.T) {
+	gate := fakeGate{"off/m": LimitCooldown, "on/m": LimitCooldown}
+	p := limitPlugin(t, StrategyOrdered, gate,
+		Entry{ID: "off", Type: EntryTypeModel, Provider: "off", Model: "m", Weight: 1, Enabled: boolPtr(false)},
+		modelEntry("on", "on", 1))
+
+	ctx, _ := virtualRequest(t, "limited-team", "m")
+	got := p.Limits(ctx, p.compiledList())["limited-team"]
+	want := []EntryLimit{{EntryID: "on", Limited: 1, Total: 1, Reason: LimitCooldown}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("limits = %+v, want only the enabled limited entry %+v", got, want)
+	}
+}
+
 // compiledList returns the published providers.
 func (p *Plugin) compiledList() []VirtualProvider {
 	var out []VirtualProvider

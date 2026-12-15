@@ -2704,6 +2704,9 @@
 		"saving": "Enregistrement..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "Reconstruit les groupes automatiques de ce fournisseur à partir des modèles que les fournisseurs configurés servent actuellement. Les entrées désactivées le restent, et les groupes qui existent encore conservent leurs modifications.",
+		"refreshedDescription": "Les groupes ont été reconstruits à partir du catalogue de modèles. Les entrées désactivées ont conservé leur état.",
+		"enableEntryAria": "Activer {{name}}",
 		"addTitle": "Ajouter un fournisseur virtuel",
 		"addDescription": "Donnez un nom au fournisseur. Ses modèles et groupes de modèles s'ajoutent depuis sa page une fois créé.",
 		"nameLabel": "Nom",

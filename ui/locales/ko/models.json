@@ -2700,6 +2700,9 @@
 		"saving": "저장 중..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "구성된 프로바이더가 현재 제공하는 모델로 이 프로바이더의 자동 그룹을 다시 빌드합니다. 비활성화된 항목은 비활성화된 상태로 유지되며, 여전히 존재하는 그룹은 편집 내용이 유지됩니다.",
+		"refreshedDescription": "모델 카탈로그에서 그룹을 다시 빌드했습니다. 비활성화된 항목은 상태를 유지했습니다.",
+		"enableEntryAria": "{{name}} 활성화",
 		"addTitle": "가상 프로바이더 추가",
 		"addDescription": "프로바이더 이름을 입력하세요. 생성한 뒤 해당 페이지에서 모델과 모델 그룹을 추가합니다.",
 		"nameLabel": "이름",

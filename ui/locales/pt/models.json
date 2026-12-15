@@ -2704,6 +2704,9 @@
 		"saving": "Salvando..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "Reconstrói os grupos automáticos deste provedor a partir dos modelos que os provedores configurados servem agora. Entradas desativadas permanecem desativadas, e grupos que ainda existem mantêm suas edições.",
+		"refreshedDescription": "Os grupos foram reconstruídos a partir do catálogo de modelos. Entradas desativadas mantiveram seu estado.",
+		"enableEntryAria": "Ativar {{name}}",
 		"addTitle": "Adicionar provedor virtual",
 		"addDescription": "Dê um nome ao provedor. Os modelos e grupos de modelos são adicionados pela página dele depois de criado.",
 		"nameLabel": "Nome",

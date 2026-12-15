@@ -2704,6 +2704,9 @@
 		"saving": "Saving..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "Rebuilds this provider's auto groups from the models the configured providers serve now. Disabled entries stay disabled, and groups that still exist keep their edits.",
+		"refreshedDescription": "Groups were rebuilt from the model catalog. Disabled entries kept their state.",
+		"enableEntryAria": "Enable {{name}}",
 		"addTitle": "Add virtual provider",
 		"addDescription": "Name the provider. Its models and model groups are added from its page once it exists.",
 		"nameLabel": "Name",

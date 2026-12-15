@@ -2700,6 +2700,9 @@
 		"saving": "儲存中..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "依已設定供應商目前提供的模型重建此供應商的自動分組。停用的項目保持停用，仍存在的分組保留其編輯。",
+		"refreshedDescription": "已依模型目錄重建分組。停用的項目保持原狀態。",
+		"enableEntryAria": "啟用 {{name}}",
 		"addTitle": "新增虛擬提供商",
 		"addDescription": "為提供商命名。建立後，可在其頁面新增模型和模型群組。",
 		"nameLabel": "名稱",

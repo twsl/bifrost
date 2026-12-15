@@ -2704,6 +2704,9 @@
 		"saving": "Wird gespeichert..."
 	},
 	"virtualProviders": {
+		"refreshAutoTooltip": "Baut die automatischen Gruppen dieses Providers aus den Modellen neu auf, die die konfigurierten Provider jetzt bereitstellen. Deaktivierte Einträge bleiben deaktiviert, und weiterhin bestehende Gruppen behalten ihre Anpassungen.",
+		"refreshedDescription": "Die Gruppen wurden aus dem Modellkatalog neu aufgebaut. Deaktivierte Einträge behielten ihren Zustand.",
+		"enableEntryAria": "{{name}} aktivieren",
 		"addTitle": "Virtuellen Provider hinzufügen",
 		"addDescription": "Gib dem Provider einen Namen. Seine Modelle und Modellgruppen fügst du danach auf seiner Seite hinzu.",
 		"nameLabel": "Name",

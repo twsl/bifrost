@@ -3408,6 +3408,7 @@ export function virtualProviderEntryFormSchema(kind: "model" | "group") {
 				}),
 			),
 			deployments: z.array(z.object({ requested: z.string(), upstream: z.string() })),
+			enabled: z.boolean(),
 		})
 		.superRefine((values, ctx) => {
 			const requireWeight = (weight: string, path: (string | number)[]) => {

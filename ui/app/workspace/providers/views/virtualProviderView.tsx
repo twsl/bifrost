@@ -12,10 +12,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdownMenu";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getLocale } from "@/lib/i18n";
-import { useVirtualProviderList, useVirtualProviderUpdate } from "@/lib/registries/virtualProviders";
+import { useVirtualProviderList, useVirtualProviderRefresh, useVirtualProviderUpdate } from "@/lib/registries/virtualProviders";
 import { getErrorMessage } from "@/lib/store";
 import type {
 	VirtualProvider,
@@ -27,7 +28,7 @@ import { cn } from "@/lib/utils";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
 import { DragDropProvider } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
-import { EllipsisIcon, GripVertical, PencilIcon, PlusIcon, SettingsIcon, Trash2Icon, Waypoints } from "lucide-react";
+import { EllipsisIcon, GripVertical, PencilIcon, PlusIcon, RefreshCwIcon, SettingsIcon, Trash2Icon, Waypoints } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -38,9 +39,11 @@ import {
 	deploymentCount,
 	deploymentsTitle,
 	entryLabel,
+	isEntryEnabled,
 	isEntryReorderable,
 	removeEntry,
 	reorderEntries,
+	setEntryEnabled,
 } from "./virtualProviderView.utils";
 
 /** The entry sheet to show: adding a new entry of a kind, or editing one. Null when closed. */
@@ -58,6 +61,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 	const canUpdate = useRbac(RbacResource.ModelProvider, RbacOperation.Update);
 	const canDelete = useRbac(RbacResource.ModelProvider, RbacOperation.Delete);
 	const [updateVirtualProvider] = useVirtualProviderUpdate();
+	const [refreshVirtualProvider, { isLoading: isRefreshing }] = useVirtualProviderRefresh();
 	// Limits come and go with traffic, so they are polled while the page is open.
 	const { data: list } = useVirtualProviderList({ pollingInterval: 10_000 });
 	const limits = list?.limited?.[provider.name];
@@ -67,6 +71,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 	const [entrySheet, setEntrySheet] = useState<VirtualProviderEntrySheetState>(null);
 	const [deleteEntryTarget, setDeleteEntryTarget] = useState<VirtualProviderEntry | null>(null);
 	const [deletingEntry, setDeletingEntry] = useState(false);
+	const [togglingEntryIds, setTogglingEntryIds] = useState<Set<string>>(new Set());
 	// Order shown while a drag is in progress or being saved. Dropped once the provider is reloaded.
 	const [draft, setDraft] = useState<VirtualProviderEntry[] | null>(null);
 	const draftRef = useRef<VirtualProviderEntry[] | null>(null);
@@ -128,6 +133,44 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 		}
 	};
 
+	// A refresh and a toggle both rewrite the provider, so they disable each
+	// other while running rather than racing on the stored document.
+	const isBusy = isRefreshing || togglingEntryIds.size > 0;
+
+	const handleToggleEntry = async (entry: VirtualProviderEntry, checked: boolean) => {
+		setTogglingEntryIds((prev) => new Set(prev).add(entry.id));
+		try {
+			const saved = await saveEntries(setEntryEnabled(provider.entries ?? [], entry.id, checked));
+			if (saved) {
+				toast.success(
+					checked
+						? t("providers.entityEnabled", { entity: t("providers.entityModelCap") })
+						: t("providers.entityDisabled", { entity: t("providers.entityModelCap") }),
+				);
+			}
+		} finally {
+			setTogglingEntryIds((prev) => {
+				const next = new Set(prev);
+				next.delete(entry.id);
+				return next;
+			});
+		}
+	};
+
+	// Rebuilds an auto provider's groups from the catalog as it stands now.
+	// The server merges the proposal into the stored provider, so a disabled
+	// entry and the edits on a surviving group are kept.
+	const handleRefreshModels = async () => {
+		try {
+			await refreshVirtualProvider(provider.name).unwrap();
+			toast.success(t("providers.modelListRefreshed"), {
+				description: t("virtualProviders.refreshedDescription"),
+			});
+		} catch (err) {
+			toast.error(t("providers.failedRefreshModelList"), { description: getErrorMessage(err) });
+		}
+	};
+
 	const openEntrySheet = (kind: VirtualProviderEntryType, entryId: string | null) => setEntrySheet({ kind, entryId });
 
 	const renderRow = (entry: VirtualProviderEntry, index: number) => {
@@ -141,6 +184,8 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							handleRef={handleRef}
 							canUpdate={canUpdate}
 							canDelete={canDelete}
+							togglingEnabled={togglingEntryIds.has(entry.id) || isBusy}
+							onToggleEnabled={(checked) => handleToggleEntry(entry, checked)}
 							onEdit={() => openEntrySheet(entry.type, entry.id)}
 							onDelete={() => setDeleteEntryTarget(entry)}
 						/>
@@ -156,6 +201,8 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 					handleRef={null}
 					canUpdate={canUpdate}
 					canDelete={canDelete}
+					togglingEnabled={togglingEntryIds.has(entry.id) || isBusy}
+					onToggleEnabled={(checked) => handleToggleEntry(entry, checked)}
 					onEdit={() => openEntrySheet(entry.type, entry.id)}
 					onDelete={() => setDeleteEntryTarget(entry)}
 				/>
@@ -169,6 +216,26 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 				<CardTitle className="flex flex-col items-stretch gap-3 md:flex-row md:items-center md:justify-between">
 					<div className="flex items-center gap-2">{t("providers.configuredEntities", { entities: t("providers.entityModels") })}</div>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						{provider.blueprint === "auto" && canUpdate ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										variant="outline"
+										className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
+										disabled={isBusy}
+										data-testid="virtual-provider-refresh-models"
+										aria-label={isRefreshing ? t("providers.refreshingModelList") : t("providers.refreshModelList")}
+										onClick={() => void handleRefreshModels()}
+									>
+										<RefreshCwIcon className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+										<span className="hidden @3xl/card-header:inline">
+											{isRefreshing ? t("providers.refreshing") : t("providers.refreshModelList")}
+										</span>
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent className="max-w-xs">{t("virtualProviders.refreshAutoTooltip")}</TooltipContent>
+							</Tooltip>
+						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -237,9 +304,10 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							<Table className="w-full min-w-[560px] table-fixed" data-testid="virtual-provider-entries-table">
 								<colgroup>
 									{reorderable && <col className="w-8" />}
-									<col className="w-[52%]" />
+									<col className="w-[40%]" />
 									<col className="w-[12%]" />
-									<col className="w-[20%]" />
+									<col className="w-[18%]" />
+									<col className="w-[14%]" />
 									<col className="w-[16%]" />
 								</colgroup>
 								<TableHeader className="w-full">
@@ -248,6 +316,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 										<TableHead>{t("providers.colModel")}</TableHead>
 										<TableHead>{t("providers.weight")}</TableHead>
 										<TableHead>{t("virtualProviders.columns.deployments")}</TableHead>
+										<TableHead>{t("providers.enabled")}</TableHead>
 										<TableHead className="text-right"></TableHead>
 									</TableRow>
 								</TableHeader>
@@ -323,6 +392,8 @@ function EntryRowCells({
 	handleRef,
 	canUpdate,
 	canDelete,
+	togglingEnabled,
+	onToggleEnabled,
 	onEdit,
 	onDelete,
 }: {
@@ -331,6 +402,8 @@ function EntryRowCells({
 	handleRef: ((element: Element | null) => void) | null;
 	canUpdate: boolean;
 	canDelete: boolean;
+	togglingEnabled: boolean;
+	onToggleEnabled: (checked: boolean) => Promise<void>;
 	onEdit: () => void;
 	onDelete: () => void;
 }) {
@@ -390,6 +463,16 @@ function EntryRowCells({
 			</TableCell>
 			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-deployments-${entry.id}`}>
 				{deploymentCount(entry)}
+			</TableCell>
+			<TableCell>
+				<Switch
+					aria-label={t("virtualProviders.enableEntryAria", { name: entryLabel(entry) })}
+					data-testid={`virtual-provider-entry-enabled-${entry.id}`}
+					checked={isEntryEnabled(entry)}
+					size="md"
+					disabled={!canUpdate || togglingEnabled}
+					onAsyncCheckedChange={onToggleEnabled}
+				/>
 			</TableCell>
 			<TableCell className="text-right">
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>

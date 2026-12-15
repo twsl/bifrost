@@ -419,6 +419,85 @@ func TestVirtualProvidersHandlerProposal(t *testing.T) {
 	require.Equal(t, fasthttp.StatusNotImplemented, ctx.Response.StatusCode(), string(ctx.Response.Body()))
 }
 
+func TestVirtualProvidersHandlerRefreshModelsRebuildsAutoProvider(t *testing.T) {
+	catalog := sharedCatalog()
+	h, manager, store := newVirtualProvidersTestHandlerWithCatalog(t, catalog)
+
+	// The stored auto provider carries an edited, disabled gpt-4o group.
+	body := `{"name":"auto","blueprint":"auto","strategy":"ordered","entries":[` +
+		`{"id":"g1","type":"group","name":"gpt-4o","weight":3,"strategy":"weighted","enabled":false,"members":[` +
+		`{"provider":"openai","model":"gpt-4o","key_name":"main","weight":5,"deployments":{"gpt-4o":"gpt-4o"}},` +
+		`{"provider":"anthropic","model":"gpt-4o","weight":1,"deployments":{"gpt-4o":"gpt-4o"}}]}]}`
+	create := virtualProviderCtx(body, "")
+	h.create(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), string(create.Response.Body()))
+
+	// The catalog moves on: groq starts serving gpt-4o, and two providers now
+	// share llama-3 under its stripped name.
+	catalog.providers = append(catalog.providers, "groq")
+	catalog.models["groq"] = []string{"gpt-4o", "llama-3"}
+	catalog.models["openai"] = append(catalog.models["openai"], "llama-3")
+	catalog.models["anthropic"] = append(catalog.models["anthropic"], "llama-3")
+
+	ctx := virtualProviderCtx("", "auto")
+	h.refreshModels(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	var refreshed rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &refreshed))
+	require.Equal(t, rotation.StrategyOrdered, refreshed.Strategy, "the stored strategy survives a refresh")
+	require.Len(t, refreshed.Entries, 2, "the merged gpt-4o group and the newly shared llama-3 group")
+
+	group := refreshed.Entries[0]
+	require.Equal(t, "g1", group.ID)
+	require.Equal(t, "gpt-4o", group.Name)
+	require.NotNil(t, group.Enabled)
+	require.False(t, *group.Enabled, "a disabled entry stays disabled across a refresh")
+	require.Equal(t, float64(3), group.Weight)
+	require.Equal(t, rotation.StrategyWeighted, group.Strategy)
+	require.Len(t, group.Members, 3, "the catalog's groq member joins the group")
+	byProvider := map[string]rotation.Member{}
+	for _, member := range group.Members {
+		byProvider[member.Provider] = member
+	}
+	require.Contains(t, byProvider, "groq")
+	require.Equal(t, float64(5), byProvider["openai"].Weight, "a surviving member keeps its edited weight")
+	require.Equal(t, "main", byProvider["openai"].KeyName, "a surviving member keeps its key pin")
+
+	latest := refreshed.Entries[1]
+	require.Equal(t, rotation.EntryTypeGroup, latest.Type)
+	require.Equal(t, "llama-3", latest.Name)
+	require.Len(t, latest.Members, 3)
+	require.True(t, latest.IsEnabled())
+
+	// The refresh is stored and reloaded like any other write.
+	settings, err := editionstore.GetRotationGroups(context.Background(), store)
+	require.NoError(t, err)
+	require.Len(t, settings.Providers, 1)
+	require.Len(t, settings.Providers[0].Entries, 2)
+	require.False(t, settings.Providers[0].Entries[0].IsEnabled())
+	require.Len(t, manager.settings, 2, "create and refresh each reload once")
+}
+
+func TestVirtualProvidersHandlerRefreshModelsRejectsNonAutoAndMissing(t *testing.T) {
+	h, _, _ := newVirtualProvidersTestHandler(t)
+	create := virtualProviderCtx(testVirtualProviderJSON, "")
+	h.create(create)
+	require.Equal(t, fasthttp.StatusOK, create.Response.StatusCode(), string(create.Response.Body()))
+
+	manual := virtualProviderCtx("", "team-flash")
+	h.refreshModels(manual)
+	require.Equal(t, fasthttp.StatusBadRequest, manual.Response.StatusCode(), string(manual.Response.Body()))
+
+	missing := virtualProviderCtx("", "does-not-exist")
+	h.refreshModels(missing)
+	require.Equal(t, fasthttp.StatusNotFound, missing.Response.StatusCode(), string(missing.Response.Body()))
+
+	noCatalog, _, _ := newVirtualProvidersTestHandlerWithCatalog(t, nil)
+	ctx := virtualProviderCtx("", "team-flash")
+	noCatalog.refreshModels(ctx)
+	require.Equal(t, fasthttp.StatusNotImplemented, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+}
+
 func TestVirtualProvidersHandlerUpdateRebuildsAutoBlueprint(t *testing.T) {
 	h, _, _ := newVirtualProvidersTestHandler(t)
 	create := virtualProviderCtx(`{"name":"shared","strategy":"ordered","entries":[{"type":"model","provider":"openai","model":"only-openai"}]}`, "")

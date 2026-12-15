@@ -135,6 +135,9 @@ func ExposedModels(vp VirtualProvider) []string {
 	}
 	for i := range vp.Entries {
 		entry := &vp.Entries[i]
+		if !entry.IsEnabled() {
+			continue
+		}
 		if len(entry.Deployments) > 0 {
 			for requested := range entry.Deployments {
 				add(requested)
@@ -175,6 +178,10 @@ func cloneSettings(settings Settings) Settings {
 			Entries:   make([]Entry, len(provider.Entries)),
 		}
 		for j, entry := range provider.Entries {
+			if entry.Enabled != nil {
+				enabled := *entry.Enabled
+				entry.Enabled = &enabled
+			}
 			entry.Members = slices.Clone(entry.Members)
 			for k := range entry.Members {
 				entry.Members[k].Deployments = cloneDeployments(entry.Members[k].Deployments)
@@ -383,6 +390,9 @@ func (p *Plugin) chain(ctx *schemas.BifrostContext, provider *VirtualProvider, r
 	}
 	for i := range provider.Entries {
 		entry := &provider.Entries[i]
+		if !entry.IsEnabled() {
+			continue
+		}
 		if !servesRequested(entry, requested) {
 			continue
 		}
