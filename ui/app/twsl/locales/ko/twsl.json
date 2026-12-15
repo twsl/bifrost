@@ -299,7 +299,7 @@
 		"signInClaude": "Claude로 로그인",
 		"signInCodex": "ChatGPT로 로그인",
 		"changeAccount": "다른 계정으로 로그인",
-		"openLink": "브라우저에서 <link>이 로그인 페이지</link>를 엽니다.",
+		"openLink": "브라우저에서 <link/>를 엽니다.",
 		"openLinkText": "로그인 페이지",
 		"approveAccess": "액세스 요청을 승인합니다.",
 		"pasteClaudeCode": "Anthropic이 표시하는 코드를 붙여넣습니다:",

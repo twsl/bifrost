@@ -98,6 +98,7 @@ test.describe("Subscription sign in for provider keys", () => {
       "href",
       "https://claude.ai/oauth/authorize?state=state-e2e",
     );
+    await expect(page.getByTestId("subscription-sign-in-authorize-link")).toContainText("the sign-in page");
     await page.getByTestId("subscription-code-input").fill("code-e2e#state-e2e");
     await page.getByTestId("subscription-complete-button").click();
 
@@ -178,6 +179,7 @@ test.describe("Subscription sign in for provider keys", () => {
       "href",
       "https://auth.openai.com/oauth/authorize?state=state-e2e-codex",
     );
+    await expect(page.getByTestId("subscription-sign-in-authorize-link")).toContainText("the sign-in page");
     // Pasting the whole callback URL from the address bar must work too.
     await page
       .getByTestId("subscription-code-input")

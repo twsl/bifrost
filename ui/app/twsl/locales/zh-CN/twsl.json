@@ -299,7 +299,7 @@
 		"signInClaude": "使用 Claude 登录",
 		"signInCodex": "使用 ChatGPT 登录",
 		"changeAccount": "使用其他账户登录",
-		"openLink": "在浏览器中打开<link>此登录页面</link>。",
+		"openLink": "在浏览器中打开<link/>。",
 		"openLinkText": "登录页面",
 		"approveAccess": "批准访问请求。",
 		"pasteClaudeCode": "粘贴 Anthropic 显示的代码：",

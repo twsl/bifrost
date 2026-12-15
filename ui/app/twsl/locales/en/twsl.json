@@ -299,7 +299,7 @@
 		"signInClaude": "Sign in with Claude",
 		"signInCodex": "Sign in with ChatGPT",
 		"changeAccount": "Sign in with another account",
-		"openLink": "Open <link>this sign-in page</link> in your browser.",
+		"openLink": "Open <link/> in your browser.",
 		"openLinkText": "the sign-in page",
 		"approveAccess": "Approve the access request.",
 		"pasteClaudeCode": "Paste the code Anthropic shows you:",

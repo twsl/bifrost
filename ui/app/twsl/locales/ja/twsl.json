@@ -299,7 +299,7 @@
 		"signInClaude": "Claude でサインイン",
 		"signInCodex": "ChatGPT でサインイン",
 		"changeAccount": "別のアカウントでサインイン",
-		"openLink": "ブラウザで<link>このサインインページ</link>を開きます。",
+		"openLink": "ブラウザで<link/>を開きます。",
 		"openLinkText": "サインインページ",
 		"approveAccess": "アクセス要求を承認します。",
 		"pasteClaudeCode": "Anthropic が表示するコードを貼り付けます:",
