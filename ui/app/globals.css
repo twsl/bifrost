@@ -197,7 +197,7 @@
 	--destructive-foreground: oklch(1 0 0);
 	--border: oklch(0.92 0.004 286.32);
 	--input: oklch(0.786 0.014 286.07);
-	--ring: oklch(0.46 0.308 267.39); /* focus */
+	--ring: oklch(0.705 0.015 286.067);
 	/* Chart color system. Semantic: status only. Sequential: one hue, stepped
 	   lightness, for ordered series (seq = teal, ord = violet percentiles).
 	   Categorical: six hues assigned by rank, then grey for "Other". Hues 0-70
@@ -240,12 +240,12 @@
 	--chart-track: oklch(0.965 0.004 195);
 	--sidebar: oklch(0.985 0 0);
 	--sidebar-foreground: oklch(0.274 0.006 286.03);
-	--sidebar-primary: oklch(0.46 0.308 267.39);
-	--sidebar-primary-foreground: oklch(1 0 0);
+	--sidebar-primary: oklch(0.21 0.006 285.885);
+	--sidebar-primary-foreground: oklch(0.985 0 0);
 	--sidebar-accent: oklch(0.967 0.001 286.38);
 	--sidebar-accent-foreground: oklch(0.274 0.006 286.03);
 	--sidebar-border: oklch(0.92 0.004 286.32);
-	--sidebar-ring: oklch(0.46 0.308 267.39);
+	--sidebar-ring: oklch(0.705 0.015 286.067);
 }
 
 .dark {
@@ -269,7 +269,7 @@
 	--destructive-foreground: oklch(1 0 0);
 	--border: oklch(0.213 0 0);
 	--input: oklch(0.301 0 0);
-	--ring: oklch(0.571 0.21 263.99); /* focus */
+	--ring: oklch(0.552 0.016 285.938);
 	/* Same hues, lightness re-anchored: the teal ramp inverts so brightest is
 	   largest, and the two darkest categoricals lift. */
 	--chart-success: oklch(0.72 0.115 182);
@@ -308,7 +308,7 @@
 	--sidebar-accent: oklch(0.187 0 0); /* sidebarRowHover */
 	--sidebar-accent-foreground: oklch(0.97 0 0);
 	--sidebar-border: oklch(0.191 0 0);
-	--sidebar-ring: oklch(0.571 0.21 263.99);
+	--sidebar-ring: oklch(0.552 0.016 285.938);
 }
 
 @layer base {
