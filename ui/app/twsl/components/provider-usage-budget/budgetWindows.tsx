@@ -20,7 +20,15 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { budgetKeyLabel, hasResetTime, usagePercentage, usageSeverity, windowUsageText, type UsageSeverity } from "./budgetDisplay.utils";
+import {
+	budgetKeyLabel,
+	formatBudgetNumber,
+	hasResetTime,
+	usagePercentage,
+	usageSeverity,
+	windowUsageText,
+	type UsageSeverity,
+} from "./budgetDisplay.utils";
 import { providerUsageBudgetApi, type RegisteredBudget, type UsageStatus, type UsageWindow } from "./providerUsageBudgetApi";
 
 const severityBarClass: Record<UsageSeverity, string> = {
@@ -44,7 +52,6 @@ export function BudgetWindows({ status }: { status: UsageStatus }) {
 function BudgetWindowRow({ window }: { window: UsageWindow }) {
 	const { t } = useTranslation("twsl");
 	const locale = getLocale();
-	const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
 	const usage = windowUsageText(window);
 	const hasLimit = usage.kind === "usage" && usage.limit > 0;
 	const percent = usage.kind === "usage" ? usagePercentage(usage.used, usage.limit) : 0;
@@ -52,11 +59,15 @@ function BudgetWindowRow({ window }: { window: UsageWindow }) {
 
 	let usageText: string;
 	if (usage.kind === "remaining") {
-		usageText = t("remainingBalance", { amount: number.format(usage.amount), unit: usage.unit });
+		usageText = t("remainingBalance", { amount: formatBudgetNumber(usage.amount, locale), unit: usage.unit });
 	} else if (usage.limit > 0) {
-		usageText = t("windowUsage", { used: number.format(usage.used), limit: number.format(usage.limit), unit: usage.unit }).trim();
+		usageText = t("windowUsage", {
+			used: formatBudgetNumber(usage.used, locale),
+			limit: formatBudgetNumber(usage.limit, locale),
+			unit: usage.unit,
+		}).trim();
 	} else {
-		usageText = t("windowUsageNoLimit", { used: number.format(usage.used), unit: usage.unit }).trim();
+		usageText = t("windowUsageNoLimit", { used: formatBudgetNumber(usage.used, locale), unit: usage.unit }).trim();
 	}
 
 	const resetDate = new Date(window.reset_at);
