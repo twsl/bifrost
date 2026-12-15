@@ -2741,7 +2741,7 @@
 		"refreshedDescription": "Groups were rebuilt from the model catalog. Disabled entries kept their state.",
 		"enableEntryAria": "Enable {{name}}",
 		"addTitle": "Add virtual provider",
-		"addDescription": "Name the provider. Its models and model groups are added from its page once it exists.",
+		"addDescription": "Name the provider. Its models are added from its page once it exists.",
 		"nameLabel": "Name",
 		"namePlaceholder": "For example: team",
 		"nameRequired": "Name is required",
@@ -2752,7 +2752,7 @@
 		"blueprint": "Blueprint",
 		"blueprintManual": "Manual",
 		"blueprintAuto": "Auto",
-		"blueprintManualHint": "Start empty and add models or model groups from the provider's page.",
+		"blueprintManualHint": "Start empty and add models from the provider's page.",
 		"blueprintAutoLoading": "Looking up models served by more than one provider…",
 		"blueprintAutoSummary": "{{groups}} models are served by more than one provider across {{targets}} targets, with free variants first in each group.",
 		"blueprintAutoNone": "No model is served by more than one provider under the same name, so there is nothing to propose. Add a second provider serving a known model, or start manually.",
@@ -2781,13 +2781,12 @@
 		"updateFailed": "Failed to update virtual provider",
 		"entries": "Entries",
 		"add": "Add",
-		"addModel": "Add model",
-		"addGroup": "Add model group",
-		"emptyEntries": "No entries yet. Add a model or a model group to start routing requests.",
+		"emptyEntries": "No entries yet. Add a model to start routing requests.",
 		"columns": {
 			"type": "Type",
 			"target": "Target",
 			"weight": "Weight",
+			"models": "Models",
 			"deployments": "Deployments"
 		},
 		"typeModel": "Model",
@@ -2807,9 +2806,9 @@
 		"deleteEntryDescription": "Delete {{name}} from this virtual provider? Requests will no longer use it.",
 		"entrySheet": {
 			"addModelTitle": "Add model",
-			"addGroupTitle": "Add model group",
+			"addGroupTitle": "Add model",
 			"editModelTitle": "Edit model",
-			"editGroupTitle": "Edit model group"
+			"editGroupTitle": "Edit model"
 		},
 		"weightInvalid": "Weight must be a number of 0 or more",
 		"providerRequired": "Choose a provider",

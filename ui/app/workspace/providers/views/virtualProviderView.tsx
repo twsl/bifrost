@@ -36,6 +36,7 @@ import { VirtualProviderEntrySheet } from "../dialogs/virtualProviderEntrySheet"
 import { VirtualProviderSettingsSheet } from "../dialogs/virtualProviderSettingsSheet";
 import {
 	buildProviderUpdate,
+	configuredModelCount,
 	deploymentCount,
 	deploymentsTitle,
 	entryLabel,
@@ -251,34 +252,23 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							</TooltipTrigger>
 							<TooltipContent>{t("virtualProviders.settingsAria")}</TooltipContent>
 						</Tooltip>
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
+						<Tooltip>
+							<TooltipTrigger asChild>
 								<Button
 									disabled={!canUpdate}
 									data-testid="virtual-provider-add-btn"
 									aria-label={t("providers.addEntity", { entity: t("providers.entityModelCap") })}
 									className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
+									onClick={() => openEntrySheet("group", null)}
 								>
 									<PlusIcon className="h-4 w-4" />
 									<span className="hidden @3xl/card-header:inline">
 										{t("providers.addEntity", { entity: t("providers.entityModelCap") })}
 									</span>
 								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align="end"
-								onCloseAutoFocus={(event) => {
-									if (entrySheet) event.preventDefault();
-								}}
-							>
-								<DropdownMenuItem onSelect={() => openEntrySheet("model", null)} data-testid="virtual-provider-add-model">
-									{t("virtualProviders.addModel")}
-								</DropdownMenuItem>
-								<DropdownMenuItem onSelect={() => openEntrySheet("group", null)} data-testid="virtual-provider-add-group">
-									{t("virtualProviders.addGroup")}
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
+							</TooltipTrigger>
+							<TooltipContent>{t("providers.addEntity", { entity: t("providers.entityModelCap") })}</TooltipContent>
+						</Tooltip>
 					</div>
 				</CardTitle>
 			</CardHeader>
@@ -304,10 +294,11 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							<Table className="w-full min-w-[560px] table-fixed" data-testid="virtual-provider-entries-table">
 								<colgroup>
 									{reorderable && <col className="w-8" />}
-									<col className="w-[40%]" />
+									<col className="w-[34%]" />
+									<col className="w-[10%]" />
 									<col className="w-[12%]" />
-									<col className="w-[18%]" />
-									<col className="w-[14%]" />
+									<col className="w-[16%]" />
+									<col className="w-[12%]" />
 									<col className="w-[16%]" />
 								</colgroup>
 								<TableHeader className="w-full">
@@ -315,6 +306,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 										{reorderable && <TableHead aria-label={t("virtualProviders.dragHandleAria")} />}
 										<TableHead>{t("providers.colModel")}</TableHead>
 										<TableHead>{t("providers.weight")}</TableHead>
+										<TableHead>{t("virtualProviders.columns.models")}</TableHead>
 										<TableHead>{t("virtualProviders.columns.deployments")}</TableHead>
 										<TableHead>{t("providers.enabled")}</TableHead>
 										<TableHead className="text-right"></TableHead>
@@ -460,6 +452,9 @@ function EntryRowCells({
 			</TableCell>
 			<TableCell data-testid={`virtual-provider-entry-weight-${entry.id}`}>
 				<span className="font-mono text-sm">{weightFormatter.format(entry.weight)}</span>
+			</TableCell>
+			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-models-${entry.id}`}>
+				{configuredModelCount(entry)}
 			</TableCell>
 			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-deployments-${entry.id}`}>
 				{deploymentCount(entry)}

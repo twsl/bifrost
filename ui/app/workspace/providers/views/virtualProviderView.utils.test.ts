@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildEntryFromForm,
 	buildProviderUpdate,
+	configuredModelCount,
 	deploymentCount,
 	deploymentsTitle,
 	deploymentsToRows,
@@ -92,7 +93,7 @@ describe("counts", () => {
 		expect(deploymentCount(groupEntry)).toBe(0);
 	});
 
-	it("counts a group's member deployments by requested name", () => {
+	it("lists a group's member deployment mappings by requested name", () => {
 		const autoGroup: VirtualProviderEntry = {
 			...groupEntry,
 			members: [
@@ -108,6 +109,12 @@ describe("counts", () => {
 		expect(deploymentsTitle(modelEntry)).toBe("fast → gpt-4o-mini; cheap → gpt-4.1-nano");
 		expect(deploymentsTitle(groupEntry)).toBe("");
 	});
+
+	it("counts the configured models behind a registered name", () => {
+		expect(configuredModelCount(groupEntry)).toBe(2);
+		expect(configuredModelCount({ ...groupEntry, members: [] })).toBe(0);
+		expect(configuredModelCount(modelEntry)).toBe(1);
+	});
 });
 
 describe("strategy-dependent controls", () => {
@@ -119,9 +126,9 @@ describe("strategy-dependent controls", () => {
 		expect(showWeightColumn("fill-first")).toBe(false);
 	});
 
-	it("allows reordering only for the strategies that use list order", () => {
+	it("allows reordering only while the provider is ordered", () => {
 		expect(isEntryReorderable("ordered")).toBe(true);
-		expect(isEntryReorderable("fill-first")).toBe(true);
+		expect(isEntryReorderable("fill-first")).toBe(false);
 		expect(isEntryReorderable("weighted")).toBe(false);
 		expect(isEntryReorderable("round-robin")).toBe(false);
 		expect(isEntryReorderable("weighted-round-robin")).toBe(false);

@@ -2741,7 +2741,7 @@
 		"refreshedDescription": "Os grupos foram reconstruídos a partir do catálogo de modelos. Entradas desativadas mantiveram seu estado.",
 		"enableEntryAria": "Ativar {{name}}",
 		"addTitle": "Adicionar provedor virtual",
-		"addDescription": "Dê um nome ao provedor. Os modelos e grupos de modelos são adicionados pela página dele depois de criado.",
+		"addDescription": "Dê um nome ao provedor. Os modelos são adicionados pela página dele depois de criado.",
 		"nameLabel": "Nome",
 		"namePlaceholder": "Por exemplo: team",
 		"nameRequired": "O nome é obrigatório",
@@ -2752,7 +2752,7 @@
 		"blueprint": "Blueprint",
 		"blueprintManual": "Manual",
 		"blueprintAuto": "Auto",
-		"blueprintManualHint": "Comece vazio e adicione modelos ou grupos de modelos na página do provedor.",
+		"blueprintManualHint": "Comece vazio e adicione modelos na página do provedor.",
 		"blueprintAutoLoading": "Procurando modelos oferecidos por mais de um provedor…",
 		"blueprintAutoSummary": "{{groups}} modelos são oferecidos por mais de um provedor em {{targets}} destinos, com as variantes gratuitas primeiro em cada grupo.",
 		"blueprintAutoNone": "Nenhum modelo é oferecido por mais de um provedor com o mesmo nome, então não há nada para propor. Adicione um segundo provedor que ofereça um modelo conhecido ou comece manualmente.",
@@ -2781,13 +2781,12 @@
 		"updateFailed": "Falha ao atualizar o provedor virtual",
 		"entries": "Entradas",
 		"add": "Adicionar",
-		"addModel": "Adicionar modelo",
-		"addGroup": "Adicionar grupo de modelos",
-		"emptyEntries": "Ainda não há entradas. Adicione um modelo ou um grupo de modelos para começar a rotear requisições.",
+		"emptyEntries": "Ainda não há entradas. Adicione um modelo para começar a rotear requisições.",
 		"columns": {
 			"type": "Tipo",
 			"target": "Destino",
 			"weight": "Peso",
+			"models": "Modelos",
 			"deployments": "Implantações"
 		},
 		"typeModel": "Modelo",
@@ -2807,9 +2806,9 @@
 		"deleteEntryDescription": "Excluir {{name}} deste provedor virtual? As requisições deixarão de usá-lo.",
 		"entrySheet": {
 			"addModelTitle": "Adicionar modelo",
-			"addGroupTitle": "Adicionar grupo de modelos",
+			"addGroupTitle": "Adicionar modelo",
 			"editModelTitle": "Editar modelo",
-			"editGroupTitle": "Editar grupo de modelos"
+			"editGroupTitle": "Editar modelo"
 		},
 		"weightInvalid": "O peso deve ser um número igual ou maior que 0",
 		"providerRequired": "Escolha um provedor",

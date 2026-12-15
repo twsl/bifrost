@@ -2739,7 +2739,7 @@
 		"refreshedDescription": "모델 카탈로그에서 그룹을 다시 빌드했습니다. 비활성화된 항목은 상태를 유지했습니다.",
 		"enableEntryAria": "{{name}} 활성화",
 		"addTitle": "가상 프로바이더 추가",
-		"addDescription": "프로바이더 이름을 입력하세요. 생성한 뒤 해당 페이지에서 모델과 모델 그룹을 추가합니다.",
+		"addDescription": "프로바이더 이름을 입력하세요. 생성한 뒤 해당 페이지에서 모델을 추가합니다.",
 		"nameLabel": "이름",
 		"namePlaceholder": "예: team",
 		"nameRequired": "이름은 필수입니다",
@@ -2750,7 +2750,7 @@
 		"blueprint": "템플릿",
 		"blueprintManual": "수동",
 		"blueprintAuto": "자동",
-		"blueprintManualHint": "비어 있는 상태로 시작해 프로바이더 페이지에서 모델이나 모델 그룹을 추가합니다.",
+		"blueprintManualHint": "비어 있는 상태로 시작해 프로바이더 페이지에서 모델을 추가합니다.",
 		"blueprintAutoLoading": "둘 이상의 프로바이더가 제공하는 모델을 검색하는 중…",
 		"blueprintAutoSummary": "{{groups}}개의 모델이 {{targets}}개 대상에서 둘 이상의 프로바이더가 제공하며, 각 그룹에서는 무료 변형이 먼저 옵니다.",
 		"blueprintAutoNone": "같은 이름으로 둘 이상의 프로바이더가 제공하는 모델이 없어 제안할 것이 없습니다. 알려진 모델을 제공하는 두 번째 프로바이더를 추가하거나 수동으로 시작하세요.",
@@ -2779,13 +2779,12 @@
 		"updateFailed": "가상 프로바이더를 업데이트하지 못했습니다",
 		"entries": "항목",
 		"add": "추가",
-		"addModel": "모델 추가",
-		"addGroup": "모델 그룹 추가",
-		"emptyEntries": "아직 항목이 없습니다. 모델 또는 모델 그룹을 추가해 요청 라우팅을 시작하세요.",
+		"emptyEntries": "아직 항목이 없습니다. 모델을 추가해 요청 라우팅을 시작하세요.",
 		"columns": {
 			"type": "유형",
 			"target": "대상",
 			"weight": "가중치",
+			"models": "모델",
 			"deployments": "배포"
 		},
 		"typeModel": "모델",
@@ -2805,9 +2804,9 @@
 		"deleteEntryDescription": "이 가상 프로바이더에서 {{name}}을(를) 삭제하시겠습니까? 이후 요청은 더 이상 이를 사용하지 않습니다.",
 		"entrySheet": {
 			"addModelTitle": "모델 추가",
-			"addGroupTitle": "모델 그룹 추가",
+			"addGroupTitle": "모델 추가",
 			"editModelTitle": "모델 편집",
-			"editGroupTitle": "모델 그룹 편집"
+			"editGroupTitle": "모델 편집"
 		},
 		"weightInvalid": "가중치는 0 이상의 숫자여야 합니다",
 		"providerRequired": "공급자를 선택하세요",

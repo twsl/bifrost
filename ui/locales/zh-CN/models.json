@@ -2739,7 +2739,7 @@
 		"refreshedDescription": "已根据模型目录重建分组。禁用的条目保持原状态。",
 		"enableEntryAria": "启用 {{name}}",
 		"addTitle": "添加虚拟提供商",
-		"addDescription": "为提供商命名。创建后，可在其页面添加模型和模型组。",
+		"addDescription": "为提供商命名。创建后，可在其页面添加模型。",
 		"nameLabel": "名称",
 		"namePlaceholder": "例如：team",
 		"nameRequired": "名称为必填项",
@@ -2750,7 +2750,7 @@
 		"blueprint": "模板",
 		"blueprintManual": "手动",
 		"blueprintAuto": "自动",
-		"blueprintManualHint": "从空白开始，在提供商页面添加模型或模型组。",
+		"blueprintManualHint": "从空白开始，在提供商页面添加模型。",
 		"blueprintAutoLoading": "正在查找由多个提供商提供的模型…",
 		"blueprintAutoSummary": "{{groups}} 个模型由 {{targets}} 个目标上的多个提供商提供，每组的免费变体排在最前面。",
 		"blueprintAutoNone": "没有由多个提供商以相同名称提供的模型，因此没有可提案的内容。请添加第二个提供已知模型的提供商，或手动创建。",
@@ -2779,13 +2779,12 @@
 		"updateFailed": "更新虚拟提供商失败",
 		"entries": "条目",
 		"add": "添加",
-		"addModel": "添加模型",
-		"addGroup": "添加模型组",
-		"emptyEntries": "暂无条目。添加模型或模型组即可开始路由请求。",
+		"emptyEntries": "暂无条目。添加模型即可开始路由请求。",
 		"columns": {
 			"type": "类型",
 			"target": "目标",
 			"weight": "权重",
+			"models": "模型",
 			"deployments": "部署"
 		},
 		"typeModel": "模型",
@@ -2805,9 +2804,9 @@
 		"deleteEntryDescription": "从此虚拟提供商中删除 {{name}}？之后的请求将不再使用它。",
 		"entrySheet": {
 			"addModelTitle": "添加模型",
-			"addGroupTitle": "添加模型组",
+			"addGroupTitle": "添加模型",
 			"editModelTitle": "编辑模型",
-			"editGroupTitle": "编辑模型组"
+			"editGroupTitle": "编辑模型"
 		},
 		"weightInvalid": "权重必须是不小于 0 的数字",
 		"providerRequired": "请选择提供商",

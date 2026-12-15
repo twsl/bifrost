@@ -79,9 +79,14 @@ export function showWeightColumn(strategy: VirtualProviderStrategy): boolean {
 	return strategy === "weighted" || strategy === "weighted-round-robin";
 }
 
-/** Rows can be dragged only when the provider tries its entries in the listed order. */
+/** Rows can be dragged only when the provider is ordered, so the listed order is the order entries are tried. */
 export function isEntryReorderable(strategy: VirtualProviderStrategy): boolean {
-	return strategy === "ordered" || strategy === "fill-first";
+	return strategy === "ordered";
+}
+
+/** The upstream models configured behind a registered model name: a group's members, or the model entry itself. */
+export function configuredModelCount(entry: VirtualProviderEntry): number {
+	return entry.type === "group" ? (entry.members?.length ?? 0) : 1;
 }
 
 /** Every strategy the API accepts, in the order the pickers show them. */

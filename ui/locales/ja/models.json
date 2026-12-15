@@ -2739,7 +2739,7 @@
 		"refreshedDescription": "モデルカタログからグループを再構築しました。無効なエントリは状態を保持しました。",
 		"enableEntryAria": "{{name}}を有効化",
 		"addTitle": "仮想プロバイダーを追加",
-		"addDescription": "プロバイダー名を付けてください。作成後、そのページからモデルとモデルグループを追加します。",
+		"addDescription": "プロバイダー名を付けてください。作成後、そのページからモデルを追加します。",
 		"nameLabel": "名前",
 		"namePlaceholder": "例: team",
 		"nameRequired": "名前は必須です",
@@ -2750,7 +2750,7 @@
 		"blueprint": "テンプレート",
 		"blueprintManual": "手動",
 		"blueprintAuto": "自動",
-		"blueprintManualHint": "空の状態で開始し、プロバイダーのページからモデルやモデルグループを追加します。",
+		"blueprintManualHint": "空の状態で開始し、プロバイダーのページからモデルを追加します。",
 		"blueprintAutoLoading": "複数のプロバイダーが提供するモデルを検索しています…",
 		"blueprintAutoSummary": "{{groups}} 個のモデルが {{targets}} 件のターゲットで複数のプロバイダーから提供されており、各グループでは無料バリアントが先頭に来ます。",
 		"blueprintAutoNone": "同じ名前で複数のプロバイダーが提供するモデルがないため、提案できるものはありません。既知のモデルを提供する2つ目のプロバイダーを追加するか、手動で開始してください。",
@@ -2779,13 +2779,12 @@
 		"updateFailed": "仮想プロバイダーの更新に失敗しました",
 		"entries": "エントリー",
 		"add": "追加",
-		"addModel": "モデルを追加",
-		"addGroup": "モデルグループを追加",
-		"emptyEntries": "エントリーはまだありません。モデルまたはモデルグループを追加して、リクエストのルーティングを始めてください。",
+		"emptyEntries": "エントリーはまだありません。モデルを追加して、リクエストのルーティングを始めてください。",
 		"columns": {
 			"type": "種類",
 			"target": "ターゲット",
 			"weight": "重み",
+			"models": "モデル",
 			"deployments": "デプロイ"
 		},
 		"typeModel": "モデル",
@@ -2805,9 +2804,9 @@
 		"deleteEntryDescription": "この仮想プロバイダーから {{name}} を削除しますか？ 以後、リクエストはこれを使用しません。",
 		"entrySheet": {
 			"addModelTitle": "モデルを追加",
-			"addGroupTitle": "モデルグループを追加",
+			"addGroupTitle": "モデルを追加",
 			"editModelTitle": "モデルを編集",
-			"editGroupTitle": "モデルグループを編集"
+			"editGroupTitle": "モデルを編集"
 		},
 		"weightInvalid": "重みは0以上の数値で指定してください",
 		"providerRequired": "プロバイダーを選択してください",

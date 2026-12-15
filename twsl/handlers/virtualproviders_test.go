@@ -357,6 +357,35 @@ func TestVirtualProvidersHandlerAutoBlueprintKeepsSuppliedEntries(t *testing.T) 
 	require.Empty(t, created.Entries[0].Deployments)
 }
 
+func TestVirtualProvidersHandlerAutoBlueprintUpdateWithoutEntriesRebuilds(t *testing.T) {
+	catalog := sharedCatalog()
+	h, _, _ := newVirtualProvidersTestHandlerWithCatalog(t, catalog)
+	ctx := virtualProviderCtx(`{"name":"auto","blueprint":"auto","strategy":"ordered"}`, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+
+	// A second provider starts serving a new shared model, and collection changes.
+	catalog.models["openai"] = append(catalog.models["openai"], "claude-sonnet")
+	catalog.models["anthropic"] = append(catalog.models["anthropic"], "claude-sonnet")
+
+	// Refreshing an auto provider clears its entries; the server rebuilds them
+	// from the catalog, keeping the strategy the provider already has.
+	update := virtualProviderCtx(`{"name":"auto","blueprint":"auto","strategy":"ordered","entries":[]}`, "auto")
+	h.update(update)
+	require.Equal(t, fasthttp.StatusOK, update.Response.StatusCode(), string(update.Response.Body()))
+	var refreshed rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(update.Response.Body(), &refreshed))
+	require.Equal(t, rotation.StrategyOrdered, refreshed.Strategy)
+	require.Equal(t, rotation.BlueprintAuto, refreshed.Blueprint)
+	require.Len(t, refreshed.Entries, 2, "the rebuild picks up the newly shared model")
+	names := []string{refreshed.Entries[0].Name, refreshed.Entries[1].Name}
+	require.ElementsMatch(t, []string{"gpt-4o", "claude-sonnet"}, names)
+	for _, entry := range refreshed.Entries {
+		require.Equal(t, rotation.EntryTypeGroup, entry.Type)
+		require.Len(t, entry.Members, 2)
+	}
+}
+
 func TestVirtualProvidersHandlerAutoBlueprintFailures(t *testing.T) {
 	// No shared model names: nothing to propose.
 	single := &fakeVirtualProvidersCatalog{

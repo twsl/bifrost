@@ -2741,7 +2741,7 @@
 		"refreshedDescription": "Die Gruppen wurden aus dem Modellkatalog neu aufgebaut. Deaktivierte Einträge behielten ihren Zustand.",
 		"enableEntryAria": "{{name}} aktivieren",
 		"addTitle": "Virtuellen Provider hinzufügen",
-		"addDescription": "Gib dem Provider einen Namen. Seine Modelle und Modellgruppen fügst du danach auf seiner Seite hinzu.",
+		"addDescription": "Gib dem Provider einen Namen. Seine Modelle fügst du danach auf seiner Seite hinzu.",
 		"nameLabel": "Name",
 		"namePlaceholder": "Zum Beispiel: team",
 		"nameRequired": "Name ist erforderlich",
@@ -2752,7 +2752,7 @@
 		"blueprint": "Vorlage",
 		"blueprintManual": "Manuell",
 		"blueprintAuto": "Auto",
-		"blueprintManualHint": "Leer starten und Modelle oder Modellgruppen auf der Seite des Providers hinzufügen.",
+		"blueprintManualHint": "Starte leer und füge Modelle auf der Seite des Providers hinzu.",
 		"blueprintAutoLoading": "Modelle werden gesucht, die von mehr als einem Provider angeboten werden…",
 		"blueprintAutoSummary": "{{groups}} Modelle werden von mehr als einem Provider angeboten ({{targets}} Ziele), freie Varianten jeweils zuerst.",
 		"blueprintAutoNone": "Kein Modell wird von mehr als einem Provider unter demselben Namen angeboten, daher gibt es nichts vorzuschlagen. Fügen Sie einen zweiten Provider hinzu, der ein bekanntes Modell anbietet, oder starten Sie manuell.",
@@ -2781,13 +2781,12 @@
 		"updateFailed": "Virtueller Provider konnte nicht aktualisiert werden",
 		"entries": "Einträge",
 		"add": "Hinzufügen",
-		"addModel": "Modell hinzufügen",
-		"addGroup": "Modellgruppe hinzufügen",
-		"emptyEntries": "Noch keine Einträge. Füge ein Modell oder eine Modellgruppe hinzu, um Anfragen zu leiten.",
+		"emptyEntries": "Noch keine Einträge. Füge ein Modell hinzu, um Anfragen zu leiten.",
 		"columns": {
 			"type": "Typ",
 			"target": "Ziel",
 			"weight": "Gewicht",
+			"models": "Modelle",
 			"deployments": "Deployments"
 		},
 		"typeModel": "Modell",
@@ -2807,9 +2806,9 @@
 		"deleteEntryDescription": "{{name}} aus diesem virtuellen Provider entfernen? Anfragen nutzen ihn danach nicht mehr.",
 		"entrySheet": {
 			"addModelTitle": "Modell hinzufügen",
-			"addGroupTitle": "Modellgruppe hinzufügen",
+			"addGroupTitle": "Modell hinzufügen",
 			"editModelTitle": "Modell bearbeiten",
-			"editGroupTitle": "Modellgruppe bearbeiten"
+			"editGroupTitle": "Modell bearbeiten"
 		},
 		"weightInvalid": "Das Gewicht muss eine Zahl von 0 oder mehr sein",
 		"providerRequired": "Anbieter auswählen",

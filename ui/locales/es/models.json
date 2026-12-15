@@ -2741,7 +2741,7 @@
 		"refreshedDescription": "Los grupos se reconstruyeron desde el catálogo de modelos. Las entradas deshabilitadas conservaron su estado.",
 		"enableEntryAria": "Habilitar {{name}}",
 		"addTitle": "Añadir proveedor virtual",
-		"addDescription": "Pon nombre al proveedor. Sus modelos y grupos de modelos se añaden desde su página una vez creado.",
+		"addDescription": "Pon nombre al proveedor. Sus modelos se añaden desde su página una vez creado.",
 		"nameLabel": "Nombre",
 		"namePlaceholder": "Por ejemplo: equipo",
 		"nameRequired": "El nombre es obligatorio",
@@ -2752,7 +2752,7 @@
 		"blueprint": "Plantilla",
 		"blueprintManual": "Manual",
 		"blueprintAuto": "Automático",
-		"blueprintManualHint": "Empieza vacío y añade modelos o grupos de modelos desde la página del proveedor.",
+		"blueprintManualHint": "Empieza vacío y añade modelos desde la página del proveedor.",
 		"blueprintAutoLoading": "Buscando modelos que ofrecen más de un proveedor…",
 		"blueprintAutoSummary": "{{groups}} modelos los ofrecen más de un proveedor en {{targets}} destinos, con las variantes gratuitas primero en cada grupo.",
 		"blueprintAutoNone": "Ningún modelo lo ofrecen más de un proveedor con el mismo nombre, así que no hay nada que proponer. Añade un segundo proveedor que ofrezca un modelo conocido o empieza manualmente.",
@@ -2781,13 +2781,12 @@
 		"updateFailed": "No se pudo actualizar el proveedor virtual",
 		"entries": "Entradas",
 		"add": "Añadir",
-		"addModel": "Añadir modelo",
-		"addGroup": "Añadir grupo de modelos",
-		"emptyEntries": "Aún no hay entradas. Añade un modelo o un grupo de modelos para empezar a enrutar solicitudes.",
+		"emptyEntries": "Aún no hay entradas. Añade un modelo para empezar a enrutar solicitudes.",
 		"columns": {
 			"type": "Tipo",
 			"target": "Destino",
 			"weight": "Peso",
+			"models": "Modelos",
 			"deployments": "Despliegues"
 		},
 		"typeModel": "Modelo",
@@ -2807,9 +2806,9 @@
 		"deleteEntryDescription": "¿Eliminar {{name}} de este proveedor virtual? Las solicitudes dejarán de usarlo.",
 		"entrySheet": {
 			"addModelTitle": "Añadir modelo",
-			"addGroupTitle": "Añadir grupo de modelos",
+			"addGroupTitle": "Añadir modelo",
 			"editModelTitle": "Editar modelo",
-			"editGroupTitle": "Editar grupo de modelos"
+			"editGroupTitle": "Editar modelo"
 		},
 		"weightInvalid": "El peso debe ser un número mayor o igual que 0",
 		"providerRequired": "Selecciona un proveedor",

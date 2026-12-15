@@ -2741,7 +2741,7 @@
 		"refreshedDescription": "Les groupes ont été reconstruits à partir du catalogue de modèles. Les entrées désactivées ont conservé leur état.",
 		"enableEntryAria": "Activer {{name}}",
 		"addTitle": "Ajouter un fournisseur virtuel",
-		"addDescription": "Donnez un nom au fournisseur. Ses modèles et groupes de modèles s'ajoutent depuis sa page une fois créé.",
+		"addDescription": "Donnez un nom au fournisseur. Ses modèles s'ajoutent depuis sa page une fois créé.",
 		"nameLabel": "Nom",
 		"namePlaceholder": "Par exemple : team",
 		"nameRequired": "Le nom est requis",
@@ -2752,7 +2752,7 @@
 		"blueprint": "Blueprint",
 		"blueprintManual": "Manuel",
 		"blueprintAuto": "Auto",
-		"blueprintManualHint": "Commencez vide et ajoutez des modèles ou des groupes de modèles depuis la page du fournisseur.",
+		"blueprintManualHint": "Commencez vide et ajoutez des modèles depuis la page du fournisseur.",
 		"blueprintAutoLoading": "Recherche des modèles proposés par plusieurs fournisseurs…",
 		"blueprintAutoSummary": "{{groups}} modèles sont proposés par plusieurs fournisseurs sur {{targets}} cibles, les variantes gratuites en premier dans chaque groupe.",
 		"blueprintAutoNone": "Aucun modèle n'est proposé par plusieurs fournisseurs sous le même nom ; il n'y a donc rien à proposer. Ajoutez un deuxième fournisseur proposant un modèle connu, ou commencez manuellement.",
@@ -2781,13 +2781,12 @@
 		"updateFailed": "Échec de la mise à jour du fournisseur virtuel",
 		"entries": "Entrées",
 		"add": "Ajouter",
-		"addModel": "Ajouter un modèle",
-		"addGroup": "Ajouter un groupe de modèles",
-		"emptyEntries": "Aucune entrée pour l'instant. Ajoutez un modèle ou un groupe de modèles pour commencer à router les requêtes.",
+		"emptyEntries": "Aucune entrée pour l'instant. Ajoutez un modèle pour commencer à router les requêtes.",
 		"columns": {
 			"type": "Type",
 			"target": "Cible",
 			"weight": "Poids",
+			"models": "Modèles",
 			"deployments": "Déploiements"
 		},
 		"typeModel": "Modèle",
@@ -2807,9 +2806,9 @@
 		"deleteEntryDescription": "Supprimer {{name}} de ce fournisseur virtuel ? Les requêtes ne l'utiliseront plus.",
 		"entrySheet": {
 			"addModelTitle": "Ajouter un modèle",
-			"addGroupTitle": "Ajouter un groupe de modèles",
+			"addGroupTitle": "Ajouter un modèle",
 			"editModelTitle": "Modifier le modèle",
-			"editGroupTitle": "Modifier le groupe de modèles"
+			"editGroupTitle": "Modifier le modèle"
 		},
 		"weightInvalid": "Le poids doit être un nombre supérieur ou égal à 0",
 		"providerRequired": "Choisir un fournisseur",
