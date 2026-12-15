@@ -131,6 +131,9 @@ type Plugin struct {
 	editable            bool
 	cancel              context.CancelFunc
 	wg                  sync.WaitGroup
+	// refreshMu serializes fetches: the background loop and a manual refresh
+	// must not fetch the same key at once or race on its reading bases.
+	refreshMu sync.Mutex
 }
 
 var (
@@ -525,12 +528,24 @@ func refreshInterval(policy Policy) time.Duration {
 	return time.Duration(policy.RefreshSeconds) * time.Second
 }
 
+// Refresh fetches one key's usage now, ignoring its refresh interval, and
+// reports the fresh status. The background loop's due checks stay in place for
+// scheduled refreshes.
+func (p *Plugin) Refresh(ctx context.Context, id string) (Status, bool) {
+	key, ok := p.live.Collections.ProviderKeys.Get(id)
+	if !ok {
+		return Status{}, false
+	}
+	p.refreshKey(ctx, key, true)
+	return p.statusOf(key), true
+}
+
 func (p *Plugin) refresh(ctx context.Context) {
 	p.live.Collections.ProviderKeys.Range(func(key *registry.ProviderKey) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		p.refreshKey(ctx, key)
+		p.refreshKey(ctx, key, false)
 		return true
 	})
 	p.readings.Range(func(id string, _ *reading) bool {
@@ -542,7 +557,9 @@ func (p *Plugin) refresh(ctx context.Context) {
 	})
 }
 
-func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey) {
+func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey, force bool) {
+	p.refreshMu.Lock()
+	defer p.refreshMu.Unlock()
 	policy, cfg, _ := p.policy(key)
 	id := key.Key.ID
 	if !policy.Enabled || (key.Key.Enabled != nil && !*key.Key.Enabled) {
@@ -566,7 +583,7 @@ func (p *Plugin) refreshKey(ctx context.Context, key *registry.ProviderKey) {
 				due = due || (window.ResetAt.After(old.snapshot.FetchedAt) && !window.ResetAt.After(now))
 			}
 		}
-		if !due && !requestDue {
+		if !force && !due && !requestDue {
 			return
 		}
 	}

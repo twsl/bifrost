@@ -65,6 +65,13 @@ export const providerUsageBudgetApi = baseApi.injectEndpoints({
 			}),
 			invalidatesTags: ["ProviderUsageBudget"],
 		}),
+		refreshProviderUsageBudget: builder.mutation<UsageStatus, string>({
+			query: (keyID) => ({
+				url: `/provider-usage-budgets/${encodeURIComponent(keyID)}/refresh`,
+				method: "POST",
+			}),
+			invalidatesTags: ["ProviderUsageBudget"],
+		}),
 		deleteProviderUsageBudget: builder.mutation<UsageStatus, string>({
 			query: (keyID) => ({
 				url: `/provider-usage-budgets/${encodeURIComponent(keyID)}`,
@@ -92,6 +99,7 @@ export const {
 	useListAutoBudgetsQuery,
 	useGetProviderUsageBudgetQuery,
 	useSetProviderUsageBudgetMutation,
+	useRefreshProviderUsageBudgetMutation,
 	useDeleteProviderUsageBudgetMutation,
 	useGetProviderUsageBudgetSettingsQuery,
 	useSetProviderUsageBudgetSettingsMutation,

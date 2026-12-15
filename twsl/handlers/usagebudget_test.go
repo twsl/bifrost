@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -21,6 +22,8 @@ type testUsageBudgetManager struct {
 	providerEnabled bool
 	unsupported     bool
 	unavailable     bool
+	refreshFailed   bool
+	refreshed       []string
 	budgets         []usagebudget.RegisteredBudget
 }
 
@@ -46,6 +49,11 @@ func (m *testUsageBudgetManager) ListAll(onlyEnabled bool) []usagebudget.Registe
 
 func (m *testUsageBudgetManager) Status(id string) (usagebudget.Status, bool) {
 	return usagebudget.Status{Available: true, Enabled: m.enabled, ProviderEnabled: m.providerEnabled}, id == "key"
+}
+
+func (m *testUsageBudgetManager) Refresh(_ context.Context, id string) (usagebudget.Status, bool) {
+	m.refreshed = append(m.refreshed, id)
+	return usagebudget.Status{Available: true, Enabled: m.enabled, RefreshFailed: m.refreshFailed}, id == "key"
 }
 
 func (m *testUsageBudgetManager) ProviderStatus(provider schemas.ModelProvider) usagebudget.ProviderStatus {
@@ -348,6 +356,39 @@ func TestUsageBudgetDeleteRequiresConfigStore(t *testing.T) {
 	h.remove(ctx)
 	require.Equal(t, fasthttp.StatusConflict, ctx.Response.StatusCode())
 	require.Contains(t, string(ctx.Response.Body()), "Usage budget preferences require a config store")
+}
+
+func TestUsageBudgetRefreshFetchesNow(t *testing.T) {
+	manager := &testUsageBudgetManager{enabled: true, providerEnabled: true}
+	h, err := NewUsageBudgetHandler(manager, nil)
+	require.NoError(t, err)
+
+	ctx := circuitBreakerCtx("", "")
+	ctx.SetUserValue("keyID", "key")
+	h.refresh(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	require.Equal(t, []string{"key"}, manager.refreshed)
+
+	ctx = circuitBreakerCtx("", "")
+	ctx.SetUserValue("keyID", "missing")
+	h.refresh(ctx)
+	require.Equal(t, fasthttp.StatusNotFound, ctx.Response.StatusCode())
+	require.Contains(t, string(ctx.Response.Body()), "Provider key not found")
+}
+
+func TestUsageBudgetRefreshRouteIsRegistered(t *testing.T) {
+	manager := &testUsageBudgetManager{enabled: true, providerEnabled: true}
+	h, err := NewUsageBudgetHandler(manager, nil)
+	require.NoError(t, err)
+	r := router.New()
+	h.RegisterRoutes(r)
+
+	var key fasthttp.RequestCtx
+	key.Request.Header.SetMethod(fasthttp.MethodPost)
+	key.Request.SetRequestURI("/api/provider-usage-budgets/key/refresh")
+	r.Handler(&key)
+	require.Equal(t, fasthttp.StatusOK, key.Response.StatusCode(), string(key.Response.Body()))
+	require.Equal(t, []string{"key"}, manager.refreshed)
 }
 
 func TestUsageBudgetDeleteRouteIsRegistered(t *testing.T) {

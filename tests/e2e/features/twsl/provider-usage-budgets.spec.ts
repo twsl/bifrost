@@ -59,7 +59,9 @@ test("lists every key with its budget state and refreshes usage in the Budgets t
         });
         return;
       }
-      if (route.request().method() === "PUT") {
+      if (route.request().method() === "POST" && url.pathname.endsWith("/refresh")) {
+        used = 3;
+      } else if (route.request().method() === "PUT") {
         if (url.pathname.includes("/providers/")) {
           providerEnabled = route.request().postDataJSON().enabled;
         } else {
@@ -120,13 +122,24 @@ test("lists every key with its budget state and refreshes usage in the Budgets t
     ).toBeVisible();
     await expect(page.getByTestId("model-limits-button-create")).toHaveCount(1);
     const automaticBudget = page.getByTestId("auto-budget-row").filter({ hasText: keyData.name });
-    await expect(automaticBudget).toContainText("Automatic");
+    // The model cell carries the one model name a wildcard limit shows; the
+    // automatic origin is not repeated as a badge next to it.
+    await expect(automaticBudget).toContainText("All Models");
+    await expect(automaticBudget).not.toContainText("Automatic");
     await expect(automaticBudget).toContainText("2 / 5 requests");
     await page.getByTestId("model-limits-search-input").fill("no-such-key");
     await expect(automaticBudget).toHaveCount(0);
     await page.getByTestId("model-limits-search-input").fill(keyData.name);
     await expect(automaticBudget).toBeVisible();
     await page.getByTestId("model-limits-search-input").fill("");
+    // Actions live behind the overflow menu, like a regular model limit: the
+    // delete item is not in the row until the menu opens, and Refresh fetches
+    // the provider usage on demand.
+    await expect(automaticBudget.getByTestId("auto-budget-delete-btn")).toHaveCount(0);
+    await automaticBudget.getByTestId(/auto-budget-button-actions/).click();
+    await automaticBudget.getByTestId("auto-budget-refresh-btn").click();
+    await expect(automaticBudget).toContainText("3 / 5 requests");
+    await automaticBudget.getByTestId(/auto-budget-button-actions/).click();
     await automaticBudget.getByTestId("auto-budget-delete-btn").click();
     await page.getByTestId("auto-budget-delete-confirm").click();
     await expect(automaticBudget).toHaveCount(0);
