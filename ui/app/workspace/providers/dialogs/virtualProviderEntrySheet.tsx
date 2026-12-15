@@ -112,7 +112,7 @@ export function VirtualProviderEntrySheet({ provider, kind, entryId, onClose }: 
 				onInteractOutside={(event) => event.preventDefault()}
 			>
 				<SheetHeader className="flex flex-col items-start py-4" headerClassName="mb-0 sticky -top-4 bg-card z-10 px-4 md:px-8">
-					<SheetTitle>{t(entryTitleKey(kind, entryId))}</SheetTitle>
+					<SheetTitle>{t(entryTitleKey(entryId))}</SheetTitle>
 				</SheetHeader>
 
 				<Form {...form}>
@@ -214,10 +214,7 @@ export function VirtualProviderEntrySheet({ provider, kind, entryId, onClose }: 
 	);
 }
 
-function entryTitleKey(kind: VirtualProviderEntryType, entryId: string | null) {
-	if (kind === "model") {
-		return entryId ? "virtualProviders.entrySheet.editModelTitle" : "virtualProviders.entrySheet.addModelTitle";
-	}
+function entryTitleKey(entryId: string | null) {
 	return entryId ? "virtualProviders.entrySheet.editGroupTitle" : "virtualProviders.entrySheet.addGroupTitle";
 }
 

@@ -402,7 +402,13 @@ func (h *VirtualProvidersHandler) refreshModels(ctx *fasthttp.RequestCtx) {
 	}
 	// The audit snapshot is a copy: the slot it came from is overwritten below.
 	before := *stored
-	provider, err := validateProvider(rotation.RefreshAutoProvider(*stored, h.catalogModels()))
+	refreshed := rotation.RefreshAutoProvider(*stored, h.catalogModels())
+	if len(refreshed.Entries) == 0 {
+		h.mu.Unlock()
+		ossHandlers.SendError(ctx, fasthttp.StatusBadRequest, fmt.Sprintf("no model is served by more than one provider under the same stripped name; the %q blueprint has nothing to propose", rotation.BlueprintAuto))
+		return
+	}
+	provider, err := validateProvider(refreshed)
 	if err != nil {
 		h.mu.Unlock()
 		sendInvalidProvider(ctx, err)

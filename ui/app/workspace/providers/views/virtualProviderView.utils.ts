@@ -44,10 +44,6 @@ export function entryLabel(entry: VirtualProviderEntry): string {
 	return `${entry.provider ?? ""}/${entry.model ?? ""}`;
 }
 
-export function groupMemberCount(entry: VirtualProviderEntry): number {
-	return entry.type === "group" ? (entry.members?.length ?? 0) : 0;
-}
-
 /** The requested names an entry answers through deployments: its own, plus each group member's. */
 export function deploymentCount(entry: VirtualProviderEntry): number {
 	const requested = new Set(Object.keys(entry.deployments ?? {}));
@@ -79,9 +75,14 @@ export function showWeightColumn(strategy: VirtualProviderStrategy): boolean {
 	return strategy === "weighted" || strategy === "weighted-round-robin";
 }
 
-/** Rows can be dragged only when the provider tries its entries in the listed order. */
+/** Rows can be dragged only when the strategy walks entries in listed order (ordered or fill-first), so the listed order decides which target serves first. */
 export function isEntryReorderable(strategy: VirtualProviderStrategy): boolean {
 	return strategy === "ordered" || strategy === "fill-first";
+}
+
+/** The upstream models configured behind a registered model name: a group's members, or the model entry itself. */
+export function configuredModelCount(entry: VirtualProviderEntry): number {
+	return entry.type === "group" ? (entry.members?.length ?? 0) : 1;
 }
 
 /** Every strategy the API accepts, in the order the pickers show them. */
@@ -271,15 +272,20 @@ export function buildEntryFromForm(id: string, kind: VirtualProviderEntryType, v
 	const deployments = rowsToDeployments(values.deployments);
 	const enabled = values.enabled === false ? { enabled: false } : {};
 	if (kind === "group") {
+		const groupName = values.name.trim();
 		return {
 			id,
 			type: "group",
 			...enabled,
-			name: values.name.trim(),
+			name: groupName,
 			weight: parseWeight(values.weight),
 			strategy: values.strategy,
 			members: values.members.map((member) => {
-				const memberDeployments = rowsToDeployments(member.deployments ?? []);
+				// A member without deployments of its own answers the registered
+				// group name with its model, as the auto blueprint builds them, so
+				// the name is exposed as a model of this provider.
+				const memberDeployments =
+					rowsToDeployments(member.deployments ?? []) ?? (groupName && member.model.trim() ? { [groupName]: member.model } : undefined);
 				return {
 					provider: member.provider,
 					model: member.model,
