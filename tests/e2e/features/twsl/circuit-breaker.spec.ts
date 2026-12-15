@@ -5,6 +5,8 @@ import { expect, test } from "../../core/fixtures/base.fixture";
 type CircuitBreakerSignal = { source: string; header_name?: string };
 type CircuitBreakerPolicy = {
 	name: string;
+	fallback_provider?: string;
+	fallback_model?: string;
 	condition: { operator: string; signals: CircuitBreakerSignal[] };
 };
 
@@ -83,5 +85,48 @@ test.describe("Circuit breaker", () => {
 
 		const saved = (await listPolicies(request)).find((policy) => policy.name === name);
 		expect(saved?.condition.signals.map((signal) => signal.header_name)).toEqual(["X-Second", "X-First"]);
+	});
+
+	test("accepts a policy with no fallback route for virtual provider advancement", async ({ page, request }) => {
+		const name = uniqueName("cb");
+		const created = await request.post("/api/circuit-breaker/policies", {
+			data: {
+				name,
+				enabled: true,
+				primary_provider: "openai",
+				primary_model: "gpt-4o",
+				primary_key_ids: [],
+				condition: {
+					operator: "OR",
+					signals: [{ source: "response_status", status_code: 429 }],
+				},
+				default_cooldown: "30s",
+			},
+		});
+		expect(created.status(), await created.text()).toBe(200);
+
+		const saved = (await listPolicies(request)).find((policy) => policy.name === name);
+		expect(saved?.fallback_provider ?? "").toBe("");
+		expect(saved?.fallback_model ?? "").toBe("");
+
+		await page.goto("/workspace/circuit-breaker");
+		await expect(page.getByTestId(`circuit-breaker-row-${name}`)).toContainText("—");
+
+		const partial = await request.post("/api/circuit-breaker/policies", {
+			data: {
+				name: uniqueName("cb"),
+				enabled: true,
+				primary_provider: "openai",
+				primary_model: "gpt-4o",
+				primary_key_ids: [],
+				fallback_provider: "openai",
+				condition: {
+					operator: "OR",
+					signals: [{ source: "response_status", status_code: 429 }],
+				},
+				default_cooldown: "30s",
+			},
+		});
+		expect(partial.status(), await partial.text()).toBe(400);
 	});
 });

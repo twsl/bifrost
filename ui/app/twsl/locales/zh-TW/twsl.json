@@ -105,6 +105,8 @@
 		"fallback": "備援路由",
 		"fallbackProvider": "備援提供者",
 		"fallbackModel": "備援模型",
+		"fallbackTogether": "同時設定備援提供者與備援模型，或將兩者留空",
+		"fallbackHelp": "將兩者留空，熔斷器開啟時虛擬提供者將前進到下一個目標。",
 		"providerRequired": "選擇提供者",
 		"modelRequired": "請輸入模型",
 		"keyIds": "主要金鑰 ID",

@@ -5,6 +5,8 @@ package circuitbreaker
 import (
 	"context"
 	"fmt"
+	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -163,8 +165,18 @@ func (p *Plugin) follow(ctx *schemas.BifrostContext, route *attemptRoute, snapsh
 	var visited map[routeKey]struct{}
 	changed := false
 	for depth := 0; depth < maxChainDepth; depth++ {
-		policy := findPolicy(snapshot, route.provider, route.model)
-		if policy == nil || !policy.Enabled || !p.circuitOpen(ctx, policy, keyID, now) {
+		var policy *types.CircuitBreakerPolicy
+		for _, candidate := range enabledPolicies(snapshot, route.provider, route.model) {
+			if p.circuitOpen(ctx, candidate, keyID, now) {
+				policy = candidate
+				break
+			}
+		}
+		// No open policy ends the walk. A fallbackless policy also ends it
+		// without rewriting the route: the attempt is refused in PreLLMHook
+		// with fallbacks allowed, so a virtual provider's next target (or the
+		// caller's own fallback) serves instead.
+		if policy == nil || policy.FallbackProvider == "" || policy.FallbackModel == "" {
 			return changed
 		}
 		if visited == nil {
@@ -205,7 +217,7 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 			schemas.AppendToContextList(ctx, schemas.BifrostContextKeyRoutingEnginesUsed, schemas.RoutingEngineCircuitBreaker)
 			ctx.AppendRoutingEngineLog(schemas.RoutingEngineCircuitBreaker, schemas.LogLevelInfo, message)
 			return req, &schemas.LLMPluginShortCircuit{Error: &schemas.BifrostError{
-				IsBifrostError: true, StatusCode: &status, Error: &schemas.ErrorField{Message: message},
+				IsBifrostError: true, StatusCode: &status, AllowFallbacks: schemas.Ptr(true), Error: &schemas.ErrorField{Message: message},
 			}}, nil
 		}
 	} else if p.latchedCircuitBlocksAttempt(ctx, route, time.Now()) {
@@ -231,18 +243,26 @@ func (p *Plugin) latchedCircuitBlocksAttempt(ctx *schemas.BifrostContext, route 
 	if snapshot == nil || len(snapshot.Policies) == 0 {
 		return false
 	}
-	policy := findPolicy(snapshot, route.provider, route.model)
-	if policy == nil || !policy.Enabled {
+	policies := enabledPolicies(snapshot, route.provider, route.model)
+	if len(policies) == 0 {
 		return false
 	}
-	if p.store.IsOpen(circuitKey(policy.Name, ""), now) {
-		return true
+	for _, policy := range policies {
+		if p.store.IsOpen(circuitKey(policy.Name, ""), now) {
+			return true
+		}
 	}
-	if len(policy.PrimaryKeyIDs) == 0 {
+	keyScoped := make([]*types.CircuitBreakerPolicy, 0, len(policies))
+	for _, policy := range policies {
+		if len(policy.PrimaryKeyIDs) > 0 {
+			keyScoped = append(keyScoped, policy)
+		}
+	}
+	if len(keyScoped) == 0 {
 		return false
 	}
 	if direct, ok := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); ok {
-		return direct.ID != "" && p.storedCircuitOpen(policy, direct.ID, now)
+		return direct.ID != "" && anyStoredCircuitOpen(p, keyScoped, direct.ID, now)
 	}
 	pinID, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyID).(string)
 	pinName, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyName).(string)
@@ -269,7 +289,7 @@ func (p *Plugin) latchedCircuitBlocksAttempt(ctx *schemas.BifrostContext, route 
 					continue
 				}
 				eligibleCount++
-				if p.storedCircuitOpen(policy, key.ID, now) {
+				if anyStoredCircuitOpen(p, keyScoped, key.ID, now) {
 					if filtered == nil {
 						filtered = make([]string, 0, eligibleCount-1)
 						for _, previous := range (*keys)[:i] {
@@ -304,7 +324,18 @@ func (p *Plugin) latchedCircuitBlocksAttempt(ctx *schemas.BifrostContext, route 
 			id = selectedKeyID(ctx)
 		}
 	}
-	return id != "" && p.storedCircuitOpen(policy, id, now)
+	return id != "" && anyStoredCircuitOpen(p, keyScoped, id, now)
+}
+
+// anyStoredCircuitOpen reports whether any of the policies holds back keyID
+// through a latched circuit.
+func anyStoredCircuitOpen(p *Plugin, policies []*types.CircuitBreakerPolicy, keyID string, now time.Time) bool {
+	for _, policy := range policies {
+		if p.storedCircuitOpen(policy, keyID, now) {
+			return true
+		}
+	}
+	return false
 }
 
 // rotationCircuitKey identifies an automatic cooldown independently of named policies.
@@ -320,24 +351,29 @@ func rotationKeyCircuitKey(provider, keyID string) string {
 }
 
 func (p *Plugin) rotationTargetCoolingDown(ctx *schemas.BifrostContext, route attemptRoute, now time.Time) bool {
-	var policy *types.CircuitBreakerPolicy
-	if snapshot := p.store.Snapshot(); snapshot != nil {
-		policy = findPolicy(snapshot, route.provider, route.model)
-		if policy != nil && !policy.Enabled {
-			policy = nil
-		}
-	}
-	if p.store.IsOpen(rotationCircuitKey(route, ""), now) ||
-		(policy != nil && len(policy.PrimaryKeyIDs) == 0 && p.circuitOpen(ctx, policy, "", now)) {
+	policies := enabledPolicies(p.store.Snapshot(), route.provider, route.model)
+	if p.store.IsOpen(rotationCircuitKey(route, ""), now) {
 		return true
+	}
+	for _, policy := range policies {
+		if len(policy.PrimaryKeyIDs) == 0 && p.circuitOpen(ctx, policy, "", now) {
+			return true
+		}
 	}
 	if _, direct := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); direct {
 		return false
 	}
 	cooling := func(id string) bool {
-		return p.store.IsOpen(rotationCircuitKey(route, id), now) ||
-			p.store.IsOpen(rotationKeyCircuitKey(route.provider, id), now) ||
-			(policy != nil && p.circuitOpen(ctx, policy, id, now))
+		if p.store.IsOpen(rotationCircuitKey(route, id), now) ||
+			p.store.IsOpen(rotationKeyCircuitKey(route.provider, id), now) {
+			return true
+		}
+		for _, policy := range policies {
+			if p.circuitOpen(ctx, policy, id, now) {
+				return true
+			}
+		}
+		return false
 	}
 	pin, _ := ctx.Value(schemas.BifrostContextKeyAPIKeyID).(string)
 	if pin = strings.TrimSpace(pin); pin != "" {
@@ -378,13 +414,8 @@ func (p *Plugin) rotationTargetCoolingDown(ctx *schemas.BifrostContext, route at
 func (p *Plugin) Limited(ctx *schemas.BifrostContext, provider schemas.ModelProvider, model, keyID string) rotation.LimitReason {
 	route := attemptRoute{provider: string(provider), model: model}
 	now := time.Now()
-	var policy *types.CircuitBreakerPolicy
-	if snapshot := p.store.Snapshot(); snapshot != nil {
-		if policy = findPolicy(snapshot, route.provider, model); policy != nil && !policy.Enabled {
-			policy = nil
-		}
-	}
-	if policy != nil {
+	policies := enabledPolicies(p.store.Snapshot(), route.provider, model)
+	for _, policy := range policies {
 		if reason := p.limitReason(ctx, policy, keyID); reason != "" {
 			return reason
 		}
@@ -396,8 +427,8 @@ func (p *Plugin) Limited(ctx *schemas.BifrostContext, provider schemas.ModelProv
 	// A route circuit holds back every key, and a key-scoped policy also has
 	// a route circuit once all its keys have tripped. Check both unconditionally:
 	// the stored state already narrows a key-scoped policy to the named keys.
-	if !open && policy != nil {
-		open = p.storedCircuitOpen(policy, keyID, now)
+	if !open {
+		open = anyStoredCircuitOpen(p, policies, keyID, now)
 	}
 	if open {
 		return rotation.LimitCooldown
@@ -405,7 +436,7 @@ func (p *Plugin) Limited(ctx *schemas.BifrostContext, provider schemas.ModelProv
 	return ""
 }
 
-func (p *Plugin) observeRotationCooldowns(ctx *schemas.BifrostContext, route attemptRoute) {
+func (p *Plugin) observeRotationCooldowns(ctx *schemas.BifrostContext, route attemptRoute, headers map[string]string) {
 	if _, direct := ctx.Value(schemas.BifrostContextKeyDirectKey).(schemas.Key); direct {
 		return
 	}
@@ -420,17 +451,45 @@ func (p *Plugin) observeRotationCooldowns(ctx *schemas.BifrostContext, route att
 			continue
 		}
 		switch attempt.FailureClass {
-		case schemas.FailureClassQuota, schemas.FailureClassRateLimit:
-			cooldown := defaultCooldown
-			if attempt.RetryAfter > 0 {
-				cooldown = time.Duration(attempt.RetryAfter) * time.Millisecond
-			}
+		case schemas.FailureClassQuota, schemas.FailureClassRateLimit, schemas.FailureClassTimeout:
+			cooldown := rotationRetryCooldown(attempt.RetryAfter)
 			p.store.Open(rotationCircuitKey(route, attempt.KeyID), cooldown, now)
 			if attempt.FailureClass.CoversAllModels() {
 				p.store.Open(rotationKeyCircuitKey(route.provider, attempt.KeyID), cooldown, now)
 			}
 		}
 	}
+	// A response can report an already-exhausted request or token window
+	// while still serving the request. Park the key whose response carried
+	// the headers until the latest such window resets, so the next request
+	// advances instead of being refused.
+	if reset, ok := exhaustedWindowReset(headers, now); ok {
+		keyID := ""
+		if len(attempts) > 0 {
+			keyID = attempts[len(attempts)-1].KeyID
+		}
+		cooldown := reset.Sub(now)
+		if cooldown > maxHeaderCooldown {
+			cooldown = maxHeaderCooldown
+		}
+		key := rotationCircuitKey(route, keyID)
+		if state, exists := p.store.circuits.Get(key); !exists || state == nil || !state.ExpiresAt.After(now.Add(cooldown)) {
+			p.store.Open(key, cooldown, now)
+		}
+	}
+}
+
+// rotationRetryCooldown converts a provider retry hint (milliseconds) into a
+// cooldown, clamped before the conversion so a huge hint cannot overflow the
+// duration or park the route for years.
+func rotationRetryCooldown(retryAfterMs int64) time.Duration {
+	if retryAfterMs <= 0 {
+		return defaultCooldown
+	}
+	if retryAfterMs >= int64(maxHeaderCooldown/time.Millisecond) {
+		return maxHeaderCooldown
+	}
+	return time.Duration(retryAfterMs) * time.Millisecond
 }
 
 // PostLLMHook evaluates provider response headers against the matched policy
@@ -451,19 +510,19 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 			return resp, bifrostErr, nil
 		}
 	}
-	if rotating {
-		p.observeRotationCooldowns(ctx, attempt)
-	}
-	if !hasPolicies {
-		return resp, bifrostErr, nil
-	}
-
 	headers, _ := ctx.Value(schemas.BifrostContextKeyProviderResponseHeaders).(map[string]string)
 	if len(headers) == 0 && resp != nil {
 		if fields := resp.GetExtraFields(); fields != nil {
 			headers = fields.ProviderResponseHeaders
 		}
 	}
+	if rotating {
+		p.observeRotationCooldowns(ctx, attempt, headers)
+	}
+	if !hasPolicies {
+		return resp, bifrostErr, nil
+	}
+
 	if rotating && bifrostErr != nil && len(headers) == 0 {
 		attempts, _ := ctx.Value(schemas.BifrostContextKeyAttemptTrail).([]schemas.KeyAttemptRecord)
 		if len(attempts) == 0 {
@@ -476,29 +535,29 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 	// what the model has been answering with.
 	p.store.RecordHeaders(attempt.provider, attempt.model, headers)
 
-	policy := findPolicy(snapshot, attempt.provider, attempt.model)
-	if policy == nil || !policy.Enabled {
-		return resp, bifrostErr, nil
-	}
-	if !conditionMatches(&policy.Condition, headers, responseStatus(resp, bifrostErr)) {
-		return resp, bifrostErr, nil
-	}
-	// A limit source is not latched: its own gate holds the circuit open until
-	// capacity returns. It only takes part in the latch when an AND condition
-	// needs it to be reached at the same time as the response signals.
-	if hasLimitSignal(&policy.Condition) && strings.EqualFold(strings.TrimSpace(policy.Condition.Operator), "AND") &&
-		p.limitReason(ctx, policy, selectedKeyID(ctx)) == "" {
-		return resp, bifrostErr, nil
-	}
-
 	now := time.Now()
-	cooldown := cooldownFor(policy, headers)
-	if len(policy.PrimaryKeyIDs) == 0 {
-		p.store.Open(circuitKey(policy.Name, ""), cooldown, now)
-		return resp, bifrostErr, nil
-	}
+	status := responseStatus(resp, bifrostErr)
 	keyID := selectedKeyID(ctx)
-	if keyID != "" && contains(policy.PrimaryKeyIDs, keyID) {
+	for _, policy := range enabledPolicies(snapshot, attempt.provider, attempt.model) {
+		if !conditionMatches(&policy.Condition, headers, status) {
+			continue
+		}
+		// A limit source is not latched: its own gate holds the circuit open until
+		// capacity returns. It only takes part in the latch when an AND condition
+		// needs it to be reached at the same time as the response signals.
+		if hasLimitSignal(&policy.Condition) && strings.EqualFold(strings.TrimSpace(policy.Condition.Operator), "AND") &&
+			p.limitReason(ctx, policy, keyID) == "" {
+			continue
+		}
+		cooldown := cooldownFor(policy, headers, now)
+		if len(policy.PrimaryKeyIDs) == 0 {
+			p.store.Open(circuitKey(policy.Name, ""), cooldown, now)
+			continue
+		}
+		// Signals from keys outside a key-scoped policy leave its circuits alone.
+		if keyID == "" || !contains(policy.PrimaryKeyIDs, keyID) {
+			continue
+		}
 		p.store.Open(circuitKey(policy.Name, keyID), cooldown, now)
 		allTripped := true
 		for _, id := range policy.PrimaryKeyIDs {
@@ -510,9 +569,7 @@ func (p *Plugin) PostLLMHook(ctx *schemas.BifrostContext, resp *schemas.BifrostR
 		if allTripped {
 			p.store.Open(circuitKey(policy.Name, ""), cooldown, now)
 		}
-		return resp, bifrostErr, nil
 	}
-	// Signals from keys outside a key-scoped policy leave its circuits alone.
 	return resp, bifrostErr, nil
 }
 
@@ -521,14 +578,21 @@ var (
 	_ rotation.Gate     = (*Plugin)(nil)
 )
 
-func findPolicy(snapshot *PolicySnapshot, provider, model string) *types.CircuitBreakerPolicy {
+// enabledPolicies lists every enabled policy configured for one
+// provider/model route, in stored order. A route may carry several policies
+// (one per signal family, for example), and each is evaluated on its own.
+func enabledPolicies(snapshot *PolicySnapshot, provider, model string) []*types.CircuitBreakerPolicy {
+	if snapshot == nil {
+		return nil
+	}
+	var out []*types.CircuitBreakerPolicy
 	for i := range snapshot.Policies {
 		policy := &snapshot.Policies[i]
-		if policy.PrimaryProvider == provider && policy.PrimaryModel == model {
-			return policy
+		if policy.Enabled && policy.PrimaryProvider == provider && policy.PrimaryModel == model {
+			out = append(out, policy)
 		}
 	}
-	return nil
+	return out
 }
 
 func selectedKeyID(ctx *schemas.BifrostContext) string {
@@ -757,20 +821,124 @@ func signalMatches(signal *types.CircuitBreakerSignal, headers map[string]string
 	}
 }
 
-// cooldownFor reads the optional header-driven cooldown (in milliseconds) and
-// falls back to the policy's default. A header hint is clamped to
-// maxHeaderCooldown before it becomes a duration, so a huge value can
-// neither overflow the multiplication nor park the route for years.
-func cooldownFor(policy *types.CircuitBreakerPolicy, headers map[string]string) time.Duration {
-	if policy.CooldownHeader != "" {
-		if value, ok := headerValue(headers, policy.CooldownHeader); ok {
-			if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 {
-				if ms >= int64(maxHeaderCooldown/time.Millisecond) {
-					return maxHeaderCooldown
-				}
-				return time.Duration(ms) * time.Millisecond
+// rateLimitWindowHeaders pairs each rate-limit family's remaining header with
+// its reset header, in the spellings providers answer with.
+var rateLimitWindowHeaders = []struct{ remaining, reset string }{
+	{"x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"},
+	{"x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens"},
+	{"x-ratelimit-remaining", "x-ratelimit-reset"},
+	{"anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-requests-reset"},
+	{"anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-tokens-reset"},
+}
+
+// clampHintCooldown bounds a provider hint, so a huge value can neither
+// overflow a duration conversion nor park the route for years.
+func clampHintCooldown(cooldown time.Duration) time.Duration {
+	if cooldown > maxHeaderCooldown {
+		return maxHeaderCooldown
+	}
+	return cooldown
+}
+
+// clampHintMs converts a millisecond hint to a cooldown, bounding the count
+// before the multiplication.
+func clampHintMs(ms float64) time.Duration {
+	if ms >= float64(maxHeaderCooldown/time.Millisecond) {
+		return maxHeaderCooldown
+	}
+	return time.Duration(ms * float64(time.Millisecond))
+}
+
+// parseResetTime reads a reset header value: Unix seconds, an RFC 3339 time,
+// or a duration such as "120ms" or "1m30s" anchored at now. A bare number is
+// Unix seconds, matching the usage-budget plugin's reading of the same
+// headers.
+func parseResetTime(value string, now time.Time) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds > 0 {
+		return time.Unix(seconds, 0).UTC(), true
+	}
+	if at, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return at.UTC(), true
+	}
+	if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+		return now.Add(duration).UTC(), true
+	}
+	return time.Time{}, false
+}
+
+// latestResetHeader returns the latest future reset among the rate-limit
+// reset headers present, when requireExhausted is false. With it set, only
+// windows reporting zero remaining count.
+func latestResetHeader(headers map[string]string, now time.Time, requireExhausted bool) (time.Time, bool) {
+	var latest time.Time
+	found := false
+	for _, family := range rateLimitWindowHeaders {
+		if requireExhausted {
+			remaining, ok := headerValue(headers, family.remaining)
+			if !ok {
+				continue
+			}
+			count, err := strconv.ParseFloat(strings.TrimSpace(remaining), 64)
+			if err != nil || count != 0 {
+				continue
 			}
 		}
+		value, ok := headerValue(headers, family.reset)
+		if !ok {
+			continue
+		}
+		at, parsed := parseResetTime(value, now)
+		if parsed && at.After(now) && at.After(latest) {
+			latest, found = at, true
+		}
+	}
+	return latest, found
+}
+
+// exhaustedWindowReset reports when the latest already-exhausted rate-limit
+// window in the headers refills.
+func exhaustedWindowReset(headers map[string]string, now time.Time) (time.Time, bool) {
+	return latestResetHeader(headers, now, true)
+}
+
+// cooldownFor reads the wait a provider asked for on this response: the
+// policy's named cooldown header (milliseconds, a Go duration, or an RFC 3339
+// reset time), then the common retry hints (retry-after-ms, Retry-After in seconds
+// or as an HTTP date), then the rate-limit window resets. It falls back to
+// the policy's default. Every hint is clamped to maxHeaderCooldown before it
+// becomes a duration.
+func cooldownFor(policy *types.CircuitBreakerPolicy, headers map[string]string, now time.Time) time.Duration {
+	if policy.CooldownHeader != "" {
+		if value, ok := headerValue(headers, policy.CooldownHeader); ok {
+			value = strings.TrimSpace(value)
+			if ms, err := strconv.ParseFloat(value, 64); err == nil && ms > 0 && !math.IsNaN(ms) && !math.IsInf(ms, 0) {
+				return clampHintMs(ms)
+			}
+			if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+				return clampHintCooldown(duration)
+			}
+			if at, parsed := parseResetTime(value, now); parsed && at.After(now) {
+				return clampHintCooldown(at.Sub(now))
+			}
+		}
+	}
+	if value, ok := headerValue(headers, "retry-after-ms"); ok {
+		if ms, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil && ms > 0 && !math.IsNaN(ms) && !math.IsInf(ms, 0) {
+			return clampHintMs(ms)
+		}
+	}
+	if value, ok := headerValue(headers, "Retry-After"); ok {
+		value = strings.TrimSpace(value)
+		if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 && !math.IsNaN(seconds) && !math.IsInf(seconds, 0) {
+			return clampHintMs(seconds * float64(time.Second/time.Millisecond))
+		}
+		if at, err := http.ParseTime(value); err == nil && at.After(now) {
+			return clampHintCooldown(at.Sub(now))
+		}
+	}
+	if at, ok := latestResetHeader(headers, now, false); ok {
+		return clampHintCooldown(at.Sub(now))
 	}
 	if policy.DefaultCooldown.Duration > 0 {
 		return policy.DefaultCooldown.Duration

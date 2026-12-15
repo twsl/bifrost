@@ -105,6 +105,8 @@
 		"fallback": "Route de repli",
 		"fallbackProvider": "Fournisseur de repli",
 		"fallbackModel": "Modèle de repli",
+		"fallbackTogether": "Définissez le fournisseur et le modèle de repli, ou laissez les deux vides",
+		"fallbackHelp": "Laissez les deux vides pour qu'un fournisseur virtuel passe à sa cible suivante pendant que le circuit est ouvert.",
 		"providerRequired": "Sélectionner un fournisseur",
 		"modelRequired": "Saisissez un modèle",
 		"keyIds": "ID des clés principales",

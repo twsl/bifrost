@@ -105,6 +105,8 @@
 		"fallback": "フォールバックルート",
 		"fallbackProvider": "フォールバックプロバイダー",
 		"fallbackModel": "フォールバックモデル",
+		"fallbackTogether": "フォールバックプロバイダとフォールバックモデルの両方を設定するか、両方を空にしてください",
+		"fallbackHelp": "両方を空にすると、サーキットが開いている間、仮想プロバイダが次のターゲットに進みます。",
 		"providerRequired": "プロバイダーを選択",
 		"modelRequired": "モデルを入力してください",
 		"keyIds": "プライマリーキー ID",

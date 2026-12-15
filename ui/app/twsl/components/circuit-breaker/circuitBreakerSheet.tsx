@@ -49,78 +49,84 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 
 	const schema = useMemo(
 		() =>
-			z.object({
-				name: z.string().trim().min(1, t("circuitBreaker.sheet.nameRequired")),
-				enabled: z.boolean(),
-				primary_provider: z.string().min(1, t("circuitBreaker.sheet.providerRequired")),
-				primary_model: z.string().min(1, t("circuitBreaker.sheet.modelRequired")),
-				fallback_provider: z.string().min(1, t("circuitBreaker.sheet.providerRequired")),
-				fallback_model: z.string().min(1, t("circuitBreaker.sheet.modelRequired")),
-				primary_key_ids: z.array(z.string()),
-				operator: z.enum(["OR", "AND"]),
-				signals: z
-					.array(
-						z
-							.object({
-								source: z.enum(["response_header", "response_status", "usage_budget_reached", "governance_limit_reached"]),
-								mode: z.enum(["exists", "equals", "contains"]),
-								header_name: z.string(),
-								match_value: z.string(),
-								status_mode: z.enum(["equals", "range"]),
-								status_code: z.string(),
-								status_min: z.string(),
-								status_max: z.string(),
-							})
-							.superRefine((signal, ctx) => {
-								const validStatus = (value: string) => {
-									const code = Number(value);
-									return value.trim() !== "" && Number.isInteger(code) && code >= 100 && code <= 599;
-								};
-								if (signal.source === "usage_budget_reached" || signal.source === "governance_limit_reached") {
-									return;
-								}
-								if (signal.source === "response_status") {
-									if (signal.status_mode === "equals") {
-										if (!validStatus(signal.status_code)) {
-											ctx.addIssue({ code: "custom", path: ["status_code"], message: t("circuitBreaker.sheet.statusCodeRequired") });
+			z
+				.object({
+					name: z.string().trim().min(1, t("circuitBreaker.sheet.nameRequired")),
+					enabled: z.boolean(),
+					primary_provider: z.string().min(1, t("circuitBreaker.sheet.providerRequired")),
+					primary_model: z.string().min(1, t("circuitBreaker.sheet.modelRequired")),
+					fallback_provider: z.string(),
+					fallback_model: z.string(),
+					primary_key_ids: z.array(z.string()),
+					operator: z.enum(["OR", "AND"]),
+					signals: z
+						.array(
+							z
+								.object({
+									source: z.enum(["response_header", "response_status", "usage_budget_reached", "governance_limit_reached"]),
+									mode: z.enum(["exists", "equals", "contains"]),
+									header_name: z.string(),
+									match_value: z.string(),
+									status_mode: z.enum(["equals", "range"]),
+									status_code: z.string(),
+									status_min: z.string(),
+									status_max: z.string(),
+								})
+								.superRefine((signal, ctx) => {
+									const validStatus = (value: string) => {
+										const code = Number(value);
+										return value.trim() !== "" && Number.isInteger(code) && code >= 100 && code <= 599;
+									};
+									if (signal.source === "usage_budget_reached" || signal.source === "governance_limit_reached") {
+										return;
+									}
+									if (signal.source === "response_status") {
+										if (signal.status_mode === "equals") {
+											if (!validStatus(signal.status_code)) {
+												ctx.addIssue({ code: "custom", path: ["status_code"], message: t("circuitBreaker.sheet.statusCodeRequired") });
+											}
+											return;
+										}
+										const min = signal.status_min.trim();
+										const max = signal.status_max.trim();
+										if (!min && !max) {
+											ctx.addIssue({ code: "custom", path: ["status_min"], message: t("circuitBreaker.sheet.statusRangeRequired") });
+										}
+										if (min && !validStatus(min)) {
+											ctx.addIssue({ code: "custom", path: ["status_min"], message: t("circuitBreaker.sheet.statusCodeRequired") });
+										}
+										if (max && !validStatus(max)) {
+											ctx.addIssue({ code: "custom", path: ["status_max"], message: t("circuitBreaker.sheet.statusCodeRequired") });
+										}
+										if (min && max && Number(min) > Number(max)) {
+											ctx.addIssue({ code: "custom", path: ["status_max"], message: t("circuitBreaker.sheet.statusRangeInvalid") });
 										}
 										return;
 									}
-									const min = signal.status_min.trim();
-									const max = signal.status_max.trim();
-									if (!min && !max) {
-										ctx.addIssue({ code: "custom", path: ["status_min"], message: t("circuitBreaker.sheet.statusRangeRequired") });
+									if (!signal.header_name.trim()) {
+										ctx.addIssue({ code: "custom", path: ["header_name"], message: t("circuitBreaker.sheet.headerNameRequired") });
 									}
-									if (min && !validStatus(min)) {
-										ctx.addIssue({ code: "custom", path: ["status_min"], message: t("circuitBreaker.sheet.statusCodeRequired") });
+									if (signal.mode !== "exists" && !signal.match_value.trim()) {
+										ctx.addIssue({
+											code: "custom",
+											path: ["match_value"],
+											message: t("circuitBreaker.sheet.matchValueRequired"),
+										});
 									}
-									if (max && !validStatus(max)) {
-										ctx.addIssue({ code: "custom", path: ["status_max"], message: t("circuitBreaker.sheet.statusCodeRequired") });
-									}
-									if (min && max && Number(min) > Number(max)) {
-										ctx.addIssue({ code: "custom", path: ["status_max"], message: t("circuitBreaker.sheet.statusRangeInvalid") });
-									}
-									return;
-								}
-								if (!signal.header_name.trim()) {
-									ctx.addIssue({ code: "custom", path: ["header_name"], message: t("circuitBreaker.sheet.headerNameRequired") });
-								}
-								if (signal.mode !== "exists" && !signal.match_value.trim()) {
-									ctx.addIssue({
-										code: "custom",
-										path: ["match_value"],
-										message: t("circuitBreaker.sheet.matchValueRequired"),
-									});
-								}
-							}),
-					)
-					.min(1, t("circuitBreaker.sheet.signalRequired")),
-				default_cooldown: z
-					.string()
-					.trim()
-					.regex(/^(\d+(ns|us|µs|ms|s|m|h))+$/, t("circuitBreaker.sheet.cooldownInvalid")),
-				cooldown_header: z.string(),
-			}),
+								}),
+						)
+						.min(1, t("circuitBreaker.sheet.signalRequired")),
+					default_cooldown: z
+						.string()
+						.trim()
+						.regex(/^(\d+(ns|us|µs|ms|s|m|h))+$/, t("circuitBreaker.sheet.cooldownInvalid")),
+					cooldown_header: z.string(),
+				})
+				.superRefine((data, ctx) => {
+					if ((data.fallback_provider.trim() === "") !== (data.fallback_model.trim() === "")) {
+						ctx.addIssue({ code: "custom", path: ["fallback_model"], message: t("circuitBreaker.sheet.fallbackTogether") });
+					}
+				}),
 		[t],
 	);
 
@@ -303,6 +309,10 @@ function CircuitBreakerSheetWithStore({ store, open, policy, onClose }: CircuitB
 
 						<div className="space-y-3 rounded-md border p-4">
 							<h3 className="text-sm font-medium">{t("circuitBreaker.sheet.fallback")}</h3>
+							<p className="text-muted-foreground text-xs">{t("circuitBreaker.sheet.fallbackHelp")}</p>
+							{(errors.fallback_provider || errors.fallback_model) && (
+								<p className="text-destructive text-sm">{errors.fallback_model?.message ?? errors.fallback_provider?.message}</p>
+							)}
 							<div className="space-y-2">
 								<Label htmlFor="circuit-breaker-fallback-provider">{t("circuitBreaker.sheet.fallbackProvider")}</Label>
 								<Controller

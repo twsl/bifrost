@@ -105,6 +105,8 @@
 		"fallback": "Fallback route",
 		"fallbackProvider": "Fallback provider",
 		"fallbackModel": "Fallback model",
+		"fallbackTogether": "Set both the fallback provider and model, or leave both empty",
+		"fallbackHelp": "Leave both empty to let a virtual provider advance to its next target while the circuit is open.",
 		"providerRequired": "Select a provider",
 		"modelRequired": "Enter a model",
 		"keyIds": "Primary key IDs",

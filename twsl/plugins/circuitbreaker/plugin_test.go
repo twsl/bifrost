@@ -3,6 +3,7 @@ package circuitbreaker
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -381,13 +382,55 @@ func TestCooldownForClampsHeaderCooldown(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cooldownFor(&policy, map[string]string{"retry-after-ms": tc.header}); got != tc.want {
+			if got := cooldownFor(&policy, map[string]string{"retry-after-ms": tc.header}, time.Now()); got != tc.want {
 				t.Fatalf("cooldownFor(%q) = %v, want %v", tc.header, got, tc.want)
 			}
 		})
 	}
-	if got := cooldownFor(&policy, nil); got != time.Minute {
+	if got := cooldownFor(&policy, nil, time.Now()); got != time.Minute {
 		t.Fatalf("a missing header should use the policy default, got %v", got)
+	}
+}
+
+// TestCooldownForUsesRetryAndResetHints pins the cooldown a policy takes from
+// the hints providers actually send: a named header carrying a duration or a
+// reset time, Retry-After in seconds or as a date, and rate-limit resets.
+func TestCooldownForUsesRetryAndResetHints(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	policy := testPolicy()
+	policy.DefaultCooldown = types.CircuitBreakerDuration{Duration: time.Minute}
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    time.Duration
+	}{
+		{"retry-after-ms without a named header", map[string]string{"Retry-After-Ms": "5000"}, 5 * time.Second},
+		{"retry-after in seconds", map[string]string{"retry-after": "120"}, 2 * time.Minute},
+		{"retry-after as a date", map[string]string{"Retry-After": now.Add(90 * time.Second).Format(http.TimeFormat)}, 90 * time.Second},
+		{"request window reset as unix seconds", map[string]string{"x-ratelimit-reset-requests": fmt.Sprint(now.Add(3 * time.Minute).Unix())}, 3 * time.Minute},
+		{"anthropic token reset as rfc3339", map[string]string{"anthropic-ratelimit-tokens-reset": now.Add(4 * time.Minute).Format(time.RFC3339)}, 4 * time.Minute},
+		{"latest of several resets wins", map[string]string{
+			"x-ratelimit-reset-requests": fmt.Sprint(now.Add(time.Minute).Unix()),
+			"x-ratelimit-reset-tokens":   fmt.Sprint(now.Add(2 * time.Minute).Unix()),
+		}, 2 * time.Minute},
+		{"a reset already past falls back to the default", map[string]string{"x-ratelimit-reset": fmt.Sprint(now.Add(-time.Minute).Unix())}, time.Minute},
+		{"a huge retry hint is clamped", map[string]string{"retry-after-ms": "999999999999"}, maxHeaderCooldown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cooldownFor(&policy, tc.headers, now); got != tc.want {
+				t.Fatalf("cooldownFor = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	policy.CooldownHeader = "x-wait"
+	if got := cooldownFor(&policy, map[string]string{"x-wait": "90s"}, now); got != 90*time.Second {
+		t.Fatalf("a duration in the named header = %v, want 90s", got)
+	}
+	if got := cooldownFor(&policy, map[string]string{"x-wait": now.Add(45 * time.Second).Format(time.RFC3339)}, now); got != 45*time.Second {
+		t.Fatalf("a reset time in the named header = %v, want 45s", got)
 	}
 }
 
@@ -909,5 +952,142 @@ func TestBudgetLimitIgnoresIneligibleKeys(t *testing.T) {
 	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
 	if got := plugin.Limited(ctx, "azure", "gpt-4o-ptu", ""); got != rotation.LimitUsageBudget {
 		t.Fatalf("Limited = %q, want the eligible key's spent budget", got)
+	}
+}
+
+// TestSecondPolicyForSameRouteTrips ensures every policy configured for one
+// provider/model route is evaluated, not only the first one stored.
+func TestSecondPolicyForSameRouteTrips(t *testing.T) {
+	first := testPolicy()
+	second := testPolicy()
+	second.Name = "azure-429"
+	second.Condition = types.CircuitBreakerCondition{
+		Operator: "OR",
+		Signals:  []types.CircuitBreakerSignal{{Source: types.CircuitBreakerSourceStatus, StatusCode: 429}},
+	}
+	plugin, store := newTestPlugin(t, first, second)
+
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	ctx.SetValue(attemptRouteKey, attemptRoute{provider: "azure", model: "gpt-4o-ptu"})
+	if _, _, err := plugin.PostLLMHook(ctx, nil, &schemas.BifrostError{StatusCode: schemas.Ptr(429)}); err != nil {
+		t.Fatalf("PostLLMHook: %v", err)
+	}
+	if !store.IsOpen(circuitKey(second.Name, ""), time.Now()) {
+		t.Fatal("the second policy for the route should open on its 429 signal")
+	}
+	if store.IsOpen(circuitKey(first.Name, ""), time.Now()) {
+		t.Fatal("the first policy's header signal did not match, so its circuit should stay closed")
+	}
+	if got := plugin.Limited(ctx, "azure", "gpt-4o-ptu", ""); got != rotation.LimitCooldown {
+		t.Fatalf("Limited = %q, want cooldown from the second policy", got)
+	}
+}
+
+// TestFallbacklessPolicyLeavesTheRouteAndLetsFallbacksAdvance covers a policy
+// configured per model for a virtual provider: it names no fallback of its
+// own, so an open circuit must not rewrite the request to an empty route. The
+// attempt is refused with fallbacks allowed instead, and a virtual provider
+// skips the member through Limited.
+func TestFallbacklessPolicyLeavesTheRouteAndLetsFallbacksAdvance(t *testing.T) {
+	policy := testPolicy()
+	policy.FallbackProvider = ""
+	policy.FallbackModel = ""
+	plugin, store := newTestPlugin(t, policy)
+	store.Open(circuitKey(policy.Name, ""), time.Minute, time.Now())
+
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{
+		Provider: "azure",
+		Model:    "gpt-4o-ptu",
+	}}
+	if err := plugin.PreRequestHook(ctx, req); err != nil {
+		t.Fatalf("PreRequestHook: %v", err)
+	}
+	if req.ChatRequest.Provider != "azure" || req.ChatRequest.Model != "gpt-4o-ptu" {
+		t.Fatalf("a fallbackless policy rewrote the route to %s/%s", req.ChatRequest.Provider, req.ChatRequest.Model)
+	}
+	if _, short, err := plugin.PreLLMHook(ctx, req); err != nil || short == nil || short.Error == nil {
+		t.Fatalf("the open circuit should refuse the attempt: short=%v err=%v", short, err)
+	} else if short.Error.AllowFallbacks == nil || !*short.Error.AllowFallbacks {
+		t.Fatalf("the refusal should allow core fallbacks: %+v", short.Error)
+	}
+	if got := plugin.Limited(ctx, "azure", "gpt-4o-ptu", ""); got != rotation.LimitCooldown {
+		t.Fatalf("Limited = %q, want cooldown so a virtual provider advances", got)
+	}
+}
+
+// TestRotationTimeoutCoolsTheKey ensures a timed-out rotation attempt parks
+// its key on that route, so the next request advances instead of paying the
+// same timeout again.
+func TestRotationTimeoutCoolsTheKey(t *testing.T) {
+	plugin, store := newTestPlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	ctx.SetValue(attemptRouteKey, attemptRoute{provider: "azure", model: "gpt-4o"})
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{
+		{KeyID: "slow", FailureClass: schemas.FailureClassTimeout, FailReason: new("request_timed_out")},
+		{KeyID: "healthy"},
+	})
+	plugin.PostLLMHook(ctx, &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{}}, nil)
+
+	route := attemptRoute{provider: "azure", model: "gpt-4o"}
+	if state := store.State()[rotationCircuitKey(route, "slow")]; state.Cooldown != int64(defaultCooldown) {
+		t.Fatalf("timeout cooldown = %+v, want the default %v", state, defaultCooldown)
+	}
+	if got := plugin.Limited(ctx, "azure", "gpt-4o", "slow"); got != rotation.LimitCooldown {
+		t.Fatalf("Limited(slow) = %q, want cooldown", got)
+	}
+	if got := plugin.Limited(ctx, "azure", "gpt-4o", "healthy"); got != "" {
+		t.Fatalf("Limited(healthy) = %q, want no limit", got)
+	}
+}
+
+// TestRotationRetryAfterIsClamped ensures a huge provider retry hint cannot
+// overflow the cooldown into the past.
+func TestRotationRetryAfterIsClamped(t *testing.T) {
+	plugin, store := newTestPlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	ctx.SetValue(attemptRouteKey, attemptRoute{provider: "azure", model: "gpt-4o"})
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{
+		{KeyID: "limited", FailureClass: schemas.FailureClassRateLimit, RetryAfter: 9223372036854775807, FailReason: new("rate limited")},
+		{KeyID: "healthy"},
+	})
+	plugin.PostLLMHook(ctx, &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{}}, nil)
+
+	route := attemptRoute{provider: "azure", model: "gpt-4o"}
+	if state := store.State()[rotationCircuitKey(route, "limited")]; state.Cooldown != int64(maxHeaderCooldown) {
+		t.Fatalf("cooldown = %+v, want the %v clamp", state, maxHeaderCooldown)
+	}
+}
+
+// TestRotationSuccessWindowParksTheKeyUntilReset ensures a successful response
+// whose request window already reports zero remaining parks the served key
+// until the window's reset, so a virtual provider advances before the next
+// request is refused.
+func TestRotationSuccessWindowParksTheKeyUntilReset(t *testing.T) {
+	plugin, store := newTestPlugin(t)
+	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
+	ctx.SetValue(schemas.BifrostContextKeyRoutingTargetRotation, true)
+	ctx.SetValue(attemptRouteKey, attemptRoute{provider: "azure", model: "gpt-4o"})
+	reset := time.Now().Add(5 * time.Minute).Truncate(time.Second)
+	ctx.SetValue(schemas.BifrostContextKeyProviderResponseHeaders, map[string]string{
+		"x-ratelimit-limit-requests":     "100",
+		"x-ratelimit-remaining-requests": "0",
+		"x-ratelimit-reset-requests":     fmt.Sprint(reset.Unix()),
+	})
+	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{KeyID: "served"}})
+	plugin.PostLLMHook(ctx, &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{}}, nil)
+
+	route := attemptRoute{provider: "azure", model: "gpt-4o"}
+	state, ok := store.State()[rotationCircuitKey(route, "served")]
+	if !ok {
+		t.Fatal("a zero-remaining success window should park the served key")
+	}
+	if state.ExpiresAt.Before(time.Now().Add(4*time.Minute)) || state.ExpiresAt.After(reset.Add(time.Second)) {
+		t.Fatalf("parked until %v, want the window reset %v", state.ExpiresAt, reset)
+	}
+	if got := plugin.Limited(ctx, "azure", "gpt-4o", "served"); got != rotation.LimitCooldown {
+		t.Fatalf("Limited(served) = %q, want cooldown until the reset", got)
 	}
 }

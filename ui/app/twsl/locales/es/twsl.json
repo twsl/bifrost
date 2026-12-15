@@ -105,6 +105,8 @@
 		"fallback": "Ruta de respaldo",
 		"fallbackProvider": "Proveedor de respaldo",
 		"fallbackModel": "Modelo de respaldo",
+		"fallbackTogether": "Establece el proveedor y el modelo de respaldo, o deja ambos vacíos",
+		"fallbackHelp": "Deja ambos vacíos para que un proveedor virtual avance a su siguiente destino mientras el circuit breaker está abierto.",
 		"providerRequired": "Selecciona un proveedor",
 		"modelRequired": "Introduce un modelo",
 		"keyIds": "IDs de claves principales",
