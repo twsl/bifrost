@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/maximhq/bifrost/core/schemas"
+	"github.com/tidwall/gjson"
 )
 
 func mustParseTime(t *testing.T, value string) time.Time {
@@ -236,6 +238,137 @@ func TestPerplexityRequiresCookie(t *testing.T) {
 	}
 }
 
+func TestCopilotFetch(t *testing.T) {
+	resetAt, err := time.Parse(time.RFC3339, "2027-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatResetAt, err := time.Parse(time.RFC3339, "2027-02-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, token := range []string{"github_pat_test-token", "gho_test-token"} {
+		t.Run(token[:6], func(t *testing.T) {
+			server := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/copilot_internal/user" {
+					t.Errorf("path = %q, want /copilot_internal/user", r.URL.Path)
+				}
+				if got := r.Header.Get("Authorization"); got != "token "+token {
+					t.Errorf("Authorization = %q, want %q", got, "token "+token)
+				}
+				if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
+					t.Errorf("Accept = %q, want application/vnd.github+json", got)
+				}
+				_, _ = w.Write([]byte(`{"login":"octocat","copilot_plan":"individual","quota_reset_date":"2027-01-01","quota_snapshots":{"completions":{"entitlement":2000,"remaining":0,"percent_remaining":0,"quota_id":"completions","unlimited":false},"chat":{"entitlement":50,"remaining":50,"percent_remaining":100,"quota_id":"chat","quota_reset_date":"2027-02-01","unlimited":false},"premium_interactions":{"entitlement":300,"remaining":250,"percent_remaining":83.33,"quota_id":"premium_interactions","unlimited":false}}}`))
+			})
+
+			snapshot, err := (&copilotSource{}).Fetch(context.Background(), Config{
+				Provider: schemas.GithubCopilot,
+				BaseURL:  server.URL,
+			}, schemas.Key{Value: schemas.SecretVar{Val: token}})
+			if err != nil {
+				t.Fatalf("Fetch() error: %v", err)
+			}
+			if snapshot.Source != "copilot" || snapshot.Provider != schemas.GithubCopilot {
+				t.Errorf("snapshot provider/source = %q/%q", snapshot.Provider, snapshot.Source)
+			}
+			// The exhausted inline-completions quota is not a window: Bifrost
+			// never serves it, so it must not retire the key.
+			checkWindows(t, snapshot.Windows, []expectedWindow{
+				{name: "premium_interactions", used: 50, limit: 300, unit: "requests", status: "ok", resetAt: resetAt},
+				{name: "chat", used: 0, limit: 50, unit: "requests", status: "ok", resetAt: chatResetAt},
+			}, time.Now())
+		})
+	}
+}
+
+func TestCopilotFetchUnlimitedAndPercentOnly(t *testing.T) {
+	server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"quota_snapshots":{"premium_interactions":{"entitlement":0,"remaining":0,"percent_remaining":100,"quota_id":"premium_interactions","unlimited":true},"credits":{"percent_remaining":25,"quota_id":"ai_credits","unlimited":false}}}`))
+	})
+
+	snapshot, err := (&copilotSource{}).Fetch(context.Background(), Config{
+		Provider: schemas.GithubCopilot,
+		BaseURL:  server.URL,
+	}, schemas.Key{Value: schemas.SecretVar{Val: "github_pat_test-token"}})
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	checkWindows(t, snapshot.Windows, []expectedWindow{
+		{name: "premium_interactions", used: 0, limit: 0, unit: "requests", status: "ok"},
+		{name: "ai_credits", used: 75, limit: 100, unit: "percent", status: "ok"},
+	}, time.Now())
+	if exhausted(&reading{counters: &counters{}, snapshot: snapshot}, time.Now()) {
+		t.Fatal("an unlimited quota must never exhaust the key")
+	}
+}
+
+func TestCopilotParseDedupsSharedQuotaAndExhaustsAtZeroRemaining(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	root := gjson.Parse(`{"quota_reset_date":"2027-01-01","quota_snapshots":{"chat":{"entitlement":300,"remaining":0,"quota_id":"premium_interactions","unlimited":false},"premium_interactions":{"entitlement":300,"remaining":0,"quota_id":"premium_interactions","unlimited":false}}}`)
+	windows := parseCopilotWindows(root, now)
+	if len(windows) != 1 || windows[0].Name != "premium_interactions" {
+		t.Fatalf("windows = %+v, want one deduplicated premium_interactions window", windows)
+	}
+	r := &reading{counters: &counters{}, snapshot: &Snapshot{Source: "copilot", Windows: windows}}
+	if !exhausted(r, now) {
+		t.Fatal("a quota with nothing remaining must exhaust the key until its reset")
+	}
+	if exhausted(r, now.AddDate(2, 0, 0)) {
+		t.Fatal("the quota must stop exhausting the key after its reset date")
+	}
+}
+
+func TestCopilotFetchRejectsTokensOtherThanGitHubTokens(t *testing.T) {
+	tests := []struct{ name, token, want string }{
+		{name: "no token", token: "", want: "requires a GitHub token"},
+		{name: "classic PAT", token: "ghp_classic", want: "classic personal access tokens"},
+		{name: "app installation token", token: "ghs_app", want: "classic personal access tokens"},
+		{name: "pre-minted copilot token", token: "tid=abc;exp=123", want: "pre-minted Copilot API token"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				_, _ = w.Write([]byte(`{}`))
+			})
+			_, err := (&copilotSource{}).Fetch(context.Background(), Config{
+				Provider: schemas.GithubCopilot,
+				BaseURL:  server.URL,
+			}, schemas.Key{Value: schemas.SecretVar{Val: test.token}})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Fetch() error = %v, want it to contain %q", err, test.want)
+			}
+			if hits.Load() != 0 {
+				t.Fatal("Fetch() called the seat endpoint with an unusable token")
+			}
+		})
+	}
+}
+
+func TestCopilotFetchNoUsableQuota(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{name: "no snapshots", body: `{}`, want: "no quota_snapshots"},
+		{name: "empty snapshot", body: `{"quota_snapshots":{"chat":{}}}`, want: "no usable quota"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(test.body))
+			})
+			_, err := (&copilotSource{}).Fetch(context.Background(), Config{
+				Provider: schemas.GithubCopilot,
+				BaseURL:  server.URL,
+			}, schemas.Key{Value: schemas.SecretVar{Val: "github_pat_test-token"}})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Fetch() error = %v, want it to contain %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestGenericFetch(t *testing.T) {
 	start := time.Now()
 	resetAt := start.Add(2 * time.Hour).UTC().Format(time.RFC3339)
@@ -348,6 +481,8 @@ func TestNewSourceSelection(t *testing.T) {
 		{name: "opencode-zen inferred", config: Config{Provider: schemas.OpencodeZen}, want: "opencode"},
 		{name: "deepseek inferred", config: Config{Provider: schemas.DeepSeek}, want: "deepseek"},
 		{name: "perplexity inferred", config: Config{Provider: schemas.Perplexity}, want: "perplexity"},
+		{name: "copilot inferred", config: Config{Provider: schemas.GithubCopilot}, want: "copilot"},
+		{name: "copilot alias", config: Config{Source: "github-copilot"}, want: "copilot"},
 		{name: "other provider defaults to generic", config: Config{Provider: schemas.OpenAI}, want: "generic"},
 		{name: "explicit source wins", config: Config{Provider: schemas.OpenAI, Source: "opencode"}, want: "opencode"},
 		{name: "explicit generic", config: Config{Source: "generic"}, want: "generic"},

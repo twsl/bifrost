@@ -354,6 +354,21 @@ func TestUsageBudgetPreviewNewKeyFollowsProvider(t *testing.T) {
 	}
 }
 
+func TestUsageBudgetCopilotIsSupportedAndAvailable(t *testing.T) {
+	p := testUsagePlugin(t)
+	status := p.Preview("new", schemas.GithubCopilot)
+	if !status.Supported || !status.Available || status.Source != "copilot" {
+		t.Fatalf("copilot should preview as a supported, available source: %+v", status)
+	}
+	if got := p.ProviderStatus(schemas.GithubCopilot); !got.Supported || !got.Available {
+		t.Fatalf("copilot provider status = %+v, want supported and available", got)
+	}
+	p.SetProviderPreference(string(schemas.GithubCopilot), true)
+	if status := p.Preview("new", schemas.GithubCopilot); !status.ProviderEnabled || !status.Enabled {
+		t.Fatalf("copilot should preview on once its provider switch is on: %+v", status)
+	}
+}
+
 func TestUsageBudgetDefaultsOnOnlyForPresentAvailableProviders(t *testing.T) {
 	p := testMultiProviderPlugin(t)
 	p.settings.Put(PluginName, Settings{})
