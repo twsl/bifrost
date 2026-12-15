@@ -38,12 +38,9 @@ import {
 	deploymentCount,
 	deploymentsTitle,
 	entryLabel,
-	groupMemberCount,
 	isEntryReorderable,
 	removeEntry,
 	reorderEntries,
-	showWeightColumn,
-	strategyLabelKey,
 } from "./virtualProviderView.utils";
 
 /** The entry sheet to show: adding a new entry of a kind, or editing one. Null when closed. */
@@ -81,7 +78,6 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 
 	const entries = draft ?? provider.entries ?? [];
 	const reorderable = isEntryReorderable(provider.strategy) && canUpdate;
-	const showWeight = showWeightColumn(provider.strategy);
 
 	const saveEntries = async (next: VirtualProviderEntry[]) => {
 		try {
@@ -142,7 +138,6 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 						<EntryRowCells
 							entry={entry}
 							limit={limitOf(entry)}
-							showWeight={showWeight}
 							handleRef={handleRef}
 							canUpdate={canUpdate}
 							canDelete={canDelete}
@@ -158,7 +153,6 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 				<EntryRowCells
 					entry={entry}
 					limit={limitOf(entry)}
-					showWeight={showWeight}
 					handleRef={null}
 					canUpdate={canUpdate}
 					canDelete={canDelete}
@@ -173,18 +167,7 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 		<div className="flex w-full flex-col gap-2">
 			<CardHeader className="mb-4 px-0">
 				<CardTitle className="flex flex-col items-stretch gap-3 md:flex-row md:items-center md:justify-between">
-					<div className="flex items-center gap-2">
-						<Waypoints className="h-4 w-4" />
-						<span data-testid="virtual-provider-name">{provider.name}</span>
-						<Badge variant="secondary" data-testid="virtual-provider-strategy-badge">
-							{t(strategyLabelKey(provider.strategy))}
-						</Badge>
-						{provider.blueprint === "auto" && (
-							<Badge variant="outline" data-testid="virtual-provider-blueprint-badge">
-								{t("virtualProviders.blueprintAuto")}
-							</Badge>
-						)}
-					</div>
+					<div className="flex items-center gap-2">{t("providers.configuredEntities", { entities: t("providers.entityModels") })}</div>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -201,35 +184,38 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 							</TooltipTrigger>
 							<TooltipContent>{t("virtualProviders.settingsAria")}</TooltipContent>
 						</Tooltip>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									disabled={!canUpdate}
+									data-testid="virtual-provider-add-btn"
+									aria-label={t("providers.addEntity", { entity: t("providers.entityModelCap") })}
+									className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
+								>
+									<PlusIcon className="h-4 w-4" />
+									<span className="hidden @3xl/card-header:inline">
+										{t("providers.addEntity", { entity: t("providers.entityModelCap") })}
+									</span>
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent
+								align="end"
+								onCloseAutoFocus={(event) => {
+									if (entrySheet) event.preventDefault();
+								}}
+							>
+								<DropdownMenuItem onSelect={() => openEntrySheet("model", null)} data-testid="virtual-provider-add-model">
+									{t("virtualProviders.addModel")}
+								</DropdownMenuItem>
+								<DropdownMenuItem onSelect={() => openEntrySheet("group", null)} data-testid="virtual-provider-add-group">
+									{t("virtualProviders.addGroup")}
+								</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
 					</div>
 				</CardTitle>
 			</CardHeader>
 			<div className="flex flex-col gap-4">
-				<div className="flex items-center justify-between gap-2">
-					<div className="text-sm font-medium">{t("virtualProviders.entries")}</div>
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button variant="outline" size="sm" disabled={!canUpdate} data-testid="virtual-provider-add-btn">
-								<PlusIcon className="h-4 w-4" />
-								{t("virtualProviders.add")}
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent
-							align="end"
-							onCloseAutoFocus={(event) => {
-								if (entrySheet) event.preventDefault();
-							}}
-						>
-							<DropdownMenuItem onSelect={() => openEntrySheet("model", null)} data-testid="virtual-provider-add-model">
-								{t("virtualProviders.addModel")}
-							</DropdownMenuItem>
-							<DropdownMenuItem onSelect={() => openEntrySheet("group", null)} data-testid="virtual-provider-add-group">
-								{t("virtualProviders.addGroup")}
-							</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-				</div>
-
 				{entries.length === 0 ? (
 					<div
 						className="flex flex-col items-center justify-center gap-2 rounded-sm border border-dashed px-4 py-8 text-center"
@@ -247,21 +233,27 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 						}}
 						onDragEnd={(event) => void handleDragEnd(event.canceled)}
 					>
-						<Table data-testid="virtual-provider-entries-table" containerClassName="max-h-[60vh] overflow-auto rounded-sm border">
-							<TableHeader>
-								<TableRow>
-									{reorderable && (
-										<TableHead className="bg-muted sticky top-0 z-10 w-8" aria-label={t("virtualProviders.dragHandleAria")} />
-									)}
-									<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.type")}</TableHead>
-									<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.target")}</TableHead>
-									{showWeight && <TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.weight")}</TableHead>}
-									<TableHead className="bg-muted sticky top-0 z-10">{t("virtualProviders.columns.deployments")}</TableHead>
-									<TableHead className="bg-muted sticky top-0 z-10 text-right">{tCommon("actions")}</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>{entries.map((entry, index) => renderRow(entry, index))}</TableBody>
-						</Table>
+						<div className="flex w-full flex-col gap-2 rounded-sm border">
+							<Table className="w-full min-w-[560px] table-fixed" data-testid="virtual-provider-entries-table">
+								<colgroup>
+									{reorderable && <col className="w-8" />}
+									<col className="w-[52%]" />
+									<col className="w-[12%]" />
+									<col className="w-[20%]" />
+									<col className="w-[16%]" />
+								</colgroup>
+								<TableHeader className="w-full">
+									<TableRow>
+										{reorderable && <TableHead aria-label={t("virtualProviders.dragHandleAria")} />}
+										<TableHead>{t("providers.colModel")}</TableHead>
+										<TableHead>{t("providers.weight")}</TableHead>
+										<TableHead>{t("virtualProviders.columns.deployments")}</TableHead>
+										<TableHead className="text-right"></TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>{entries.map((entry, index) => renderRow(entry, index))}</TableBody>
+							</Table>
+						</div>
 					</DragDropProvider>
 				)}
 			</div>
@@ -328,7 +320,6 @@ function SortableEntryRow({
 function EntryRowCells({
 	entry,
 	limit,
-	showWeight,
 	handleRef,
 	canUpdate,
 	canDelete,
@@ -337,7 +328,6 @@ function EntryRowCells({
 }: {
 	entry: VirtualProviderEntry;
 	limit: VirtualProviderEntryLimit | undefined;
-	showWeight: boolean;
 	handleRef: ((element: Element | null) => void) | null;
 	canUpdate: boolean;
 	canDelete: boolean;
@@ -350,6 +340,7 @@ function EntryRowCells({
 	const isGroup = entry.type === "group";
 	const weightFormatter = useMemo(() => new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 4 }), []);
 	const deployments = deploymentsTitle(entry);
+	const membersTitle = isGroup ? (entry.members ?? []).map((member) => `${member.provider}/${member.model}`).join(" · ") : "";
 	return (
 		<>
 			{handleRef && (
@@ -366,29 +357,37 @@ function EntryRowCells({
 					</div>
 				</TableCell>
 			)}
-			<TableCell>
-				<Badge variant={isGroup ? "default" : "secondary"} data-testid={`virtual-provider-entry-type-${entry.id}`}>
-					{isGroup ? t("virtualProviders.typeGroup") : t("virtualProviders.typeModel")}
-				</Badge>
+			<TableCell className="overflow-hidden">
+				<div className="flex min-w-0 flex-col gap-0.5">
+					<span className="truncate font-mono text-sm" title={entryLabel(entry)}>
+						{entryLabel(entry)}
+					</span>
+					{isGroup && membersTitle && (
+						<span className="text-muted-foreground truncate text-xs" title={membersTitle}>
+							{membersTitle}
+						</span>
+					)}
+					{!isGroup && deployments && (
+						<span className="text-muted-foreground truncate text-xs" title={deployments}>
+							{deployments}
+						</span>
+					)}
+					{limit && (
+						<Badge
+							variant={limit.limited === limit.total ? "destructive" : "outline"}
+							title={t(`virtualProviders.limitReason.${limit.reason}`)}
+							data-testid={`virtual-provider-entry-limit-${entry.id}`}
+						>
+							{limit.limited === limit.total
+								? t("virtualProviders.limitReached")
+								: t("virtualProviders.limitedMembers", { limited: limit.limited, total: limit.total })}
+						</Badge>
+					)}
+				</div>
 			</TableCell>
-			<TableCell>
-				<div className="font-medium">{entryLabel(entry)}</div>
-				{isGroup && (
-					<div className="text-muted-foreground text-xs">{t("virtualProviders.membersCount", { count: groupMemberCount(entry) })}</div>
-				)}
-				{limit && (
-					<Badge
-						variant={limit.limited === limit.total ? "destructive" : "outline"}
-						title={t(`virtualProviders.limitReason.${limit.reason}`)}
-						data-testid={`virtual-provider-entry-limit-${entry.id}`}
-					>
-						{limit.limited === limit.total
-							? t("virtualProviders.limitReached")
-							: t("virtualProviders.limitedMembers", { limited: limit.limited, total: limit.total })}
-					</Badge>
-				)}
+			<TableCell data-testid={`virtual-provider-entry-weight-${entry.id}`}>
+				<span className="font-mono text-sm">{weightFormatter.format(entry.weight)}</span>
 			</TableCell>
-			{showWeight && <TableCell>{weightFormatter.format(entry.weight)}</TableCell>}
 			<TableCell title={deployments || undefined} data-testid={`virtual-provider-entry-deployments-${entry.id}`}>
 				{deploymentCount(entry)}
 			</TableCell>
