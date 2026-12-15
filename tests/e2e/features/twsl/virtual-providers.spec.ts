@@ -212,6 +212,48 @@ test.describe("Virtual providers", () => {
 		expect(Math.abs(virtualBox.y - providerBox.y), "header top edge").toBeLessThanOrEqual(1);
 	});
 
+	test("orders its header buttons like a regular provider header", async ({ page, request }) => {
+		const name = uniqueName("align-order");
+		const proposal = await request.get("/api/virtual-providers/proposal?blueprint=auto");
+		expect(proposal.status(), await proposal.text()).toBe(200);
+		const proposed: VirtualProvider = await proposal.json();
+		if (proposed.entries.length === 0) {
+			// No model is shared between two providers in this environment, so
+			// there is no auto provider with a refresh button to order (see the blueprint test).
+			return;
+		}
+		const create = await request.post("/api/virtual-providers", {
+			data: {
+				name,
+				strategy: "ordered",
+				blueprint: "auto",
+				entries: [{ ...proposed.entries[0], id: "g1" }],
+			},
+		});
+		expect(create.status(), await create.text()).toBe(200);
+
+		const xOf = async (locator: Locator) => {
+			await expect(locator).toBeVisible();
+			const box = await locator.boundingBox();
+			if (!box) throw new Error("header button has no bounding box");
+			return box.x;
+		};
+
+		await page.goto(`/workspace/providers?provider=${encodeURIComponent(name)}`);
+		const settingsX = await xOf(page.getByTestId("virtual-provider-settings-btn"));
+		const refreshX = await xOf(page.getByTestId("virtual-provider-refresh-models"));
+		const addX = await xOf(page.getByTestId("virtual-provider-add-btn"));
+		expect(settingsX, "settings before refresh").toBeLessThan(refreshX);
+		expect(refreshX, "refresh before add").toBeLessThan(addX);
+
+		await page.getByTestId("provider-item-openai").click();
+		const editConfigX = await xOf(page.getByRole("button", { name: /Edit Provider Config/i }));
+		const providerRefreshX = await xOf(page.getByTestId("provider-refresh-models"));
+		const addKeyX = await xOf(page.getByTestId("add-key-btn"));
+		expect(editConfigX, "edit config before refresh").toBeLessThan(providerRefreshX);
+		expect(providerRefreshX, "refresh before add key").toBeLessThan(addKeyX);
+	});
+
 	test.describe("entries and settings", () => {
 		let providerName = "";
 

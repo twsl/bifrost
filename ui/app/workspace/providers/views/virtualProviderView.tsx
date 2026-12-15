@@ -227,6 +227,21 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 				<CardTitle className="flex flex-col items-stretch gap-3 md:flex-row md:items-center md:justify-between">
 					<div className="flex items-center gap-2">{t("providers.configuredEntities", { entities: t("providers.entityModels") })}</div>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									variant="outline"
+									className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
+									onClick={() => setShowSettings(true)}
+									aria-label={t("virtualProviders.settingsAria")}
+									data-testid="virtual-provider-settings-btn"
+								>
+									<SettingsIcon className="h-4 w-4" />
+									<span className="hidden @3xl/card-header:inline">{t("virtualProviders.settings")}</span>
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("virtualProviders.settingsAria")}</TooltipContent>
+						</Tooltip>
 						{provider.blueprint === "auto" && canUpdate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
@@ -249,21 +264,6 @@ export default function VirtualProviderView({ provider, onDeleted }: VirtualProv
 								<TooltipContent className="max-w-xs">{t("virtualProviders.refreshAutoTooltip")}</TooltipContent>
 							</Tooltip>
 						) : null}
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="outline"
-									className="size-9 px-0 @3xl/card-header:h-9 @3xl/card-header:w-auto @3xl/card-header:px-4"
-									onClick={() => setShowSettings(true)}
-									aria-label={t("virtualProviders.settingsAria")}
-									data-testid="virtual-provider-settings-btn"
-								>
-									<SettingsIcon className="h-4 w-4" />
-									<span className="hidden @3xl/card-header:inline">{t("virtualProviders.settings")}</span>
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("virtualProviders.settingsAria")}</TooltipContent>
-						</Tooltip>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<span className="inline-flex">
