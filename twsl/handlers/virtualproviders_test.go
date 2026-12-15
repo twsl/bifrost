@@ -280,13 +280,16 @@ func TestVirtualProvidersHandlerAutoBlueprintCreateExpandsEntries(t *testing.T) 
 		require.Equal(t, "auto", created.Name)
 		require.Equal(t, rotation.BlueprintAuto, created.Blueprint)
 		require.Equal(t, rotation.StrategyRoundRobin, created.Strategy)
-		require.Len(t, created.Entries, 2, "only the shared gpt-4o, from the two real providers")
-		for _, entry := range created.Entries {
-			require.Equal(t, rotation.EntryTypeModel, entry.Type)
-			require.NotEmpty(t, entry.ID)
-			require.Equal(t, map[string]string{"gpt-4o": "gpt-4o"}, entry.Deployments)
+		require.Len(t, created.Entries, 1, "only the shared gpt-4o, as one group entry")
+		group := created.Entries[0]
+		require.Equal(t, rotation.EntryTypeGroup, group.Type)
+		require.Equal(t, "gpt-4o", group.Name)
+		require.Equal(t, rotation.StrategyOrdered, group.Strategy)
+		require.NotEmpty(t, group.ID)
+		require.ElementsMatch(t, []string{"openai", "anthropic"}, []string{group.Members[0].Provider, group.Members[1].Provider})
+		for _, member := range group.Members {
+			require.Equal(t, map[string]string{"gpt-4o": "gpt-4o"}, member.Deployments)
 		}
-		require.ElementsMatch(t, []string{"openai", "anthropic"}, []string{created.Entries[0].Provider, created.Entries[1].Provider})
 		// Clean up so the next body starts from an empty document.
 		remove := virtualProviderCtx("", "auto")
 		h.delete(remove)
@@ -312,11 +315,34 @@ func TestVirtualProvidersHandlerAutoBlueprintGroupsFreeModelsFirst(t *testing.T)
 	var created rotation.VirtualProvider
 	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &created))
 	require.Equal(t, rotation.StrategyOrdered, created.Strategy)
-	require.Len(t, created.Entries, 2)
-	require.Equal(t, "anthropic", created.Entries[0].Provider, "the free variant is placed first in its group")
-	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o-free"}, created.Entries[0].Deployments)
-	require.Equal(t, "openai", created.Entries[1].Provider)
-	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o"}, created.Entries[1].Deployments)
+	require.Len(t, created.Entries, 1)
+	group := created.Entries[0]
+	require.Equal(t, rotation.EntryTypeGroup, group.Type)
+	require.Equal(t, "gpt-4o", group.Name)
+	require.Len(t, group.Members, 2)
+	require.Equal(t, "anthropic", group.Members[0].Provider, "the free variant is placed first in its group")
+	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o-free"}, group.Members[0].Deployments)
+	require.Equal(t, "openai", group.Members[1].Provider)
+	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o"}, group.Members[1].Deployments)
+}
+
+func TestVirtualProvidersHandlerAutoBlueprintGroupsSuppliedFlatEntries(t *testing.T) {
+	h, _, _ := newVirtualProvidersTestHandler(t)
+	body := `{"name":"auto","blueprint":"auto","strategy":"ordered","entries":[` +
+		`{"type":"model","provider":"anthropic","model":"gpt-4o-free","deployments":{"gpt-4o":"gpt-4o-free"}},` +
+		`{"type":"model","provider":"openai","model":"gpt-4o","deployments":{"gpt-4o":"gpt-4o"}}]}`
+	ctx := virtualProviderCtx(body, "")
+	h.create(ctx)
+	require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+	var created rotation.VirtualProvider
+	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &created))
+	require.Len(t, created.Entries, 1, "the flat per-provider entries fold into one group")
+	group := created.Entries[0]
+	require.Equal(t, rotation.EntryTypeGroup, group.Type)
+	require.Equal(t, "gpt-4o", group.Name)
+	require.Len(t, group.Members, 2)
+	require.Equal(t, "anthropic", group.Members[0].Provider, "the free variant stays first")
+	require.Equal(t, map[string]string{"gpt-4o": "gpt-4o-free"}, group.Members[0].Deployments)
 }
 
 func TestVirtualProvidersHandlerAutoBlueprintKeepsSuppliedEntries(t *testing.T) {
@@ -368,7 +394,9 @@ func TestVirtualProvidersHandlerProposal(t *testing.T) {
 	require.NoError(t, json.Unmarshal(ctx.Response.Body(), &proposed))
 	require.Equal(t, rotation.DefaultAutoProviderName, proposed.Name)
 	require.Equal(t, rotation.StrategyRoundRobin, proposed.Strategy)
-	require.Len(t, proposed.Entries, 2)
+	require.Len(t, proposed.Entries, 1, "the shared gpt-4o as one group entry")
+	require.Equal(t, rotation.EntryTypeGroup, proposed.Entries[0].Type)
+	require.Len(t, proposed.Entries[0].Members, 2)
 	// A proposal writes nothing and reloads nothing.
 	require.Empty(t, manager.settings)
 	settings, err := editionstore.GetRotationGroups(context.Background(), store)
@@ -404,5 +432,7 @@ func TestVirtualProvidersHandlerUpdateRebuildsAutoBlueprint(t *testing.T) {
 	require.NoError(t, json.Unmarshal(update.Response.Body(), &updated))
 	require.Equal(t, rotation.BlueprintAuto, updated.Blueprint)
 	require.Equal(t, rotation.StrategyRoundRobin, updated.Strategy)
-	require.Len(t, updated.Entries, 2)
+	require.Len(t, updated.Entries, 1)
+	require.Equal(t, rotation.EntryTypeGroup, updated.Entries[0].Type)
+	require.Len(t, updated.Entries[0].Members, 2)
 }

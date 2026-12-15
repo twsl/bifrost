@@ -48,14 +48,26 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 		}
 	}, [open, form]);
 
-	const proposalGroups = useMemo(() => {
+	const proposalStats = useMemo(() => {
 		const groups = new Set<string>();
+		let targets = 0;
 		for (const entry of proposed?.entries ?? []) {
+			if (entry.type === "group") {
+				if (entry.name) groups.add(entry.name);
+				targets += entry.members?.length ?? 0;
+				for (const member of entry.members ?? []) {
+					for (const requested of Object.keys(member.deployments ?? {})) {
+						groups.add(requested);
+					}
+				}
+				continue;
+			}
+			targets += 1;
 			for (const requested of Object.keys(entry.deployments ?? {})) {
 				groups.add(requested);
 			}
 		}
-		return groups.size;
+		return { groups: groups.size, targets };
 	}, [proposed]);
 
 	const onBlueprintChange = (value: FormData["blueprint"]) => {
@@ -81,7 +93,7 @@ export function AddVirtualProviderSheet({ open, onClose, onCreated }: AddVirtual
 		if (proposed.entries.length === 0) {
 			return t("virtualProviders.blueprintAutoNone");
 		}
-		return t("virtualProviders.blueprintAutoSummary", { groups: proposalGroups, targets: proposed.entries.length });
+		return t("virtualProviders.blueprintAutoSummary", { groups: proposalStats.groups, targets: proposalStats.targets });
 	};
 
 	const onSubmit = async (data: FormData) => {

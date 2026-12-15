@@ -15,12 +15,15 @@ func errUnknownBlueprint(blueprint string) error {
 
 // BlueprintAuto is the blueprint that builds a virtual provider from the model
 // catalog: every model name served by more than one provider, once known
-// provider prefixes and a free-variant suffix are stripped, becomes one entry
-// per provider serving it. A provider created with this blueprint and no
-// entries is filled from the catalog when it is written; the stored entries
-// are then ordinary entries the operator can edit — strategy included, with
-// round-robin only the proposed default — and an update that clears them
-// rebuilds them.
+// provider prefixes and a free-variant suffix are stripped, becomes one group
+// entry named by that stripped name, holding one member per provider serving
+// it. A provider created with this blueprint and no entries is filled from the
+// catalog when it is written; the stored entries are then ordinary entries the
+// operator can edit — strategy included, with round-robin only the proposed
+// default — and an update that clears them rebuilds them. A stored provider
+// whose entries are still the flat per-provider model entries an earlier
+// proposal wrote is regrouped into the same group entries on validation, so
+// it presents and routes as its proposal does now.
 const BlueprintAuto = "auto"
 
 // DefaultAutoProviderName is the name a proposed auto provider takes when the
@@ -39,13 +42,16 @@ type CatalogModel struct {
 // provider prefix is removed while one is present and a "-free" or ":free"
 // suffix is dropped, so "gpt-4o", "openai/gpt-4o" and "gpt-4o-free" land in
 // one group. Only groups served by at least two providers are proposed, since
-// a name one provider serves needs no rotation. Each servable model becomes
-// one model entry whose deployment maps the stripped name to the catalog
-// model, so the entry answers only that name and runs the model exactly as
-// the catalog lists it. Entries are ordered by stripped name; within a group
-// free variants come first, then provider, then catalog model, so two
-// proposals over the same catalog are identical. The proposed strategy is
-// round-robin, the default a write may replace.
+// a name one provider serves needs no rotation. Each group becomes one ordered
+// group entry named by its stripped name, holding one member per serving
+// model; each member's deployment maps the stripped name to the catalog model,
+// so the group answers only that name and runs each model exactly as the
+// catalog lists it. Entries are ordered by stripped name; within a group free
+// variants come first, then provider, then catalog model, so two proposals
+// over the same catalog are identical, and the group's ordered strategy keeps
+// the free variants ahead of the paid models of the same name. The proposed
+// provider strategy is round-robin, the default a write may replace; it orders
+// the entries, while a group's own order serves its members.
 func AutoProvider(name string, models []CatalogModel) VirtualProvider {
 	if strings.TrimSpace(name) == "" {
 		name = DefaultAutoProviderName
@@ -93,17 +99,93 @@ func AutoProvider(name string, models []CatalogModel) VirtualProvider {
 			}
 			return cmp.Compare(a.Model, b.Model)
 		})
+		groupMembers := make([]Member, 0, len(members))
 		for _, member := range members {
-			provider.Entries = append(provider.Entries, Entry{
-				Type:        EntryTypeModel,
-				Weight:      1,
+			groupMembers = append(groupMembers, Member{
 				Provider:    member.Provider,
 				Model:       member.Model,
+				Weight:      1,
 				Deployments: map[string]string{groupName: member.Model},
 			})
 		}
+		provider.Entries = append(provider.Entries, Entry{
+			Type:     EntryTypeGroup,
+			Name:     groupName,
+			Weight:   1,
+			Strategy: StrategyOrdered,
+			Members:  groupMembers,
+		})
 	}
 	return provider
+}
+
+// groupAutoEntries folds a run of consecutive model entries that each answer
+// one requested name into a single ordered group entry of that name, the
+// shape AutoProvider proposes today. It runs only for the auto blueprint, so
+// a provider written by hand keeps the entries it was written with. A run of
+// one keeps its model entry, entries answering zero or several names stay as
+// they are, and the member order is the entry order, so the free variants an
+// earlier proposal placed first stay first.
+func groupAutoEntries(provider *VirtualProvider) {
+	if provider.Blueprint != BlueprintAuto {
+		return
+	}
+	grouped := make([]Entry, 0, len(provider.Entries))
+	for i := 0; i < len(provider.Entries); {
+		entry := provider.Entries[i]
+		requested, groupable := soleDeployment(entry)
+		if !groupable {
+			grouped = append(grouped, entry)
+			i++
+			continue
+		}
+		run := []Entry{entry}
+		for i+len(run) < len(provider.Entries) {
+			next := provider.Entries[i+len(run)]
+			if name, ok := soleDeployment(next); !ok || name != requested {
+				break
+			}
+			run = append(run, next)
+		}
+		if len(run) == 1 {
+			grouped = append(grouped, entry)
+			i++
+			continue
+		}
+		members := make([]Member, 0, len(run))
+		for _, flat := range run {
+			members = append(members, Member{
+				Provider:    flat.Provider,
+				Model:       flat.Model,
+				KeyID:       flat.KeyID,
+				KeyName:     flat.KeyName,
+				Weight:      flat.Weight,
+				Deployments: flat.Deployments,
+			})
+		}
+		grouped = append(grouped, Entry{
+			ID:       entry.ID,
+			Type:     EntryTypeGroup,
+			Name:     requested,
+			Weight:   entry.Weight,
+			Strategy: StrategyOrdered,
+			Members:  members,
+		})
+		i += len(run)
+	}
+	provider.Entries = grouped
+}
+
+// soleDeployment returns the one requested name a model entry answers when it
+// answers exactly one.
+func soleDeployment(entry Entry) (string, bool) {
+	if entry.Type != EntryTypeModel || len(entry.Deployments) != 1 {
+		return "", false
+	}
+	for requested := range entry.Deployments {
+		return requested, true
+	}
+	return "", false
 }
 
 // StrippedModelName removes leading known-provider prefixes from a catalog

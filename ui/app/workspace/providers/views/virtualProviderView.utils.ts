@@ -48,15 +48,30 @@ export function groupMemberCount(entry: VirtualProviderEntry): number {
 	return entry.type === "group" ? (entry.members?.length ?? 0) : 0;
 }
 
+/** The requested names an entry answers through deployments: its own, plus each group member's. */
 export function deploymentCount(entry: VirtualProviderEntry): number {
-	return Object.keys(entry.deployments ?? {}).length;
+	const requested = new Set(Object.keys(entry.deployments ?? {}));
+	if (entry.type === "group") {
+		for (const member of entry.members ?? []) {
+			for (const name of Object.keys(member.deployments ?? {})) {
+				requested.add(name);
+			}
+		}
+	}
+	return requested.size;
 }
 
 /** The entry's deployment mappings as "requested → upstream" pairs, for a cell tooltip. */
 export function deploymentsTitle(entry: VirtualProviderEntry): string {
-	return Object.entries(entry.deployments ?? {})
-		.map(([requested, upstream]) => `${requested} → ${upstream}`)
-		.join("; ");
+	const pairs = Object.entries(entry.deployments ?? {}).map(([requested, upstream]) => `${requested} → ${upstream}`);
+	if (entry.type === "group") {
+		for (const member of entry.members ?? []) {
+			for (const [requested, upstream] of Object.entries(member.deployments ?? {})) {
+				pairs.push(`${requested} → ${upstream}`);
+			}
+		}
+	}
+	return pairs.join("; ");
 }
 
 /** Weights only pick the order when the provider is weighted; the other strategies ignore them. */
@@ -150,6 +165,8 @@ export interface MemberFormRow {
 	key_name: string;
 	key_id: string;
 	weight: string;
+	/** The member's deployment rows, carried through the form unchanged. */
+	deployments?: DeploymentRow[];
 }
 
 /** Form state of the entry sheet. Weights stay strings until the entry is built. */
@@ -192,8 +209,9 @@ export function entryToFormValues(kind: VirtualProviderEntryType, entry?: Virtua
 						key_name: member.key_name ?? "",
 						key_id: member.key_id ?? "",
 						weight: String(member.weight),
+						deployments: deploymentsToRows(member.deployments),
 					}))
-				: [{ provider: "", model: "", key_name: "", key_id: "", weight: "1" }],
+				: [{ provider: "", model: "", key_name: "", key_id: "", weight: "1", deployments: [] }],
 		};
 	}
 	return {
@@ -242,12 +260,16 @@ export function buildEntryFromForm(id: string, kind: VirtualProviderEntryType, v
 			name: values.name.trim(),
 			weight: parseWeight(values.weight),
 			strategy: values.strategy,
-			members: values.members.map((member) => ({
-				provider: member.provider,
-				model: member.model,
-				...(member.key_name ? { key_name: member.key_name, key_id: member.key_id || undefined } : {}),
-				weight: parseWeight(member.weight),
-			})),
+			members: values.members.map((member) => {
+				const memberDeployments = rowsToDeployments(member.deployments ?? []);
+				return {
+					provider: member.provider,
+					model: member.model,
+					...(member.key_name ? { key_name: member.key_name, key_id: member.key_id || undefined } : {}),
+					weight: parseWeight(member.weight),
+					...(memberDeployments ? { deployments: memberDeployments } : {}),
+				};
+			}),
 			deployments,
 		};
 	}

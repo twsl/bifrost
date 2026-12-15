@@ -3404,6 +3404,7 @@ export function virtualProviderEntryFormSchema(kind: "model" | "group") {
 					key_name: z.string(),
 					key_id: z.string(),
 					weight: z.string(),
+					deployments: z.array(z.object({ requested: z.string(), upstream: z.string() })).optional(),
 				}),
 			),
 			deployments: z.array(z.object({ requested: z.string(), upstream: z.string() })),

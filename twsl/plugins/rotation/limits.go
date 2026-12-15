@@ -91,17 +91,17 @@ type EntryLimit struct {
 
 // Limits reports, per virtual provider name, the entries that are out of
 // rotation in whole or in part. It answers for no particular caller, so limits
-// that belong to one virtual key do not show. A target of an entry with
-// deployments is limited only when every upstream model it can run is.
+// that belong to one virtual key do not show. A target with deployments is
+// limited only when every upstream model it can run is.
 func (p *Plugin) Limits(ctx *schemas.BifrostContext, providers []VirtualProvider) map[string][]EntryLimit {
 	out := make(map[string][]EntryLimit)
 	for i := range providers {
 		for j := range providers[i].Entries {
 			entry := &providers[i].Entries[j]
 			state := EntryLimit{EntryID: entry.ID}
-			check := func(provider, model, keyID, keyName string) {
+			check := func(provider, model, keyID, keyName string, deployments map[string]string) {
 				state.Total++
-				reason := p.limitedOnAll(ctx, entry.Deployments, provider, model, keyID, keyName)
+				reason := p.limitedOnAll(ctx, deployments, provider, model, keyID, keyName)
 				if reason == "" {
 					return
 				}
@@ -111,10 +111,14 @@ func (p *Plugin) Limits(ctx *schemas.BifrostContext, providers []VirtualProvider
 				}
 			}
 			if entry.Type == EntryTypeModel {
-				check(entry.Provider, entry.Model, entry.KeyID, entry.KeyName)
+				check(entry.Provider, entry.Model, entry.KeyID, entry.KeyName, entry.Deployments)
 			} else {
 				for _, member := range entry.Members {
-					check(member.Provider, member.Model, member.KeyID, member.KeyName)
+					deployments := entry.Deployments
+					if len(member.Deployments) > 0 {
+						deployments = member.Deployments
+					}
+					check(member.Provider, member.Model, member.KeyID, member.KeyName, deployments)
 				}
 			}
 			if state.Limited > 0 {

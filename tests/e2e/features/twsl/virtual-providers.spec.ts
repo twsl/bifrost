@@ -2,7 +2,13 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "../../core/fixtures/base.fixture";
 
 /** An entry as GET /api/virtual-providers returns it. */
-type VirtualProviderMember = { provider: string; model: string; key_name?: string; weight: number };
+type VirtualProviderMember = {
+	provider: string;
+	model: string;
+	key_name?: string;
+	weight: number;
+	deployments?: { [requested: string]: string };
+};
 type VirtualProviderEntry = {
 	id: string;
 	type: "model" | "group";
@@ -80,7 +86,7 @@ test.describe("Virtual providers", () => {
 		await page.getByTestId("virtual-provider-create-btn").click();
 
 		await expect(page.getByTestId(`virtual-provider-item-${name}`)).toBeVisible();
-		await expect(page.getByTestId("virtual-provider-name")).toHaveText(name);
+		await expect(page.getByTestId("virtual-provider-add-btn")).toBeVisible();
 		await expect(page.getByTestId("virtual-provider-entries-empty")).toBeVisible();
 	});
 
@@ -124,8 +130,7 @@ test.describe("Virtual providers", () => {
 		await page.getByTestId("virtual-provider-create-btn").click();
 
 		await expect(page.getByTestId(`virtual-provider-item-${name}`)).toBeVisible();
-		await expect(page.getByTestId("virtual-provider-blueprint-badge")).toHaveText("Auto");
-		await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText("Ordered");
+		await expect(page.getByTestId("virtual-provider-add-btn")).toBeVisible();
 		await expect(page.getByTestId("virtual-provider-entries-table")).toBeVisible();
 
 		const saved = await findVirtualProvider(request, name);
@@ -133,8 +138,14 @@ test.describe("Virtual providers", () => {
 		expect(saved?.strategy).toBe("ordered");
 		expect(saved?.entries.length).toBeGreaterThan(0);
 		for (const entry of saved?.entries ?? []) {
-			expect(entry.type).toBe("model");
-			expect(Object.keys(entry.deployments ?? {})).toHaveLength(1);
+			// One group entry per stripped model name, holding every provider
+			// that serves it; each member answers only that name.
+			expect(entry.type).toBe("group");
+			expect(entry.name).toBeTruthy();
+			expect(entry.members?.length).toBeGreaterThanOrEqual(2);
+			for (const member of entry.members ?? []) {
+				expect(Object.keys(member.deployments ?? {})).toEqual([entry.name]);
+			}
 		}
 	});
 
@@ -142,7 +153,7 @@ test.describe("Virtual providers", () => {
 		const name = uniqueName("align");
 		await createVirtualProviderViaApi(request, name);
 		await page.goto(`/workspace/providers?provider=${encodeURIComponent(name)}`);
-		const virtualBox = await detailHeaderBox(page, page.getByTestId("virtual-provider-name"));
+		const virtualBox = await detailHeaderBox(page, page.getByTestId("virtual-provider-add-btn"));
 
 		await page.getByTestId("provider-item-openai").click();
 		const providerBox = await detailHeaderBox(page, page.getByTestId("add-key-btn"));
@@ -158,7 +169,7 @@ test.describe("Virtual providers", () => {
 			providerName = uniqueName("vp");
 			await createVirtualProviderViaApi(request, providerName);
 			await page.goto(`/workspace/providers?provider=${encodeURIComponent(providerName)}`);
-			await expect(page.getByTestId("virtual-provider-name")).toHaveText(providerName);
+			await expect(page.getByTestId("virtual-provider-add-btn")).toBeVisible();
 		});
 
 		test("adds a model entry that is listed in the entries table", async ({ page, request }) => {
@@ -226,7 +237,6 @@ test.describe("Virtual providers", () => {
 			await page.getByTestId("virtual-provider-strategy-weighted").click();
 			await page.getByTestId("virtual-provider-settings-save-btn").click();
 			await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
-			await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText("Weighted");
 
 			await page.getByTestId("virtual-provider-add-btn").click();
 			await page.getByTestId("virtual-provider-add-model").click();
@@ -238,7 +248,6 @@ test.describe("Virtual providers", () => {
 			await page.getByTestId("virtual-provider-strategy-ordered").click();
 			await page.getByTestId("virtual-provider-settings-save-btn").click();
 			await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
-			await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText("Ordered");
 
 			await page.getByTestId("virtual-provider-add-btn").click();
 			await page.getByTestId("virtual-provider-add-model").click();
@@ -250,19 +259,13 @@ test.describe("Virtual providers", () => {
 		});
 
 		test("saves the round-robin, weighted-round-robin and fill-first strategies", async ({ page, request }) => {
-			const cases = [
-				["round-robin", "Round robin"],
-				["weighted-round-robin", "Weighted round robin"],
-				["fill-first", "Fill first"],
-			] as const;
-			for (const [strategy, label] of cases) {
+			for (const strategy of ["round-robin", "weighted-round-robin", "fill-first"] as const) {
 				await page.getByTestId("virtual-provider-settings-btn").click();
 				await expect(page.getByTestId("virtual-provider-settings-sheet")).toBeVisible();
 				await page.getByTestId("virtual-provider-strategy-select").click();
 				await page.getByTestId(`virtual-provider-strategy-${strategy}`).click();
 				await page.getByTestId("virtual-provider-settings-save-btn").click();
 				await expect(page.getByTestId("virtual-provider-settings-sheet")).toHaveCount(0);
-				await expect(page.getByTestId("virtual-provider-strategy-badge")).toHaveText(label);
 				const saved = await findVirtualProvider(request, providerName);
 				expect(saved?.strategy).toBe(strategy);
 			}

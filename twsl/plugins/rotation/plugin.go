@@ -124,7 +124,8 @@ func (p *Plugin) Reload(settings Settings) error {
 // ExposedModels returns the model names a virtual provider answers to, sorted and
 // deduplicated. An entry with deployments exposes its deployment keys, the
 // requested names it serves; an entry without them exposes the model it
-// configures, and a group exposes the model of each member.
+// configures, and a group exposes the deployment keys of each member that has
+// deployments, the model of each member that has none.
 func ExposedModels(vp VirtualProvider) []string {
 	seen := make(map[string]struct{})
 	add := func(model string) {
@@ -145,6 +146,12 @@ func ExposedModels(vp VirtualProvider) []string {
 			continue
 		}
 		for _, member := range entry.Members {
+			if len(member.Deployments) > 0 {
+				for requested := range member.Deployments {
+					add(requested)
+				}
+				continue
+			}
 			add(member.Model)
 		}
 	}
@@ -169,6 +176,9 @@ func cloneSettings(settings Settings) Settings {
 		}
 		for j, entry := range provider.Entries {
 			entry.Members = slices.Clone(entry.Members)
+			for k := range entry.Members {
+				entry.Members[k].Deployments = cloneDeployments(entry.Members[k].Deployments)
+			}
 			entry.Deployments = cloneDeployments(entry.Deployments)
 			out.Providers[i].Entries[j] = entry
 		}
@@ -382,7 +392,10 @@ func (p *Plugin) chain(ctx *schemas.BifrostContext, provider *VirtualProvider, r
 		} else {
 			for k := range entry.Members {
 				member := &entry.Members[k]
-				add(member.Provider, upstreamModel(member.Model, entry.Deployments, requested), member.KeyID, member.KeyName, member.Weight)
+				if !memberServes(member, requested) {
+					continue
+				}
+				add(member.Provider, memberUpstreamModel(member, entry, requested), member.KeyID, member.KeyName, member.Weight)
 			}
 		}
 		if len(candidates) > start {
@@ -434,6 +447,27 @@ func upstreamModel(configured string, deployments map[string]string, requested s
 		return configured
 	}
 	return deployments[requested]
+}
+
+// memberServes reports whether a group member can answer the requested model.
+// A member with deployments serves only the requested models it names; one
+// without serves any request the entry serves.
+func memberServes(member *Member, requested string) bool {
+	if len(member.Deployments) == 0 {
+		return true
+	}
+	_, ok := member.Deployments[requested]
+	return ok
+}
+
+// memberUpstreamModel returns the model a group member runs for a request: its
+// own deployment mapping when it names the requested model, otherwise the
+// entry's mapping, otherwise the member's configured model.
+func memberUpstreamModel(member *Member, entry *Entry, requested string) string {
+	if upstream, ok := member.Deployments[requested]; ok {
+		return upstream
+	}
+	return upstreamModel(member.Model, entry.Deployments, requested)
 }
 
 // order returns the indices in the order a strategy serves them. The input
