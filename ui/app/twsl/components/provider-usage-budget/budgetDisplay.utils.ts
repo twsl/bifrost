@@ -55,3 +55,27 @@ export function budgetStatusKind(budget: Pick<UsageStatus, "exhausted" | "refres
 export function budgetKeyLabel(budget: Pick<RegisteredBudget, "key_name" | "key_id">): string {
 	return budget.key_name || budget.key_id;
 }
+
+export type AutoBudgetFilters = { provider?: string; search?: string; scope?: string };
+
+// The model-limits filters threaded through automatic budgets. They are
+// per-provider-key limits, so an active scope filter never matches them, and
+// only enabled budgets render as rows.
+export function filterAutoBudgets(budgets: RegisteredBudget[], filters: AutoBudgetFilters = {}): RegisteredBudget[] {
+	if (filters.scope) return [];
+	const search = filters.search?.trim().toLowerCase();
+	return budgets.filter((budget) => {
+		if (!budget.enabled) return false;
+		if (filters.provider && budget.provider !== filters.provider) return false;
+		if (!search) return true;
+		const source = budget.source || budget.snapshot?.source || "";
+		const haystacks = [
+			budget.key_name,
+			budget.key_id,
+			budget.provider,
+			source,
+			...(budget.snapshot?.windows.map((window) => window.name) ?? []),
+		];
+		return haystacks.some((value) => value?.toLowerCase().includes(search));
+	});
+}

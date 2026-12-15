@@ -36,7 +36,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import ModelLimitSheet from "./modelLimitSheet";
 import { ModelLimitsEmptyState } from "./modelLimitsEmptyState";
-import { AutoBudgetsSection } from "@enterprise/components/provider-usage-budget/autoBudgets";
+import { AutoBudgetRows, filterAutoBudgets, useAutoBudgets } from "@enterprise/components/provider-usage-budget/autoBudgets";
 // Side-effect import: pull in downstream scope registrations (enterprise
 // "user" deep-link, etc.). No-op for OSS builds.
 import { PIN_SHADOW_RIGHT } from "@/components/table/columnPinning";
@@ -242,20 +242,28 @@ export default function ModelLimitsTable({
 
 	const hasActiveFilters = debouncedSearch || scope || provider;
 
+	// Automatic budgets are threaded through this table as rows under the same
+	// toolbar, filtered by the same provider and search controls.
+	const { budgets: autoBudgets, isLoading: isAutoBudgetsLoading } = useAutoBudgets();
+	const visibleAutoBudgets = useMemo(
+		() => filterAutoBudgets(autoBudgets, { provider, search: debouncedSearch, scope }),
+		[autoBudgets, provider, debouncedSearch, scope],
+	);
+
 	// Rendered on the empty branch too, not just the populated one: PageTitle
 	// draws nothing inline, and leaving it out drops the topbar to the
 	// route-derived fallback, which for this route reads "Model Limits".
 	const pageTitle = <PageTitle title={t("modelLimits.title")}>{t("modelLimits.titleDescription")}</PageTitle>;
 
-	// True empty state: no model limits at all (not just filtered to zero).
+	// True empty state: no model limits at all (not just filtered to zero), and
+	// no automatic budget rows to show in the table either.
 	// Suppress while the initial load is in flight so we don't flash the empty
 	// state before the API responds.
-	if (totalCount === 0 && !hasActiveFilters && !isLoading) {
+	if (totalCount === 0 && !hasActiveFilters && !isLoading && !isAutoBudgetsLoading && visibleAutoBudgets.length === 0) {
 		return (
 			<>
 				{pageTitle}
 				{isSheetOpen && <ModelLimitSheet modelConfig={editingModelConfig} onSave={closeModelLimitSheet} onCancel={closeModelLimitSheet} />}
-				<AutoBudgetsSection />
 				<ModelLimitsEmptyState onAddClick={handleAddModelLimit} canCreate={hasCreateAccess} />
 			</>
 		);
@@ -358,8 +366,6 @@ export default function ModelLimitsTable({
 					</DisabledReason>
 				</div>
 
-				<AutoBudgetsSection />
-
 				<div className="mb-2 overflow-hidden rounded-sm border" data-testid="model-limits-table">
 					<Table containerClassName="h-full overflow-auto">
 						<TableHeader className="bg-muted sticky top-0 z-10">
@@ -374,11 +380,12 @@ export default function ModelLimitsTable({
 							</TableRow>
 						</TableHeader>
 						<TableBody>
-							{modelConfigs.length === 0 ? (
+							<AutoBudgetRows budgets={visibleAutoBudgets} />
+							{modelConfigs.length === 0 && visibleAutoBudgets.length === 0 ? (
 								<TableRow>
 									<TableCell colSpan={7} className="h-24 text-center">
 										<span className="text-muted-foreground text-sm">
-											{isLoading ? t("modelLimits.loading") : t("modelLimits.noMatching")}
+											{isLoading || isAutoBudgetsLoading ? t("modelLimits.loading") : t("modelLimits.noMatching")}
 										</span>
 									</TableCell>
 								</TableRow>

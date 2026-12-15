@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
 	budgetKeyLabel,
 	budgetStatusKind,
+	filterAutoBudgets,
 	hasResetTime,
 	isBalanceWindow,
 	usagePercentage,
 	usageSeverity,
 	windowUsageText,
 } from "./budgetDisplay.utils";
-import type { UsageWindow } from "./providerUsageBudgetApi";
+import type { RegisteredBudget, UsageWindow } from "./providerUsageBudgetApi";
 
 const window = (overrides: Partial<UsageWindow> = {}): UsageWindow => ({
 	name: "daily",
@@ -113,6 +114,49 @@ describe("budgetStatusKind", () => {
 				snapshot: { source: "api", fetched_at: "2026-12-07T00:00:00Z", windows: [] },
 			}),
 		).toBe("active");
+	});
+});
+
+const budget = (overrides: Partial<RegisteredBudget> = {}): RegisteredBudget => ({
+	provider: "opencode-go",
+	key_id: "k1",
+	key_name: "backup",
+	mode: "",
+	exhausted: false,
+	supported: true,
+	available: true,
+	editable: true,
+	enabled: true,
+	provider_enabled: true,
+	refresh_interval_seconds: 60,
+	...overrides,
+});
+
+describe("filterAutoBudgets", () => {
+	it("keeps only enabled budgets", () => {
+		expect(filterAutoBudgets([budget(), budget({ key_id: "k2", enabled: false })], {})).toHaveLength(1);
+	});
+
+	it("keeps only the filtered provider", () => {
+		const budgets = [budget(), budget({ key_id: "k2", provider: "deepseek" })];
+		expect(filterAutoBudgets(budgets, { provider: "deepseek" }).map((b) => b.key_id)).toEqual(["k2"]);
+		expect(filterAutoBudgets(budgets, { provider: "" })).toHaveLength(2);
+	});
+
+	it("matches search against key, provider, source and windows", () => {
+		const withWindow = budget({
+			snapshot: { source: "opencode", fetched_at: "2026-12-07T00:00:00Z", windows: [window({ name: "monthly" })] },
+		});
+		expect(filterAutoBudgets([withWindow], { search: "BACK" })).toHaveLength(1);
+		expect(filterAutoBudgets([withWindow], { search: "k1" })).toHaveLength(1);
+		expect(filterAutoBudgets([withWindow], { search: "opencode-go" })).toHaveLength(1);
+		expect(filterAutoBudgets([withWindow], { search: "monthly" })).toHaveLength(1);
+		expect(filterAutoBudgets([withWindow], { search: "weekly" })).toHaveLength(0);
+	});
+
+	it("hides every auto budget behind an active scope filter", () => {
+		expect(filterAutoBudgets([budget()], { scope: "team" })).toHaveLength(0);
+		expect(filterAutoBudgets([budget()], { scope: "" })).toHaveLength(1);
 	});
 });
 
