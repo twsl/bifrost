@@ -181,7 +181,7 @@ func TestUsageBudgetRegistrationAndRequestUpdates(t *testing.T) {
 	}
 	p.SetProviderPreference(string(key.Provider), true)
 	p.SetPreference("a", true)
-	p.refreshKey(t.Context(), key)
+	p.refreshKey(t.Context(), key, false)
 	before := p.List(key.Provider)
 	if len(before) != 3 || before[0].KeyID != "a" || before[0].Snapshot == nil || !before[0].Enabled {
 		t.Fatalf("enabled budget was not registered with its provider snapshot: %+v", before)
@@ -199,7 +199,7 @@ func TestUsageBudgetRegistrationAndRequestUpdates(t *testing.T) {
 	}}
 	p.PostLLMHook(ctx, resp, nil)
 	p.PostLLMHook(ctx, resp, nil)
-	p.refreshKey(t.Context(), key)
+	p.refreshKey(t.Context(), key, false)
 	after := p.List(key.Provider)
 	windows := after[0].Snapshot.Windows
 	if windows[0].Used != 2 || windows[1].Used != 12 || windows[2].Used != 1.75 || windows[3].Used != 42 || !after[0].Exhausted {
@@ -266,16 +266,42 @@ func TestUsageBudgetMirrorRefreshesAfterRequests(t *testing.T) {
 	p.settings.Put(PluginName, Settings{Keys: map[string]Policy{
 		"a": {Enabled: true, Source: "generic", Endpoint: server.URL, Mode: "mirror"},
 	}})
-	p.refreshKey(t.Context(), key)
+	p.refreshKey(t.Context(), key, false)
 	ctx := schemas.NewBifrostContext(t.Context(), time.Time{})
 	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: key.Provider}}
 	p.PreLLMHook(ctx, req)
 	ctx.SetValue(schemas.BifrostContextKeyAttemptTrail, []schemas.KeyAttemptRecord{{KeyID: "a"}})
 	p.PostLLMHook(ctx, &schemas.BifrostResponse{ChatResponse: &schemas.BifrostChatResponse{}}, nil)
-	p.refreshKey(t.Context(), key)
+	p.refreshKey(t.Context(), key, false)
 	status, _ := p.Status("a")
 	if status.Snapshot == nil || status.Snapshot.Windows[0].Used != 2 {
 		t.Fatalf("completed request did not trigger a new reading: %+v", status)
+	}
+}
+
+// A manual refresh fetches again inside the refresh interval, where a
+// scheduled refresh would stand down.
+func TestUsageBudgetManualRefreshForcesFetch(t *testing.T) {
+	p := testUsagePlugin(t)
+	key, _ := p.live.Collections.ProviderKeys.Get("a")
+	var calls atomic.Int32
+	server := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"windows":[{"name":"rolling","percent":%d}]}`, calls.Add(1))
+	})
+	p.settings.Put(PluginName, Settings{Keys: map[string]Policy{
+		"a": {Enabled: true, Source: "generic", Endpoint: server.URL, Mode: "mirror"},
+	}})
+	p.refreshKey(t.Context(), key, false)
+	p.refreshKey(t.Context(), key, false)
+	status, ok := p.Refresh(t.Context(), "a")
+	if !ok || calls.Load() != 2 {
+		t.Fatalf("manual refresh: ok=%v calls=%d, want a second fetch", ok, calls.Load())
+	}
+	if status.Snapshot == nil || status.Snapshot.Windows[0].Used != 2 {
+		t.Fatalf("status after manual refresh = %+v, want the new reading", status)
+	}
+	if _, ok := p.Refresh(t.Context(), "missing"); ok {
+		t.Fatal("manual refresh of an unknown key must report not-found")
 	}
 }
 
@@ -451,7 +477,7 @@ func TestUsageBudgetRefreshFailureIsLogged(t *testing.T) {
 	if !ok {
 		t.Fatal("perplexity key gamma not found")
 	}
-	p.refreshKey(t.Context(), gamma)
+	p.refreshKey(t.Context(), gamma, false)
 	status, ok := p.Status("key-gamma")
 	if !ok || !status.RefreshFailed {
 		t.Fatalf("status after failed refresh = %+v, %v; want refresh_failed", status, ok)

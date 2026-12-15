@@ -212,7 +212,8 @@ successful reading.
 The edition can exclude exhausted keys from inference while preserving governance
 key restrictions. Usage snapshots and local counters are held per node and rebuilt
 by polling after startup. The APIs are `GET /api/provider-usage-budgets` for the
-list, `GET`, `PUT` or `DELETE /api/provider-usage-budgets/{keyID}` for a key, and
+list, `GET`, `PUT` or `DELETE /api/provider-usage-budgets/{keyID}` for a key
+(`POST /api/provider-usage-budgets/{keyID}/refresh` fetches its usage now), and
 `GET` or `PUT /api/provider-usage-budgets/providers/{provider}` for the provider switch.
 The list covers every provider's keys, or only one provider's keys with
 `?provider=...`. Add `enabled=true` to keep only the keys whose budget is on.

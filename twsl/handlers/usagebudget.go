@@ -20,6 +20,7 @@ type UsageBudgetManager interface {
 	List(schemas.ModelProvider) []usagebudget.RegisteredBudget
 	ListAll(onlyEnabled bool) []usagebudget.RegisteredBudget
 	Status(string) (usagebudget.Status, bool)
+	Refresh(context.Context, string) (usagebudget.Status, bool)
 	Preview(string, schemas.ModelProvider) usagebudget.Status
 	SetPreference(string, bool)
 	ProviderStatus(schemas.ModelProvider) usagebudget.ProviderStatus
@@ -43,6 +44,7 @@ func (h *UsageBudgetHandler) RegisterRoutes(r *router.Router, middlewares ...sch
 	r.GET("/api/provider-usage-budgets", lib.ChainMiddlewares(h.list, middlewares...))
 	const path = "/api/provider-usage-budgets/{keyID}"
 	r.GET(path, lib.ChainMiddlewares(h.get, middlewares...))
+	r.POST(path+"/refresh", lib.ChainMiddlewares(h.refresh, middlewares...))
 	r.PUT(path, lib.ChainMiddlewares(h.put, middlewares...))
 	r.DELETE(path, lib.ChainMiddlewares(h.remove, middlewares...))
 	const providerPath = "/api/provider-usage-budgets/providers/{provider}"
@@ -86,6 +88,21 @@ func (h *UsageBudgetHandler) get(ctx *fasthttp.RequestCtx) {
 			handlers.SendJSON(ctx, h.manager.Preview(id, schemas.ModelProvider(provider)))
 			return
 		}
+		handlers.SendError(ctx, fasthttp.StatusNotFound, "Provider key not found")
+		return
+	}
+	handlers.SendJSON(ctx, status)
+}
+
+// refresh answers POST /api/provider-usage-budgets/{keyID}/refresh: it fetches
+// the key's provider usage now, ahead of its refresh interval, and answers the
+// fresh status. A failed fetch still answers 200 with refresh_failed set, like
+// a scheduled refresh.
+func (h *UsageBudgetHandler) refresh(ctx *fasthttp.RequestCtx) {
+	noStore(ctx)
+	id, _ := ctx.UserValue("keyID").(string)
+	status, ok := h.manager.Refresh(ctx, id)
+	if !ok {
 		handlers.SendError(ctx, fasthttp.StatusNotFound, "Provider key not found")
 		return
 	}
