@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
+	"github.com/maximhq/bifrost/framework/modelcatalog/datasheet"
 )
 
 // models.dev quotes cost per one million tokens (e.g. "input": 2.5 means
@@ -66,6 +67,84 @@ func pricingPatch(m modelsDevModel) map[string]any {
 		patch["is_deprecated"] = true
 	}
 	return patch
+}
+
+// differingPatch drops every patch field whose value already equals the
+// upstream datasheet value, so an override carries only the fields
+// models.dev actually changes. The input patch is not mutated; the result
+// is sized for the caller's remaining fields.
+func differingPatch(patch map[string]any, upstream *datasheet.Entry) map[string]any {
+	diff := make(map[string]any, len(patch))
+	for key, value := range patch {
+		if upstreamMatches(key, value, upstream) {
+			continue
+		}
+		diff[key] = value
+	}
+	return diff
+}
+
+// upstreamMatches reports whether the upstream row already holds the patch
+// value for key. A field the datasheet leaves unset never matches, so a
+// models.dev rate for it stays in the patch.
+func upstreamMatches(key string, value any, upstream *datasheet.Entry) bool {
+	switch key {
+	case "input_cost_per_token":
+		return floatFieldMatches(upstream.InputCostPerToken, value)
+	case "output_cost_per_token":
+		return floatFieldMatches(upstream.OutputCostPerToken, value)
+	case "cache_read_input_token_cost":
+		return floatFieldMatches(upstream.CacheReadInputTokenCost, value)
+	case "cache_creation_input_token_cost":
+		return floatFieldMatches(upstream.CacheCreationInputTokenCost, value)
+	case "input_cost_per_token_above_200k_tokens":
+		return floatFieldMatches(upstream.InputCostPerTokenAbove200kTokens, value)
+	case "output_cost_per_token_above_200k_tokens":
+		return floatFieldMatches(upstream.OutputCostPerTokenAbove200kTokens, value)
+	case "cache_read_input_token_cost_above_200k_tokens":
+		return floatFieldMatches(upstream.CacheReadInputTokenCostAbove200kTokens, value)
+	case "context_length":
+		return intFieldMatches(upstream.ContextLength, value)
+	case "max_output_tokens":
+		return intFieldMatches(upstream.MaxOutputTokens, value)
+	case "is_deprecated":
+		v, ok := value.(bool)
+		return ok && upstream.IsDeprecated == v
+	default:
+		return false
+	}
+}
+
+func floatFieldMatches(upstream *float64, value any) bool {
+	if upstream == nil {
+		return false
+	}
+	v, ok := value.(float64)
+	return ok && ratesEqual(*upstream, v)
+}
+
+func intFieldMatches(upstream *int, value any) bool {
+	if upstream == nil {
+		return false
+	}
+	v, ok := value.(int)
+	return ok && *upstream == v
+}
+
+// ratesEqual compares per-token rates with a small tolerance. Dividing a
+// per-million rate by tokensPerMillion can land a few ulps away from the
+// same rate written directly in the datasheet, and rates are quoted far
+// coarser than this tolerance, so a near-equal pair is the same rate.
+func ratesEqual(a, b float64) bool {
+	if a == b {
+		return true
+	}
+	diff := math.Abs(a - b)
+	if diff <= 1e-12 {
+		return true
+	}
+	scale := math.Max(math.Abs(a), math.Abs(b))
+	return diff <= scale*1e-9
 }
 
 // marshalPatch encodes a patch with sorted keys. Byte-stable output keeps
