@@ -68,8 +68,9 @@ type Status struct {
 }
 
 // ProviderStatus is the provider-level switch for usage-synced budgets. Enabled
-// is the effective state after the provider preference, config.json and the
-// source check; keys of the provider are on by default while it is on.
+// is the effective state after the provider preference and config.json, and on
+// by default for a configured provider with a usable source; keys of the
+// provider are on by default while it is on.
 type ProviderStatus struct {
 	Provider  string `json:"provider"`
 	Supported bool   `json:"supported"`
@@ -206,7 +207,8 @@ type resolution struct {
 // resolve applies the provider switch and then the key switch. A provider is
 // supported when config.json names it, names one of its keys, or it has a
 // usage source of its own. Its switch is the provider preference, else its
-// config.json entry, else (for one key) that key's own config.json policy.
+// config.json entry, else (for one key) that key's own config.json policy,
+// else on when the provider is configured here and its source is usable.
 // Keys of an on provider are on unless the key preference or the key's
 // config.json policy turns them off.
 func (p *Plugin) resolve(provider schemas.ModelProvider, key *registry.ProviderKey) resolution {
@@ -292,7 +294,17 @@ func (p *Plugin) providerOn(settings Settings, provider schemas.ModelProvider, k
 	if providerPolicy, ok := settings.Providers[provider]; ok {
 		return providerPolicy.Enabled
 	}
-	return keyConfigured && keyPolicy.Enabled
+	if keyConfigured {
+		return keyPolicy.Enabled
+	}
+	// Default on for a provider configured here whose source is usable. A
+	// provider the gateway does not serve stays off, as does a source that
+	// needs credentials it does not have (a session cookie, an endpoint)
+	// until its policy supplies them.
+	if _, present := p.live.Collections.Providers.Get(string(provider)); !present {
+		return false
+	}
+	return sourceAvailable(Config{Provider: provider})
 }
 
 // providerPreferred reports whether the provider preference explicitly turns
@@ -374,17 +386,15 @@ func refreshSeconds(policy Policy) int {
 }
 
 func sourceAvailable(cfg Config) bool {
-	source, err := New(cfg)
-	if err != nil {
-		return false
-	}
-	switch source.Name() {
+	switch sourceName(cfg) {
+	case "opencode", "opencode-go", "opencode-zen", "deepseek":
+		return true
 	case "perplexity":
 		return cfg.resolvedCookie() != ""
-	case "generic":
+	case "generic", "custom":
 		return strings.TrimSpace(cfg.Endpoint) != ""
 	default:
-		return true
+		return false
 	}
 }
 

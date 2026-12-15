@@ -173,8 +173,10 @@ off. Optional policies go in its `config.json` entry.
 Provider policies are defaults. A key policy replaces its provider default.
 Providers with a built-in source (OpenCode, DeepSeek, Perplexity) or a
 `config.json` policy show a **Usage-synced budgets & limits** switch at the top
-of the provider's **Governance** tab. It is off unless its `config.json` policy
-enables it. While it is on, every key of the provider is on by default; the
+of the provider's **Governance** tab. It is on by default for a configured
+provider whose source is usable, unless a provider preference or its
+`config.json` policy turns it off. While it is on, every key of the provider is
+on by default; the
 **Usage-synced budget** switch after **Content logging** in the key editor and
 the add-key dialog turns one key off. While the provider switch is off, the key
 switch is disabled and no key has a budget. Switching needs a config store.

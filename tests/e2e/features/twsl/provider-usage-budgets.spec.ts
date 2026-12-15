@@ -112,9 +112,21 @@ test("lists every key with its budget state and refreshes usage in the Budgets t
       route.fulfill({ json: { model_configs: [], total_count: 0 } }),
     );
     await page.goto("/workspace/model-limits");
+    // Automatic budgets are rows in the limits table under the toolbar, not a
+    // section above it: the controls stay on top and no empty state renders.
+    await expect(page.getByTestId("model-limits-search-input")).toBeVisible();
+    await expect(
+      page.getByTestId("model-limits-table").getByTestId("auto-budget-row").filter({ hasText: keyData.name }),
+    ).toBeVisible();
+    await expect(page.getByTestId("model-limits-button-create")).toHaveCount(1);
     const automaticBudget = page.getByTestId("auto-budget-row").filter({ hasText: keyData.name });
     await expect(automaticBudget).toContainText("Automatic");
     await expect(automaticBudget).toContainText("2 / 5 requests");
+    await page.getByTestId("model-limits-search-input").fill("no-such-key");
+    await expect(automaticBudget).toHaveCount(0);
+    await page.getByTestId("model-limits-search-input").fill(keyData.name);
+    await expect(automaticBudget).toBeVisible();
+    await page.getByTestId("model-limits-search-input").fill("");
     await automaticBudget.getByTestId("auto-budget-delete-btn").click();
     await page.getByTestId("auto-budget-delete-confirm").click();
     await expect(automaticBudget).toHaveCount(0);

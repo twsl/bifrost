@@ -123,6 +123,17 @@ func BenchmarkUsageBudgetTrackedProvider(b *testing.B) {
 	}
 }
 
+func BenchmarkUsageBudgetDefaultOnProvider(b *testing.B) {
+	p := testUsagePlugin(b)
+	p.settings.Put(PluginName, Settings{})
+	ctx := schemas.NewBifrostContext(b.Context(), time.Time{})
+	req := &schemas.BifrostRequest{ChatRequest: &schemas.BifrostChatRequest{Provider: schemas.OpencodeGo}}
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _, _ = p.PreLLMHook(ctx, req)
+	}
+}
+
 func BenchmarkUsageBudgetLimited(b *testing.B) {
 	p := testUsagePlugin(b)
 	ctx := schemas.NewBifrostContext(b.Context(), time.Time{})
@@ -278,7 +289,7 @@ func TestUsageBudgetEffectiveEnablement(t *testing.T) {
 		wantProvider bool
 		wantKey      bool
 	}{
-		{name: "no config and no preferences", settings: Settings{}},
+		{name: "no config and no preferences defaults on for a present provider", settings: Settings{}, wantProvider: true, wantKey: true},
 		{name: "provider preference on with no key preference", settings: Settings{}, providerPref: &on, wantProvider: true, wantKey: true},
 		{name: "provider preference on and key preference off", settings: Settings{}, providerPref: &on, keyPref: &off, wantProvider: true},
 		{name: "provider preference off and key preference on", settings: Settings{}, providerPref: &off, keyPref: &on},
@@ -329,8 +340,12 @@ func TestUsageBudgetUnsupportedProviderIsOff(t *testing.T) {
 func TestUsageBudgetPreviewNewKeyFollowsProvider(t *testing.T) {
 	p := testUsagePlugin(t)
 	p.settings.Put(PluginName, Settings{})
-	if status := p.Preview("new", schemas.OpencodeGo); status.ProviderEnabled || status.Enabled || !status.Supported {
-		t.Fatalf("provider off should preview off: %+v", status)
+	if status := p.Preview("new", schemas.OpencodeGo); !status.Supported || !status.ProviderEnabled || !status.Enabled {
+		t.Fatalf("a present provider with an available source should preview on by default: %+v", status)
+	}
+	p.SetProviderPreference(string(schemas.OpencodeGo), false)
+	if status := p.Preview("new", schemas.OpencodeGo); status.ProviderEnabled || status.Enabled {
+		t.Fatalf("provider preference off should preview off: %+v", status)
 	}
 	p.SetProviderPreference(string(schemas.OpencodeGo), true)
 	status := p.Preview("new", schemas.OpencodeGo)
@@ -339,12 +354,27 @@ func TestUsageBudgetPreviewNewKeyFollowsProvider(t *testing.T) {
 	}
 }
 
+func TestUsageBudgetDefaultsOnOnlyForPresentAvailableProviders(t *testing.T) {
+	p := testMultiProviderPlugin(t)
+	p.settings.Put(PluginName, Settings{})
+
+	if status := p.Preview("key-alpha", schemas.OpencodeGo); !status.ProviderEnabled || !status.Enabled {
+		t.Fatalf("present provider with an available source should default on: %+v", status)
+	}
+	if status := p.Preview("key-gamma", schemas.Perplexity); !status.Supported || status.Available || status.ProviderEnabled || status.Enabled {
+		t.Fatalf("present provider without a usable source should stay off: %+v", status)
+	}
+	if status := p.Preview("new", schemas.DeepSeek); !status.Supported || status.ProviderEnabled || status.Enabled {
+		t.Fatalf("a provider that is not configured should stay off by default: %+v", status)
+	}
+}
+
 func TestUsageBudgetProviderStatus(t *testing.T) {
 	p := testUsagePlugin(t)
 	p.settings.Put(PluginName, Settings{})
 
 	got := p.ProviderStatus(schemas.OpencodeGo)
-	if !got.Supported || !got.Available || got.Enabled || got.Provider != string(schemas.OpencodeGo) {
+	if !got.Supported || !got.Available || !got.Enabled || got.Provider != string(schemas.OpencodeGo) {
 		t.Fatalf("unexpected provider status with no preference: %+v", got)
 	}
 	p.SetProviderPreference(string(schemas.OpencodeGo), true)
