@@ -90,6 +90,18 @@ describe("counts", () => {
 		expect(deploymentCount(groupEntry)).toBe(0);
 	});
 
+	it("counts a group's member deployments by requested name", () => {
+		const autoGroup: VirtualProviderEntry = {
+			...groupEntry,
+			members: [
+				{ provider: "anthropic", model: "gpt-4o-free", weight: 1, deployments: { "gpt-4o": "gpt-4o-free" } },
+				{ provider: "openai", model: "gpt-4o", weight: 1, deployments: { "gpt-4o": "gpt-4o" } },
+			],
+		};
+		expect(deploymentCount(autoGroup)).toBe(1);
+		expect(deploymentsTitle(autoGroup)).toBe("gpt-4o → gpt-4o-free; gpt-4o → gpt-4o");
+	});
+
 	it("lists deployment mappings for the cell tooltip, empty when none", () => {
 		expect(deploymentsTitle(modelEntry)).toBe("fast → gpt-4o-mini; cheap → gpt-4.1-nano");
 		expect(deploymentsTitle(groupEntry)).toBe("");
@@ -227,14 +239,22 @@ describe("entryToFormValues", () => {
 		expect(values.name).toBe("subs");
 		expect(values.strategy).toBe("weighted");
 		expect(values.members).toEqual([
-			{ provider: "deepseek", model: "deepseek-chat", key_name: "", key_id: "", weight: "2" },
-			{ provider: "opencode-go", model: "flash", key_name: "sub-1", key_id: "", weight: "1" },
+			{ provider: "deepseek", model: "deepseek-chat", key_name: "", key_id: "", weight: "2", deployments: [] },
+			{ provider: "opencode-go", model: "flash", key_name: "sub-1", key_id: "", weight: "1", deployments: [] },
 		]);
 	});
 
 	it("starts a group with one empty member row", () => {
 		const values = entryToFormValues("group");
-		expect(values.members).toEqual([{ provider: "", model: "", key_name: "", key_id: "", weight: "1" }]);
+		expect(values.members).toEqual([{ provider: "", model: "", key_name: "", key_id: "", weight: "1", deployments: [] }]);
+	});
+
+	it("carries a member's deployments into the form rows", () => {
+		const values = entryToFormValues("group", {
+			...groupEntry,
+			members: [{ provider: "anthropic", model: "gpt-4o-free", weight: 1, deployments: { "gpt-4o": "gpt-4o-free" } }],
+		});
+		expect(values.members[0].deployments).toEqual([{ requested: "gpt-4o", upstream: "gpt-4o-free" }]);
 	});
 });
 
@@ -287,5 +307,23 @@ describe("buildEntryFromForm", () => {
 			{ provider: "opencode-go", model: "flash", key_name: "sub-1", key_id: "k9", weight: 1 },
 			{ provider: "deepseek", model: "deepseek-chat", weight: 2 },
 		]);
+	});
+
+	it("keeps a member's deployments on the built member", () => {
+		const entry = buildEntryFromForm("g", "group", {
+			...base,
+			name: "gpt-4o",
+			members: [
+				{
+					provider: "anthropic",
+					model: "gpt-4o-free",
+					key_name: "",
+					key_id: "",
+					weight: "1",
+					deployments: [{ requested: "gpt-4o", upstream: "gpt-4o-free" }],
+				},
+			],
+		});
+		expect(entry.members).toEqual([{ provider: "anthropic", model: "gpt-4o-free", weight: 1, deployments: { "gpt-4o": "gpt-4o-free" } }]);
 	});
 });

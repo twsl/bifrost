@@ -11,6 +11,8 @@ export interface VirtualProviderMember {
 	key_id?: string;
 	key_name?: string;
 	weight: number;
+	/** Requested model to upstream model for this member. */
+	deployments?: Record<string, string>;
 }
 
 /** One entry of a virtual provider: a single model, or a named group of members. */

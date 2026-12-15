@@ -95,13 +95,17 @@ type Entry struct {
 
 // Member is one provider/model/key target inside a group entry. A KeyID pins
 // one key; a KeyName resolves to a key of that provider by name. Leaving both
-// empty uses the provider's eligible key pool.
+// empty uses the provider's eligible key pool. Deployments, when set, restrict
+// the member to the requested models they name and map each one to the upstream
+// model it runs; the entry's own deployments still apply when the member has
+// none for the requested model.
 type Member struct {
-	Provider string  `json:"provider"`
-	Model    string  `json:"model"`
-	KeyID    string  `json:"key_id,omitempty"`
-	KeyName  string  `json:"key_name,omitempty"`
-	Weight   float64 `json:"weight"`
+	Provider    string            `json:"provider"`
+	Model       string            `json:"model"`
+	KeyID       string            `json:"key_id,omitempty"`
+	KeyName     string            `json:"key_name,omitempty"`
+	Weight      float64           `json:"weight"`
+	Deployments map[string]string `json:"deployments,omitempty"`
 }
 
 // legacyRule, legacyGroup mirror the rotation document written before virtual
@@ -198,6 +202,7 @@ func ValidateSettings(settings Settings) error {
 		if err := validateBlueprint(&provider.Blueprint); err != nil {
 			return fmt.Errorf("virtual provider %q: %w", provider.Name, err)
 		}
+		groupAutoEntries(provider)
 		if err := validateEntries(provider); err != nil {
 			return fmt.Errorf("virtual provider %q: %w", provider.Name, err)
 		}
@@ -281,6 +286,9 @@ func validateEntry(entry *Entry) error {
 			}
 			if member.Weight < 0 {
 				return fmt.Errorf("group %q member %d: weight must not be negative", entry.Name, k)
+			}
+			if err := validateDeployments(member.Deployments); err != nil {
+				return fmt.Errorf("group %q member %d: %w", entry.Name, k, err)
 			}
 		}
 		return nil

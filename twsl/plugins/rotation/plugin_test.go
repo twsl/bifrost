@@ -845,8 +845,8 @@ func TestValidatedSubscriptionFirstScenario(t *testing.T) {
 
 // TestAutoProviderGroupsModelsByStrippedName pins the auto blueprint: models
 // are grouped by their name with known provider prefixes stripped, only names
-// more than one provider serves are proposed, and each serving model becomes
-// an entry that answers only its stripped name.
+// more than one provider serves are proposed, and each group becomes one
+// ordered group entry whose members each answer only its stripped name.
 func TestAutoProviderGroupsModelsByStrippedName(t *testing.T) {
 	provider := AutoProvider("", []CatalogModel{
 		{Provider: "openai", Model: "gpt-4o"},
@@ -865,12 +865,16 @@ func TestAutoProviderGroupsModelsByStrippedName(t *testing.T) {
 		t.Fatalf("auto provider = %+v, want name %q, blueprint %q, round-robin", provider, DefaultAutoProviderName, BlueprintAuto)
 	}
 	want := []Entry{
-		{Type: EntryTypeModel, Weight: 1, Provider: "anthropic", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
-		{Type: EntryTypeModel, Weight: 1, Provider: "groq", Model: "openai/gpt-4o", Deployments: map[string]string{"gpt-4o": "openai/gpt-4o"}},
-		{Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
-		{Type: EntryTypeModel, Weight: 1, Provider: "openrouter", Model: "openai/gpt-4o", Deployments: map[string]string{"gpt-4o": "openai/gpt-4o"}},
-		{Type: EntryTypeModel, Weight: 1, Provider: "groq", Model: "llama-3", Deployments: map[string]string{"llama-3": "llama-3"}},
-		{Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "llama-3", Deployments: map[string]string{"llama-3": "llama-3"}},
+		{Type: EntryTypeGroup, Name: "gpt-4o", Weight: 1, Strategy: StrategyOrdered, Members: []Member{
+			{Provider: "anthropic", Model: "gpt-4o", Weight: 1, Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+			{Provider: "groq", Model: "openai/gpt-4o", Weight: 1, Deployments: map[string]string{"gpt-4o": "openai/gpt-4o"}},
+			{Provider: "openai", Model: "gpt-4o", Weight: 1, Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+			{Provider: "openrouter", Model: "openai/gpt-4o", Weight: 1, Deployments: map[string]string{"gpt-4o": "openai/gpt-4o"}},
+		}},
+		{Type: EntryTypeGroup, Name: "llama-3", Weight: 1, Strategy: StrategyOrdered, Members: []Member{
+			{Provider: "groq", Model: "llama-3", Weight: 1, Deployments: map[string]string{"llama-3": "llama-3"}},
+			{Provider: "openai", Model: "llama-3", Weight: 1, Deployments: map[string]string{"llama-3": "llama-3"}},
+		}},
 	}
 	if len(provider.Entries) != len(want) {
 		t.Fatalf("auto entries = %+v, want %+v", provider.Entries, want)
@@ -878,12 +882,20 @@ func TestAutoProviderGroupsModelsByStrippedName(t *testing.T) {
 	for i := range want {
 		got := provider.Entries[i]
 		got.ID = ""
-		if got.Type != want[i].Type || got.Weight != want[i].Weight || got.Provider != want[i].Provider || got.Model != want[i].Model || len(got.Deployments) != 1 || got.Deployments == nil {
+		if got.Type != want[i].Type || got.Name != want[i].Name || got.Weight != want[i].Weight || got.Strategy != want[i].Strategy || len(got.Deployments) != 0 {
 			t.Fatalf("entry[%d] = %+v, want %+v", i, provider.Entries[i], want[i])
 		}
-		for requested, upstream := range want[i].Deployments {
-			if got.Deployments[requested] != upstream {
-				t.Fatalf("entry[%d] deployments = %v, want %v", i, got.Deployments, want[i].Deployments)
+		if len(got.Members) != len(want[i].Members) {
+			t.Fatalf("entry[%d] members = %+v, want %+v", i, got.Members, want[i].Members)
+		}
+		for j, member := range got.Members {
+			if member.Provider != want[i].Members[j].Provider || member.Model != want[i].Members[j].Model || member.Weight != want[i].Members[j].Weight || len(member.Deployments) != 1 {
+				t.Fatalf("entry[%d] member[%d] = %+v, want %+v", i, j, member, want[i].Members[j])
+			}
+			for requested, upstream := range want[i].Members[j].Deployments {
+				if member.Deployments[requested] != upstream {
+					t.Fatalf("entry[%d] member[%d] deployments = %v, want %v", i, j, member.Deployments, want[i].Members[j].Deployments)
+				}
 			}
 		}
 	}
@@ -924,12 +936,12 @@ func TestStrippedModelNameKeepsUnknownPrefixes(t *testing.T) {
 		{Provider: "openai", Model: "meta-llama/Llama-3.1-8B"},
 		{Provider: "groq", Model: "meta-llama/Llama-3.1-8B"},
 	})
-	if len(provider.Entries) != 2 {
-		t.Fatalf("a shared namespaced name must propose both providers: %+v", provider.Entries)
+	if len(provider.Entries) != 1 || provider.Entries[0].Type != EntryTypeGroup || len(provider.Entries[0].Members) != 2 {
+		t.Fatalf("a shared namespaced name must propose both providers in one group: %+v", provider.Entries)
 	}
-	for _, entry := range provider.Entries {
-		if entry.Deployments["meta-llama/Llama-3.1-8B"] != "meta-llama/Llama-3.1-8B" {
-			t.Fatalf("entry deployments = %v, want the full namespaced name", entry.Deployments)
+	for _, member := range provider.Entries[0].Members {
+		if member.Deployments["meta-llama/Llama-3.1-8B"] != "meta-llama/Llama-3.1-8B" {
+			t.Fatalf("member deployments = %v, want the full namespaced name", member.Deployments)
 		}
 	}
 }
@@ -948,32 +960,47 @@ func TestAutoProviderGroupsFreeModelsFirst(t *testing.T) {
 		{Provider: "anthropic", Model: "solo-free"},
 	})
 	// solo-free groups solo across openai and anthropic, so the group is
-	// proposed; its free entries lead it.
-	want := []struct{ provider, model, upstream string }{
-		{"anthropic", "gpt-4o-free", "gpt-4o-free"},
-		{"groq", "openai/gpt-4o", "openai/gpt-4o"},
-		{"openai", "gpt-4o", "gpt-4o"},
-		{"anthropic", "solo-free", "solo-free"},
-		{"openai", "solo-free", "solo-free"},
-		{"openai", "solo", "solo"},
+	// proposed; its free members lead it. Each stripped name is one group
+	// entry holding every provider that serves it.
+	want := []struct {
+		group   string
+		members []struct{ provider, model, upstream string }
+	}{
+		{"gpt-4o", []struct{ provider, model, upstream string }{
+			{"anthropic", "gpt-4o-free", "gpt-4o-free"},
+			{"groq", "openai/gpt-4o", "openai/gpt-4o"},
+			{"openai", "gpt-4o", "gpt-4o"},
+		}},
+		{"solo", []struct{ provider, model, upstream string }{
+			{"anthropic", "solo-free", "solo-free"},
+			{"openai", "solo-free", "solo-free"},
+			{"openai", "solo", "solo"},
+		}},
 	}
 	if len(provider.Entries) != len(want) {
-		t.Fatalf("auto entries = %+v, want %d entries", provider.Entries, len(want))
+		t.Fatalf("auto entries = %+v, want %d group entries", provider.Entries, len(want))
 	}
 	for i, w := range want {
 		entry := provider.Entries[i]
-		if entry.Provider != w.provider || entry.Model != w.model {
-			t.Fatalf("entry[%d] = %s/%s, want %s/%s (full %+v)", i, entry.Provider, entry.Model, w.provider, w.model, provider.Entries)
+		if entry.Type != EntryTypeGroup || entry.Name != w.group || entry.Strategy != StrategyOrdered {
+			t.Fatalf("entry[%d] = %+v, want ordered group %q", i, entry, w.group)
 		}
-		bare := StrippedModelName(w.model)
-		if entry.Deployments[bare] != w.upstream {
-			t.Fatalf("entry[%d] deployments = %v, want %s -> %s", i, entry.Deployments, bare, w.upstream)
+		if len(entry.Members) != len(w.members) {
+			t.Fatalf("entry[%d] members = %+v, want %d members", i, entry.Members, len(w.members))
+		}
+		for j, m := range w.members {
+			member := entry.Members[j]
+			if member.Provider != m.provider || member.Model != m.model {
+				t.Fatalf("entry[%d] member[%d] = %s/%s, want %s/%s (full %+v)", i, j, member.Provider, member.Model, m.provider, m.model, entry)
+			}
+			if member.Deployments[w.group] != m.upstream {
+				t.Fatalf("entry[%d] member[%d] deployments = %v, want %s -> %s", i, j, member.Deployments, w.group, m.upstream)
+			}
 		}
 	}
 
-	// With the strategy edited from the round-robin default to ordered, the
-	// free target is the first attempt for its stripped name.
-	provider.Strategy = StrategyOrdered
+	// The free member is the first attempt for its stripped name, whatever
+	// strategy the provider itself carries.
 	plugin, err := New(Settings{Providers: []VirtualProvider{provider}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1002,10 +1029,117 @@ func TestAutoBlueprintValidation(t *testing.T) {
 	}
 }
 
-// TestAutoProviderRoundRobinServesSharedModels pins that a proposed auto
-// provider rotates between the providers serving the requested stripped name
-// and leaves models no entry serves untouched.
-func TestAutoProviderRoundRobinServesSharedModels(t *testing.T) {
+// TestAutoBlueprintGroupsFlatEntries pins that validation folds the flat
+// per-provider model entries an earlier auto proposal stored into one group
+// entry per requested name, keeping member order, weights, keys and
+// deployments, while a non-auto provider and a lone model entry keep their
+// shape.
+func TestAutoBlueprintGroupsFlatEntries(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{
+		{Name: "auto", Blueprint: BlueprintAuto, Strategy: StrategyOrdered, Entries: []Entry{
+			{ID: "free", Type: EntryTypeModel, Weight: 2, Provider: "anthropic", Model: "gpt-4o-free", Deployments: map[string]string{"gpt-4o": "gpt-4o-free"}},
+			{ID: "paid", Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "gpt-4o", KeyName: "main", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+			{ID: "solo", Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "solo", Deployments: map[string]string{"solo": "solo"}},
+			{ID: "plain", Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "plain"},
+		}},
+		{Name: "manual", Strategy: StrategyOrdered, Entries: []Entry{
+			{ID: "m1", Type: EntryTypeModel, Weight: 1, Provider: "openai", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+			{ID: "m2", Type: EntryTypeModel, Weight: 1, Provider: "anthropic", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+		}},
+	}}
+	if err := ValidateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	auto := settings.Providers[0]
+	if len(auto.Entries) != 3 {
+		t.Fatalf("auto entries = %+v, want one group plus the lone and plain entries", auto.Entries)
+	}
+	group := auto.Entries[0]
+	if group.Type != EntryTypeGroup || group.Name != "gpt-4o" || group.Strategy != StrategyOrdered || group.ID != "free" {
+		t.Fatalf("grouped entry = %+v, want ordered group gpt-4o keeping the first entry id", group)
+	}
+	if len(group.Members) != 2 || group.Members[0].Provider != "anthropic" || group.Members[0].Model != "gpt-4o-free" || group.Members[0].Weight != 2 || group.Members[0].Deployments["gpt-4o"] != "gpt-4o-free" {
+		t.Fatalf("group members = %+v, want the free entry first with its weight and deployment", group.Members)
+	}
+	if group.Members[1].Provider != "openai" || group.Members[1].KeyName != "main" || group.Members[1].Deployments["gpt-4o"] != "gpt-4o" {
+		t.Fatalf("group members = %+v, want the paid entry with its key name", group.Members)
+	}
+	if auto.Entries[1].Type != EntryTypeModel || auto.Entries[1].ID != "solo" || auto.Entries[2].ID != "plain" {
+		t.Fatalf("lone entries = %+v, want them kept as model entries", auto.Entries[1:])
+	}
+	// Regrouping is stable: validating the grouped shape changes nothing.
+	before := auto.Entries[0].ID
+	if err := ValidateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Providers[0].Entries[0].ID != before || len(settings.Providers[0].Entries) != 3 {
+		t.Fatalf("second validation regrouped again: %+v", settings.Providers[0].Entries)
+	}
+	if settings.Providers[1].Entries[0].Type != EntryTypeModel {
+		t.Fatalf("a manual provider's entries must not be regrouped: %+v", settings.Providers[1].Entries)
+	}
+
+	// The regrouped provider routes the shared name free-first; the entry
+	// without deployments follows as the catch-all it always was.
+	plugin, err := New(settings, liveWithKeys(t, map[string]map[string]string{"openai": {"main": "k-main"}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider("auto")) })
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "gpt-4o"), []target{
+		{provider: "anthropic", model: "gpt-4o-free"},
+		{provider: "openai", model: "gpt-4o", keyID: "k-main"},
+		{provider: "openai", model: "plain"},
+	})
+}
+
+// TestGroupMemberDeploymentsRestrictAndRemap pins that a group member's own
+// deployments restrict it to the requested models it names and remap the
+// upstream model per member, ahead of the entry's deployments.
+func TestGroupMemberDeploymentsRestrictAndRemap(t *testing.T) {
+	settings := Settings{Providers: []VirtualProvider{{
+		Name: "member-deploy", Strategy: StrategyOrdered,
+		Entries: []Entry{{
+			ID: "group", Type: EntryTypeGroup, Name: "gpt-4o", Strategy: StrategyOrdered,
+			Members: []Member{
+				{Provider: "anthropic", Model: "gpt-4o-free", Weight: 1, Deployments: map[string]string{"gpt-4o": "gpt-4o-free"}},
+				{Provider: "openai", Model: "gpt-4o", Weight: 1, Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+				{Provider: "openai", Model: "other", Weight: 1, Deployments: map[string]string{"other": "other-upstream"}},
+			},
+		}},
+	}}}
+	plugin, err := New(settings, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider("member-deploy")) })
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "gpt-4o"), []target{
+		{provider: "anthropic", model: "gpt-4o-free"},
+		{provider: "openai", model: "gpt-4o"},
+	})
+	assertChain(t, plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "other"), []target{
+		{provider: "openai", model: "other-upstream"},
+	})
+	if got := plugin.plan(schemas.NewBifrostContext(t.Context(), time.Time{}), &settings.Providers[0], "unlisted"); len(got) != 0 {
+		t.Fatalf("members naming only other models must not serve: %+v", got)
+	}
+
+	bad := Settings{Providers: []VirtualProvider{{
+		Name: "bad-member", Strategy: StrategyOrdered,
+		Entries: []Entry{{
+			Type: EntryTypeGroup, Name: "g", Strategy: StrategyOrdered,
+			Members: []Member{{Provider: "openai", Model: "gpt-4o", Deployments: map[string]string{"": "gpt-4o"}}},
+		}},
+	}}}
+	if err := ValidateSettings(bad); err == nil {
+		t.Fatal("an empty member deployment key must be rejected")
+	}
+}
+
+// TestAutoProviderGroupServesSharedModels pins that a proposed auto
+// provider serves a shared stripped name from its one group entry, in member
+// order, and leaves models no entry serves untouched.
+func TestAutoProviderGroupServesSharedModels(t *testing.T) {
 	const name = "auto-rr-team"
 	proposed := AutoProvider(name, []CatalogModel{
 		{Provider: "openai", Model: "gpt-4o"},
@@ -1018,20 +1152,17 @@ func TestAutoProviderRoundRobinServesSharedModels(t *testing.T) {
 	}
 	t.Cleanup(func() { schemas.UnregisterKnownProvider(schemas.ModelProvider(name)) })
 
-	primaries := make([]string, 0, 4)
-	for range 4 {
+	for range 2 {
 		ctx, req := virtualRequest(t, schemas.ModelProvider(name), "gpt-4o")
 		if err := plugin.PreRequestHook(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		provider, model, fallbacks := req.GetRequestFields()
-		if model != "gpt-4o" || len(fallbacks) != 1 || fallbacks[0].Model != "gpt-4o" {
-			t.Fatalf("chain for a shared name = %s/%s + %v, want both providers on gpt-4o only", provider, model, fallbacks)
-		}
-		primaries = append(primaries, string(provider))
-	}
-	if primaries[0] == primaries[1] || primaries[0] != primaries[2] || primaries[1] != primaries[3] {
-		t.Fatalf("round-robin primaries = %v, want alternating providers", primaries)
+		// The group's members serve in their listed order on every request:
+		// the first provider is primary, the other is its only fallback.
+		assertChain(t, chainOf(ctx, req), []target{
+			{provider: "anthropic", model: "gpt-4o"},
+			{provider: "openai", model: "gpt-4o"},
+		})
 	}
 
 	ctx, req := virtualRequest(t, schemas.ModelProvider(name), "only-openai")
@@ -1197,6 +1328,17 @@ func TestExposedModels(t *testing.T) {
 					Members: []Member{{Provider: "a", Model: "zeta"}}},
 			}},
 			want: []string{"fast"},
+		},
+		{
+			name: "group member deployments expose their keys instead of member models",
+			vp: VirtualProvider{Name: "team", Entries: []Entry{
+				{Type: EntryTypeGroup, Name: "gpt-4o", Strategy: StrategyOrdered, Members: []Member{
+					{Provider: "anthropic", Model: "gpt-4o-free", Deployments: map[string]string{"gpt-4o": "gpt-4o-free"}},
+					{Provider: "openai", Model: "gpt-4o", Deployments: map[string]string{"gpt-4o": "gpt-4o"}},
+					{Provider: "openai", Model: "plain"},
+				}},
+			}},
+			want: []string{"gpt-4o", "plain"},
 		},
 		{
 			name: "no entries expose nothing",

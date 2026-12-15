@@ -232,13 +232,14 @@ proposal (`GET /api/virtual-providers/proposal?blueprint=auto`), which searches
 the model catalog for model names served by more than one configured provider
 once known provider prefixes are stripped — `gpt-4o` from OpenAI and
 `openai/gpt-4o` from OpenRouter group together — and turns each serving model
-into a model entry that answers only its stripped name. A `-free` (or `:free`)
+into one ordered group entry per stripped name holding every provider that
+serves it, each member answering only that name. A `-free` (or `:free`)
 variant joins the group of its base name and is placed first in that group,
-ahead of the paid models. The proposed provider is named `auto` unless you
-choose another name, and its strategy defaults to round-robin between the
-providers serving each name; pick another strategy in the dialog or in the
-provider's settings to replace the default (with `ordered`, the free variants
-lead each name). Creating it stores those entries like any other: edit or
+ahead of the paid models, and the group's ordered strategy keeps it there.
+The proposed provider is named `auto` unless you choose another name, and its
+strategy defaults to round-robin between the entries; pick another strategy
+in the dialog or in the provider's settings to replace the default. Creating
+it stores those entries like any other: edit or
 delete them afterwards, and update the provider with `blueprint: "auto"` and
 no entries to rebuild them from the current catalog. Providers the catalog
 lists as virtual are never sources, so an auto provider cannot rotate into

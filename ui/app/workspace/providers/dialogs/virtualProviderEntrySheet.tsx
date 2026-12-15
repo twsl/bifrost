@@ -448,7 +448,7 @@ function MembersSection({
 					type="button"
 					variant="outline"
 					size="sm"
-					onClick={() => members.append({ provider: "", model: "", key_name: "", key_id: "", weight: "1" })}
+					onClick={() => members.append({ provider: "", model: "", key_name: "", key_id: "", weight: "1", deployments: [] })}
 					data-testid="vp-add-member-btn"
 				>
 					<PlusIcon className="h-4 w-4" />
@@ -525,6 +525,7 @@ function MemberRow({
 }: MemberRowProps) {
 	const { t } = useTranslation("models");
 	const provider = form.watch(`members.${index}.provider`);
+	const memberDeployments = form.watch(`members.${index}.deployments`) ?? [];
 	const virtualModelRule = useMemo(() => disableVirtualModels(t("virtualProviders.form.virtualModelNotTarget")), [t]);
 	return (
 		<div
@@ -622,6 +623,11 @@ function MemberRow({
 					testId={`vp-member-weight-${index}`}
 				/>
 			</div>
+			{memberDeployments.length > 0 && (
+				<p className="text-muted-foreground truncate text-xs" data-testid={`vp-member-deployments-${index}`}>
+					{memberDeployments.map((row) => `${row.requested} → ${row.upstream}`).join("; ")}
+				</p>
+			)}
 		</div>
 	);
 }
