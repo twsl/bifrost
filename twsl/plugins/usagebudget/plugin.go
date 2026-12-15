@@ -388,7 +388,7 @@ func refreshSeconds(policy Policy) int {
 
 func sourceAvailable(cfg Config) bool {
 	switch sourceName(cfg) {
-	case "opencode", "opencode-go", "opencode-zen", "deepseek":
+	case "opencode", "opencode-go", "opencode-zen", "deepseek", "copilot", "github-copilot", "githubcopilot":
 		return true
 	case "perplexity":
 		return cfg.resolvedCookie() != ""

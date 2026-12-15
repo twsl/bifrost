@@ -171,8 +171,8 @@ off. Optional policies go in its `config.json` entry.
 ```
 
 Provider policies are defaults. A key policy replaces its provider default.
-Providers with a built-in source (OpenCode, DeepSeek, Perplexity) or a
-`config.json` policy show a **Usage-synced budgets & limits** switch at the top
+Providers with a built-in source (OpenCode, DeepSeek, Perplexity, GitHub Copilot)
+or a `config.json` policy show a **Usage-synced budgets & limits** switch at the top
 of the provider's **Governance** tab. It is on by default for a configured
 provider whose source is usable, unless a provider preference or its
 `config.json` policy turns it off. While it is on, every key of the provider is
@@ -187,7 +187,11 @@ boot.
 The edition reports per-window usage, limits, reset times, and provider status.
 OpenCode rolling, weekly, and monthly quotas are supported. DeepSeek uses its
 balance endpoint. Perplexity requires a console session cookie configured as an
-environment reference such as `env.PERPLEXITY_SESSION_COOKIE`. For a generic source,
+environment reference such as `env.PERPLEXITY_SESSION_COOKIE`. GitHub Copilot
+reads its seat quota with the key's GitHub token (a fine-grained personal
+access token or a Sign in with GitHub token) and reports the premium-interaction
+and chat quotas; the inline-completions quota is not reported, since Bifrost
+never serves inline completions. For a generic source,
 configure `source: "generic"` and an operator-trusted `endpoint` returning a JSON
 `windows` array. The plugin sends the provider key to that endpoint. A generic
 prepaid balance can use a window named `balance` with `used` holding the current
