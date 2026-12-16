@@ -5917,53 +5917,6 @@
                 }
               }
             }
-          },
-          {
-            "if": {
-              "properties": {
-                "name": {
-                  "const": "models-dev-pricing"
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "config"
-              ],
-              "properties": {
-                "config": {
-                  "type": "object",
-                  "description": "Configuration for the models.dev pricing plugin. Enabled by default; set enabled=false on the plugin entry to disable it.",
-                  "properties": {
-                    "url": {
-                      "type": "string",
-                      "format": "uri",
-                      "description": "URL of the models.dev catalog. Defaults to https://models.dev/api.json. config.json also accepts file:// for air-gapped deployments; the API accepts http(s) only."
-                    },
-                    "interval_seconds": {
-                      "type": "integer",
-                      "minimum": 60,
-                      "default": 86400,
-                      "description": "Background refresh interval in seconds."
-                    },
-                    "initial_delay_seconds": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "default": 30,
-                      "description": "How long to wait for live models to be seeded before the first sync. The wait ends early once any configured provider has models."
-                    },
-                    "modes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Pricing modes to write an override for. Defaults to [\"chat\"]. Only modes Bifrost prices are accepted."
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              }
-            }
           }
         ],
         "additionalProperties": false
@@ -7390,204 +7343,6 @@
         }
       ]
     },
-<<<<<<< HEAD
-=======
-    "routing_target": {
-      "type": "object",
-      "description": "A single weighted routing target within a rule. All fields except weight are optional; omitting provider or model means use the incoming request value. Weights across all targets in a rule must sum to 1.",
-      "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Target provider name (e.g., 'openai', 'azure'). Omit to use the incoming request provider"
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Target model name. Omit to use the incoming request model"
-        },
-        "provider_key_name": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Optional provider key name. Resolved to internal key_id at config load time. Requires provider."
-        },
-        "key_id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Optional provider key ID to pin for this target. Requires provider. Not together with provider_key_name."
-        },
-        "weight": {
-          "type": "number",
-          "description": "Probability weight for this target (must be > 0). All weights in a rule must sum to 1",
-          "exclusiveMinimum": 0,
-          "maximum": 1
-        },
-        "ttft_timeout_ms": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 300000,
-          "description": "Time-to-first-token (TTFT) deadline in milliseconds for streaming requests routed to this target. An attempt that produces no first token in time is cut off and the next fallback runs. The last attempt is never cut off, so the setting only takes effect when fallbacks exist. Omit to disable."
-        }
-      },
-      "required": [
-        "weight"
-      ],
-      "dependentRequired": {
-        "key_id": [
-          "provider"
-        ],
-        "provider_key_name": [
-          "provider"
-        ]
-      },
-      "not": {
-        "required": [
-          "key_id",
-          "provider_key_name"
-        ]
-      },
-      "additionalProperties": false
-    },
-    "routing_rule": {
-      "type": "object",
-      "description": "Routing rule for dynamic provider/model selection",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique routing rule ID. Optional: a rule without an id is matched to the stored rule with the same name, scope and scope_id, and gets a generated ID the first time it is stored, so name must be unique within the scope. A rule with an id is matched by id, so changing the id creates a new rule; with source_of_truth split the old rule stays in the database."
-        },
-        "name": {
-          "type": "string",
-          "description": "Human-readable rule name"
-        },
-        "description": {
-          "type": "string",
-          "description": "Optional description of the rule"
-        },
-        "enabled": {
-          "type": "boolean",
-          "description": "Whether the rule is enabled",
-          "default": true
-        },
-        "cel_expression": {
-          "type": "string",
-          "description": "CEL (Common Expression Language) expression for rule evaluation"
-        },
-        "target_rotation": {
-          "type": "string",
-          "enum": ["", "weighted", "ordered"],
-          "description": "Use the targets of a terminal rule as a virtual provider for a model alias. Each target must explicitly name its provider and model. Weighted mode chooses a weighted-random primary. Remaining members and ordered mode try higher weights first."
-        },
-        "chain_rule": {
-          "type": "boolean",
-          "default": false,
-          "description": "If true, re-evaluates routing chain after this rule matches"
-        },
-        "targets": {
-          "type": "array",
-          "minItems": 1,
-          "description": "Weighted routing targets. Weights must sum to 1. Omit provider or model to use the incoming request value.",
-          "items": {
-            "$ref": "#/$defs/routing_target"
-          }
-        },
-        "provider": false,
-        "model": false,
-        "fallbacks": {
-          "type": "array",
-          "description": "Fallback provider chain in order",
-          "items": {
-            "$ref": "#/$defs/routing_fallback"
-          }
-        },
-        "scope": {
-          "type": "string",
-          "enum": [
-            "global",
-            "team",
-            "customer",
-            "virtual_key"
-          ],
-          "description": "Rule scope level. User-scoped rules can be created through the API and UI only: config.json does not support them, and a user-scoped rule in it is dropped at load with a warning.",
-          "default": "global"
-        },
-        "scope_id": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "ID (not name) of the team, customer or virtual key. Required for non-global scopes; ignored for global. A new rule whose scope_id does not resolve is dropped at load with a warning; an edit that does not resolve keeps the stored rule, if the stored rule's own scope still resolves, and is dropped otherwise."
-        },
-        "priority": {
-          "type": "integer",
-          "description": "Evaluation order within the rule's scope (scope plus scope_id); lower runs first. Must be unique within that scope, counting disabled rules and rules created in the UI or API. Defaults to 0, so two rules in one scope that both omit priority collide, and at startup Bifrost keeps the first and skips the other with a warning. A rule whose priority is held by a stored rule that config.json does not declare (for example the old row left behind by changing a rule's id) is also skipped with a warning. Give every rule that shares a scope its own priority.",
-          "default": 0
-        },
-        "query": {
-          "description": "Visual rule builder state for the management UI (react-querybuilder). Omitted unless exported from the dashboard. Not evaluated at routing runtime (cel_expression is). When present, must include combinator and rules[] so arbitrary metadata cannot be mistaken for builder state.",
-          "anyOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "object",
-              "required": [
-                "combinator",
-                "rules"
-              ],
-              "properties": {
-                "combinator": {
-                  "type": "string",
-                  "enum": [
-                    "and",
-                    "or"
-                  ]
-                },
-                "rules": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  },
-                  "description": "Leaf rules (field, operator, value) and/or nested combinator+rules groups from the query builder."
-                }
-              },
-              "additionalProperties": true
-            }
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "targets"
-      ],
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "scope": {
-            "enum": [
-              "team",
-              "customer",
-              "virtual_key"
-            ]
-          }
-        },
-        "required": [
-          "scope"
-        ]
-      },
-      "then": {
-        "required": [
-          "scope_id"
-        ],
-        "properties": {
-          "scope_id": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      }
-    },
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
     "virtual_key_provider_config": {
       "type": "object",
       "description": "Provider configuration for a virtual key",
@@ -17285,7 +17040,7 @@
               },
               "condition": {
                 "type": "object",
-                "description": "Signals that trigger the circuit to open",
+                "description": "Response signals that trigger the circuit to open",
                 "properties": {
                   "operator": {
                     "type": "string",
@@ -17295,137 +17050,43 @@
                   },
                   "signals": {
                     "type": "array",
-                    "description": "List of signals to evaluate. At least one required.",
+                    "description": "List of response signals to evaluate",
                     "items": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "response_header"
-                              ],
-                              "description": "Inspect an HTTP response header."
-                            },
-                            "header_name": {
-                              "type": "string",
-                              "pattern": "\\S",
-                              "description": "HTTP response header name to inspect (case-insensitive)."
-                            },
-                            "header_value": {
-                              "type": "string",
-                              "description": "Trips when the header equals this value (case-insensitive). Mutually exclusive with header_contains."
-                            },
-                            "header_contains": {
-                              "type": "string",
-                              "description": "Trips when the header value contains this substring (case-insensitive). Mutually exclusive with header_value. If neither is set, trips when the header is present."
-                            }
-                          },
-                          "required": [
-                            "source",
-                            "header_name"
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "response_header"
                           ],
-                          "additionalProperties": false,
-                          "not": {
-                            "required": [
-                              "header_value",
-                              "header_contains"
-                            ],
-                            "properties": {
-                              "header_value": {
-                                "pattern": "\\S"
-                              },
-                              "header_contains": {
-                                "pattern": "\\S"
-                              }
-                            }
-                          }
+                          "description": "What part of the HTTP response to inspect"
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "response_status"
-                              ],
-                              "description": "Inspect the provider's HTTP status code."
-                            },
-                            "status_code": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599,
-                              "description": "Trips when the status equals this code."
-                            },
-                            "status_min": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599,
-                              "description": "Inclusive lower bound of the status range."
-                            },
-                            "status_max": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599,
-                              "description": "Inclusive upper bound of the status range."
-                            }
-                          },
-                          "required": [
-                            "source"
-                          ],
-                          "additionalProperties": false,
-                          "anyOf": [
-                            {
-                              "required": [
-                                "status_code"
-                              ]
-                            },
-                            {
-                              "required": [
-                                "status_min"
-                              ]
-                            },
-                            {
-                              "required": [
-                                "status_max"
-                              ]
-                            }
-                          ]
+                        "header_name": {
+                          "type": "string",
+                          "pattern": "\\S",
+                          "description": "HTTP response header name to inspect"
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "usage_budget_reached"
-                              ],
-                              "description": "Trips while a provider key's usage budget is exhausted. The circuit follows the budget and closes when it resets."
-                            }
-                          },
-                          "required": [
-                            "source"
-                          ],
-                          "additionalProperties": false
+                        "header_value": {
+                          "type": "string",
+                          "description": "Trips when the header equals this value (case-insensitive). Mutually exclusive with header_contains."
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "governance_limit_reached"
-                              ],
-                              "description": "Trips while a governance budget or rate limit is exhausted for the route. The circuit follows the limit and closes when it resets."
-                            }
-                          },
-                          "required": [
-                            "source"
-                          ],
-                          "additionalProperties": false
+                        "header_contains": {
+                          "type": "string",
+                          "description": "Trips when the header value contains this substring (case-insensitive). Mutually exclusive with header_value. If neither is set, trips when the header is present."
                         }
-                      ]
+                      },
+                      "required": [
+                        "source",
+                        "header_name"
+                      ],
+                      "not": {
+                        "required": ["header_value", "header_contains"],
+                        "properties": {
+                          "header_value": { "pattern": "\\S" },
+                          "header_contains": { "pattern": "\\S" }
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "minItems": 1
                   }
@@ -17440,7 +17101,7 @@
                   { "type": "string", "pattern": "^(|0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|\u00b5s|\u03bcs|ms|s|m|h))+)$" },
                   { "type": "integer", "minimum": 0 }
                 ],
-                "description": "How long to keep a response-signal circuit open when no header-based cooldown is available. Budget and limit signals ignore this and follow the exhausted limit instead. A Go duration string such as '30s', '5m' or '1m30s', or integer nanoseconds. Empty or omitted means 30s."
+                "description": "How long to keep the circuit open when no header-based cooldown is available. A Go duration string such as '30s', '5m' or '1m30s', or integer nanoseconds. Empty or omitted means 30s."
               },
               "cooldown_header": {
                 "type": "string",

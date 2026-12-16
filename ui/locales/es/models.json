@@ -1737,8 +1737,6 @@
 		"noChangePermission": "No tienes permiso para cambiar las anulaciones de precios"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Rotación de destinos",
 		"rotationSingle": "Seleccionar un destino",
 		"rotationWeighted": "Rotación ponderada con conmutación por error",
@@ -1754,7 +1752,6 @@
 		"newRule": "Nueva regla",
 		"newRuleAria": "Añadir regla de enrutamiento",
 		"createFirstAria": "Crea tu primera regla de enrutamiento",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Ver Árbol",
 		"viewTreeAria": "Ver árbol de enrutamiento",
 		"circuitBreakerTitle": "Interruptor de circuito",

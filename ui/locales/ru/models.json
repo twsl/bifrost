@@ -1767,8 +1767,6 @@
 		"noChangePermission": "У вас нет прав на изменение переопределений цен"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Ротация целей",
 		"rotationSingle": "Выбрать одну цель",
 		"rotationWeighted": "Взвешенная ротация с переключением при сбое",
@@ -1784,7 +1782,6 @@
 		"newRule": "Новое правило",
 		"newRuleAria": "Добавить правило маршрутизации",
 		"createFirstAria": "Создать первое правило маршрутизации",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Просмотр дерева",
 		"viewTreeAria": "Показать дерево маршрутизации",
 		"circuitBreakerTitle": "Автоматический выключатель",

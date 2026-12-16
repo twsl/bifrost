@@ -19,17 +19,17 @@ export default function APIKeysView() {
 	const curlExample = `# Base64 encode your username:password
 # Example: echo -n "username:password" | base64
 curl --location '${getExampleBaseUrl()}/v1/chat/completions'
---header 'Content-Type: application/json' 
---header 'Accept: application/json' 
---header 'Authorization: Basic <base64_encoded_username:password>' 
---data '{ 
-  "model": "openai/gpt-4", 
-  "messages": [ 
-    { 
-      "role": "user", 
-      "content": "explain big bang?" 
-    } 
-  ] 
+--header 'Content-Type: application/json'
+--header 'Accept: application/json'
+--header 'Authorization: Basic <base64_encoded_username:password>'
+--data '{
+  "model": "openai/gpt-4",
+  "messages": [
+    {
+      "role": "user",
+      "content": "explain big bang?"
+    }
+  ]
 }'`;
 
 	const { copy: copyToClipboard } = useCopyToClipboard();

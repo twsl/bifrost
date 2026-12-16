@@ -44201,522 +44201,6 @@
         }
       }
     },
-    "/v0/management/auth-files": {
-      "get": {
-        "operationId": "listCliproxyAuthFiles",
-        "summary": "List credentials (v0 alias)",
-        "description": "v0 alias of `GET /v8/management/credentials` for stock T3 Code, which hardcodes\n`/v0/management` URLs. Response shape and data source are identical.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "files"
-                  ],
-                  "properties": {
-                    "files": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/CliproxyCredential"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v0/management/auth-files/models": {
-      "get": {
-        "operationId": "listCliproxyAuthFileModels",
-        "summary": "List models available to a credential (v0 alias)",
-        "description": "v0 alias of `GET /v8/management/credentials/models`.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "query",
-            "required": true,
-            "description": "Virtual key ID",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "models"
-                  ],
-                  "properties": {
-                    "models": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "id"
-                        ],
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Missing credential id"
-          },
-          "404": {
-            "description": "Credential not found"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v0/management/api-call": {
-      "post": {
-        "operationId": "cliproxyV0APICall",
-        "summary": "Rebuild an upstream quota probe (v0 alias)",
-        "description": "v0 alias of `POST /v8/management/requests/api-call`, with the same request and\nresponse shapes and the same URL restrictions.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CliproxyAPICallRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CliproxyAPICallResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request or unsupported upstream URL"
-          },
-          "404": {
-            "description": "Credential not found"
-          },
-          "501": {
-            "description": "Unsupported reset-credit probe",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v0/management/reset-quota": {
-      "post": {
-        "operationId": "resetCliproxyV0Quota",
-        "summary": "Clear credential cooldown (v0 alias)",
-        "description": "v0 alias of `POST /v8/management/routing/cooldown/reset`. Validates the key, then\nanswers 501: OSS Bifrost has no persisted cooldown state to clear.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "auth_index"
-                ],
-                "properties": {
-                  "auth_index": {
-                    "type": "string",
-                    "description": "Virtual key ID"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "501": {
-            "description": "Unsupported operation",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request body"
-          },
-          "404": {
-            "description": "Credential not found"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v8/management/credentials": {
-      "get": {
-        "operationId": "listCliproxyCredentials",
-        "summary": "List credentials",
-        "description": "Returns Bifrost virtual keys in the shape CLIProxyAPI uses for `GET /v8/management/credentials`.\nVirtual key secrets are never included. Requires the `cliproxyapi` plugin to be enabled.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "files"
-                  ],
-                  "properties": {
-                    "files": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/CliproxyCredential"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v8/management/credentials/models": {
-      "get": {
-        "operationId": "listCliproxyCredentialModels",
-        "summary": "List models available to a credential",
-        "description": "Reshapes the models a Bifrost virtual key may use into CLIProxyAPI's per-credential model response.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "query",
-            "required": true,
-            "description": "Virtual key ID",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "models"
-                  ],
-                  "properties": {
-                    "models": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "id"
-                        ],
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Missing credential id"
-          },
-          "404": {
-            "description": "Credential not found"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v8/management/requests/api-call": {
-      "post": {
-        "operationId": "cliproxyAPICall",
-        "summary": "Rebuild an upstream quota probe from Bifrost usage",
-        "description": "Accepts the three quota probe URLs T3 Code sends through CLIProxyAPI and returns the same\nresponse shapes, with values read from the virtual key's budgets and rate limits. Other URLs\nand upstream writes are rejected; this endpoint never forwards credentials to a remote host.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CliproxyAPICallRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CliproxyAPICallResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request or unsupported upstream URL"
-          },
-          "404": {
-            "description": "Credential not found"
-          },
-          "501": {
-            "description": "Unsupported reset-credit probe",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v8/management/routing/cooldown/reset": {
-      "post": {
-        "operationId": "resetCliproxyCooldown",
-        "summary": "Clear credential cooldown",
-        "description": "Validates a virtual key, then answers 501: OSS Bifrost has no persisted per-key cooldown\nstate, so there is nothing to clear. Enterprise adaptive-routing holds are cleared through\n`/api/adaptive-routing/conditions/clear` instead.\n",
-        "tags": [
-          "CLIProxyAPI"
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "auth_index"
-                ],
-                "properties": {
-                  "auth_index": {
-                    "type": "string",
-                    "description": "Virtual key ID"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "501": {
-            "description": "Unsupported operation",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request body"
-          },
-          "404": {
-            "description": "Credential not found"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/providers": {
       "get": {
         "operationId": "listProviders",
@@ -46032,9 +45516,6 @@
                             "items": {
                               "type": "string"
                             }
-                          },
-                          "is_virtual": {
-                            "type": "boolean"
                           }
                         }
                       }
@@ -46249,9 +45730,6 @@
                             "items": {
                               "type": "string"
                             }
-                          },
-                          "is_virtual": {
-                            "type": "boolean"
                           }
                         }
                       }
@@ -95766,109 +95244,34 @@
                               "signals": {
                                 "type": "array",
                                 "minItems": 1,
-                                "description": "List of response, budget or limit signals to evaluate. At least one required.",
+                                "description": "List of response signals to evaluate. At least one required.",
                                 "items": {
-                                  "description": "One signal evaluated against a provider response or a budget or limit.",
-                                  "oneOf": [
-                                    {
-                                      "type": "object",
-                                      "required": [
-                                        "source",
-                                        "header_name"
+                                  "type": "object",
+                                  "required": [
+                                    "source",
+                                    "header_name"
+                                  ],
+                                  "properties": {
+                                    "source": {
+                                      "type": "string",
+                                      "enum": [
+                                        "response_header"
                                       ],
-                                      "properties": {
-                                        "source": {
-                                          "type": "string",
-                                          "enum": [
-                                            "response_header"
-                                          ],
-                                          "description": "Inspect an HTTP response header."
-                                        },
-                                        "header_name": {
-                                          "type": "string",
-                                          "description": "HTTP response header name to inspect (case-insensitive)."
-                                        },
-                                        "header_value": {
-                                          "type": "string",
-                                          "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                                        },
-                                        "header_contains": {
-                                          "type": "string",
-                                          "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
-                                        }
-                                      },
-                                      "additionalProperties": false
+                                      "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
                                     },
-                                    {
-                                      "type": "object",
-                                      "required": [
-                                        "source"
-                                      ],
-                                      "properties": {
-                                        "source": {
-                                          "type": "string",
-                                          "enum": [
-                                            "response_status"
-                                          ],
-                                          "description": "Inspect the provider's HTTP status code."
-                                        },
-                                        "status_code": {
-                                          "type": "integer",
-                                          "minimum": 100,
-                                          "maximum": 599,
-                                          "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
-                                        },
-                                        "status_min": {
-                                          "type": "integer",
-                                          "minimum": 100,
-                                          "maximum": 599,
-                                          "description": "Inclusive lower bound of the status range. Either bound may be omitted."
-                                        },
-                                        "status_max": {
-                                          "type": "integer",
-                                          "minimum": 100,
-                                          "maximum": 599,
-                                          "description": "Inclusive upper bound of the status range. Either bound may be omitted."
-                                        }
-                                      },
-                                      "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
-                                      "additionalProperties": false
+                                    "header_name": {
+                                      "type": "string",
+                                      "description": "HTTP response header name to inspect (case-insensitive)."
                                     },
-                                    {
-                                      "type": "object",
-                                      "required": [
-                                        "source"
-                                      ],
-                                      "properties": {
-                                        "source": {
-                                          "type": "string",
-                                          "enum": [
-                                            "usage_budget_reached"
-                                          ],
-                                          "description": "Inspect a spent provider key usage budget."
-                                        }
-                                      },
-                                      "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                                      "additionalProperties": false
+                                    "header_value": {
+                                      "type": "string",
+                                      "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
                                     },
-                                    {
-                                      "type": "object",
-                                      "required": [
-                                        "source"
-                                      ],
-                                      "properties": {
-                                        "source": {
-                                          "type": "string",
-                                          "enum": [
-                                            "governance_limit_reached"
-                                          ],
-                                          "description": "Inspect a spent governance budget or rate limit on the route."
-                                        }
-                                      },
-                                      "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                                      "additionalProperties": false
+                                    "header_contains": {
+                                      "type": "string",
+                                      "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                                     }
-                                  ]
+                                  }
                                 }
                               }
                             }
@@ -95994,109 +95397,34 @@
                       "signals": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "List of response, budget or limit signals to evaluate. At least one required.",
+                        "description": "List of response signals to evaluate. At least one required.",
                         "items": {
-                          "description": "One signal evaluated against a provider response or a budget or limit.",
-                          "oneOf": [
-                            {
-                              "type": "object",
-                              "required": [
-                                "source",
-                                "header_name"
+                          "type": "object",
+                          "required": [
+                            "source",
+                            "header_name"
+                          ],
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "response_header"
                               ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "response_header"
-                                  ],
-                                  "description": "Inspect an HTTP response header."
-                                },
-                                "header_name": {
-                                  "type": "string",
-                                  "description": "HTTP response header name to inspect (case-insensitive)."
-                                },
-                                "header_value": {
-                                  "type": "string",
-                                  "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                                },
-                                "header_contains": {
-                                  "type": "string",
-                                  "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
-                                }
-                              },
-                              "additionalProperties": false
+                              "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
                             },
-                            {
-                              "type": "object",
-                              "required": [
-                                "source"
-                              ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "response_status"
-                                  ],
-                                  "description": "Inspect the provider's HTTP status code."
-                                },
-                                "status_code": {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599,
-                                  "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
-                                },
-                                "status_min": {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599,
-                                  "description": "Inclusive lower bound of the status range. Either bound may be omitted."
-                                },
-                                "status_max": {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599,
-                                  "description": "Inclusive upper bound of the status range. Either bound may be omitted."
-                                }
-                              },
-                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
-                              "additionalProperties": false
+                            "header_name": {
+                              "type": "string",
+                              "description": "HTTP response header name to inspect (case-insensitive)."
                             },
-                            {
-                              "type": "object",
-                              "required": [
-                                "source"
-                              ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "usage_budget_reached"
-                                  ],
-                                  "description": "Inspect a spent provider key usage budget."
-                                }
-                              },
-                              "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                              "additionalProperties": false
+                            "header_value": {
+                              "type": "string",
+                              "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
                             },
-                            {
-                              "type": "object",
-                              "required": [
-                                "source"
-                              ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "governance_limit_reached"
-                                  ],
-                                  "description": "Inspect a spent governance budget or rate limit on the route."
-                                }
-                              },
-                              "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                              "additionalProperties": false
+                            "header_contains": {
+                              "type": "string",
+                              "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                             }
-                          ]
+                          }
                         }
                       }
                     }
@@ -96199,109 +95527,34 @@
                         "signals": {
                           "type": "array",
                           "minItems": 1,
-                          "description": "List of response, budget or limit signals to evaluate. At least one required.",
+                          "description": "List of response signals to evaluate. At least one required.",
                           "items": {
-                            "description": "One signal evaluated against a provider response or a budget or limit.",
-                            "oneOf": [
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source",
-                                  "header_name"
+                            "type": "object",
+                            "required": [
+                              "source",
+                              "header_name"
+                            ],
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "response_header"
                                 ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "response_header"
-                                    ],
-                                    "description": "Inspect an HTTP response header."
-                                  },
-                                  "header_name": {
-                                    "type": "string",
-                                    "description": "HTTP response header name to inspect (case-insensitive)."
-                                  },
-                                  "header_value": {
-                                    "type": "string",
-                                    "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                                  },
-                                  "header_contains": {
-                                    "type": "string",
-                                    "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
-                                  }
-                                },
-                                "additionalProperties": false
+                                "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
                               },
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source"
-                                ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "response_status"
-                                    ],
-                                    "description": "Inspect the provider's HTTP status code."
-                                  },
-                                  "status_code": {
-                                    "type": "integer",
-                                    "minimum": 100,
-                                    "maximum": 599,
-                                    "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
-                                  },
-                                  "status_min": {
-                                    "type": "integer",
-                                    "minimum": 100,
-                                    "maximum": 599,
-                                    "description": "Inclusive lower bound of the status range. Either bound may be omitted."
-                                  },
-                                  "status_max": {
-                                    "type": "integer",
-                                    "minimum": 100,
-                                    "maximum": 599,
-                                    "description": "Inclusive upper bound of the status range. Either bound may be omitted."
-                                  }
-                                },
-                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
-                                "additionalProperties": false
+                              "header_name": {
+                                "type": "string",
+                                "description": "HTTP response header name to inspect (case-insensitive)."
                               },
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source"
-                                ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "usage_budget_reached"
-                                    ],
-                                    "description": "Inspect a spent provider key usage budget."
-                                  }
-                                },
-                                "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                                "additionalProperties": false
+                              "header_value": {
+                                "type": "string",
+                                "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
                               },
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source"
-                                ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "governance_limit_reached"
-                                    ],
-                                    "description": "Inspect a spent governance budget or rate limit on the route."
-                                  }
-                                },
-                                "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                                "additionalProperties": false
+                              "header_contains": {
+                                "type": "string",
+                                "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                               }
-                            ]
+                            }
                           }
                         }
                       }
@@ -96446,109 +95699,34 @@
                       "signals": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "List of response, budget or limit signals to evaluate. At least one required.",
+                        "description": "List of response signals to evaluate. At least one required.",
                         "items": {
-                          "description": "One signal evaluated against a provider response or a budget or limit.",
-                          "oneOf": [
-                            {
-                              "type": "object",
-                              "required": [
-                                "source",
-                                "header_name"
+                          "type": "object",
+                          "required": [
+                            "source",
+                            "header_name"
+                          ],
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "response_header"
                               ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "response_header"
-                                  ],
-                                  "description": "Inspect an HTTP response header."
-                                },
-                                "header_name": {
-                                  "type": "string",
-                                  "description": "HTTP response header name to inspect (case-insensitive)."
-                                },
-                                "header_value": {
-                                  "type": "string",
-                                  "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                                },
-                                "header_contains": {
-                                  "type": "string",
-                                  "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
-                                }
-                              },
-                              "additionalProperties": false
+                              "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
                             },
-                            {
-                              "type": "object",
-                              "required": [
-                                "source"
-                              ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "response_status"
-                                  ],
-                                  "description": "Inspect the provider's HTTP status code."
-                                },
-                                "status_code": {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599,
-                                  "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
-                                },
-                                "status_min": {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599,
-                                  "description": "Inclusive lower bound of the status range. Either bound may be omitted."
-                                },
-                                "status_max": {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599,
-                                  "description": "Inclusive upper bound of the status range. Either bound may be omitted."
-                                }
-                              },
-                              "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
-                              "additionalProperties": false
+                            "header_name": {
+                              "type": "string",
+                              "description": "HTTP response header name to inspect (case-insensitive)."
                             },
-                            {
-                              "type": "object",
-                              "required": [
-                                "source"
-                              ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "usage_budget_reached"
-                                  ],
-                                  "description": "Inspect a spent provider key usage budget."
-                                }
-                              },
-                              "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                              "additionalProperties": false
+                            "header_value": {
+                              "type": "string",
+                              "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
                             },
-                            {
-                              "type": "object",
-                              "required": [
-                                "source"
-                              ],
-                              "properties": {
-                                "source": {
-                                  "type": "string",
-                                  "enum": [
-                                    "governance_limit_reached"
-                                  ],
-                                  "description": "Inspect a spent governance budget or rate limit on the route."
-                                }
-                              },
-                              "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                              "additionalProperties": false
+                            "header_contains": {
+                              "type": "string",
+                              "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                             }
-                          ]
+                          }
                         }
                       }
                     }
@@ -96651,109 +95829,34 @@
                         "signals": {
                           "type": "array",
                           "minItems": 1,
-                          "description": "List of response, budget or limit signals to evaluate. At least one required.",
+                          "description": "List of response signals to evaluate. At least one required.",
                           "items": {
-                            "description": "One signal evaluated against a provider response or a budget or limit.",
-                            "oneOf": [
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source",
-                                  "header_name"
+                            "type": "object",
+                            "required": [
+                              "source",
+                              "header_name"
+                            ],
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "response_header"
                                 ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "response_header"
-                                    ],
-                                    "description": "Inspect an HTTP response header."
-                                  },
-                                  "header_name": {
-                                    "type": "string",
-                                    "description": "HTTP response header name to inspect (case-insensitive)."
-                                  },
-                                  "header_value": {
-                                    "type": "string",
-                                    "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
-                                  },
-                                  "header_contains": {
-                                    "type": "string",
-                                    "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
-                                  }
-                                },
-                                "additionalProperties": false
+                                "description": "Part of the HTTP response to inspect. Only `response_header` is currently supported."
                               },
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source"
-                                ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "response_status"
-                                    ],
-                                    "description": "Inspect the provider's HTTP status code."
-                                  },
-                                  "status_code": {
-                                    "type": "integer",
-                                    "minimum": 100,
-                                    "maximum": 599,
-                                    "description": "Trips when the status equals this code. Mutually exclusive with `status_min` and `status_max`."
-                                  },
-                                  "status_min": {
-                                    "type": "integer",
-                                    "minimum": 100,
-                                    "maximum": 599,
-                                    "description": "Inclusive lower bound of the status range. Either bound may be omitted."
-                                  },
-                                  "status_max": {
-                                    "type": "integer",
-                                    "minimum": 100,
-                                    "maximum": 599,
-                                    "description": "Inclusive upper bound of the status range. Either bound may be omitted."
-                                  }
-                                },
-                                "description": "At least one of `status_code`, `status_min` or `status_max` is required.\nA status is present on failed provider attempts and passthrough responses; successful requests are reported as 200.\n",
-                                "additionalProperties": false
+                              "header_name": {
+                                "type": "string",
+                                "description": "HTTP response header name to inspect (case-insensitive)."
                               },
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source"
-                                ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "usage_budget_reached"
-                                    ],
-                                    "description": "Inspect a spent provider key usage budget."
-                                  }
-                                },
-                                "description": "Trips while the primary route's usage budget is exhausted. The circuit follows the\nbudget and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                                "additionalProperties": false
+                              "header_value": {
+                                "type": "string",
+                                "description": "Trips when the header value exactly equals this string (case-insensitive).\nMutually exclusive with `header_contains`. If neither is set, the signal trips whenever the header is present.\n"
                               },
-                              {
-                                "type": "object",
-                                "required": [
-                                  "source"
-                                ],
-                                "properties": {
-                                  "source": {
-                                    "type": "string",
-                                    "enum": [
-                                      "governance_limit_reached"
-                                    ],
-                                    "description": "Inspect a spent governance budget or rate limit on the route."
-                                  }
-                                },
-                                "description": "Trips while a governance budget or rate limit excludes the primary route. The circuit\nfollows the limit and closes as soon as capacity returns; `default_cooldown` does not apply.\n",
-                                "additionalProperties": false
+                              "header_contains": {
+                                "type": "string",
+                                "description": "Trips when the header value contains this substring (case-insensitive).\nMutually exclusive with `header_value`. If neither is set, the signal trips whenever the header is present.\n"
                               }
-                            ]
+                            }
                           }
                         }
                       }
@@ -96937,82 +96040,6 @@
           },
           "500": {
             "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BifrostError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/circuit-breaker/recent-headers": {
-      "get": {
-        "operationId": "getCircuitBreakerRecentHeaders",
-        "x-mint": {
-          "metadata": {
-            "tag": "Enterprise"
-          },
-          "content": "<Note>\n  This endpoint is available in [Bifrost Enterprise](https://www.getmaxim.ai/bifrost/enterprise) only.\n</Note>\n\n**Required Permissions**\n\n| Permission | Granted via |\n| --- | --- |\n| `CircuitBreaker:View` | RBAC role or API key scope |\n\n[How permissions work](/api/procuring-api-keys#required-permissions)\n"
-        },
-        "summary": "List recently seen response headers",
-        "description": "Returns the distinct response header names observed on recent answers for the given\nprovider and model. The policy editor uses these as suggestions when adding a header signal.\nNames are kept for a day; values are never stored.\n",
-        "tags": [
-          "Circuit Breaker"
-        ],
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Provider whose responses should be inspected."
-          },
-          {
-            "name": "model",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Model whose responses should be inspected."
-          }
-        ],
-        "security": [
-          {
-            "ManagementBearerAuth": []
-          },
-          {
-            "BasicAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "description": "Header names observed on recent responses for a provider+model route.",
-                  "properties": {
-                    "headers": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Distinct header names, most recently seen last. Empty when no responses were observed."
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
@@ -160241,146 +159268,6 @@
           }
         }
       },
-      "CliproxyCredential": {
-        "type": "object",
-        "required": [
-          "id",
-          "auth_index",
-          "name",
-          "provider",
-          "status",
-          "disabled",
-          "source"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "auth_index": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ready",
-              "disabled",
-              "unavailable"
-            ]
-          },
-          "status_message": {
-            "type": "string"
-          },
-          "disabled": {
-            "type": "boolean"
-          },
-          "unavailable": {
-            "type": "boolean"
-          },
-          "source": {
-            "type": "string",
-            "example": "bifrost"
-          },
-          "email": {
-            "type": "string"
-          },
-          "models": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "CliproxyAPICallRequest": {
-        "type": "object",
-        "required": [
-          "auth_index",
-          "url"
-        ],
-        "properties": {
-          "auth_index": {
-            "type": "string",
-            "description": "Virtual key ID whose budgets and rate limits supply the quota values"
-          },
-          "method": {
-            "type": "string",
-            "enum": [
-              "GET"
-            ]
-          },
-          "url": {
-            "type": "string",
-            "description": "One of the three quota probe URLs T3 Code sends through CLIProxyAPI"
-          },
-          "header": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "data": {
-            "type": "string",
-            "description": "Not supported; upstream writes are rejected"
-          }
-        }
-      },
-      "CliproxyAPICallResponse": {
-        "type": "object",
-        "required": [
-          "status_code",
-          "body"
-        ],
-        "properties": {
-          "status_code": {
-            "type": "integer",
-            "example": 200
-          },
-          "header": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          "body": {
-            "type": "string",
-            "description": "JSON-encoded upstream quota response, as CLIProxyAPI returns it"
-          }
-        }
-      },
-      "CliproxyCooldownResetResponse": {
-        "type": "object",
-        "required": [
-          "status",
-          "auth_index"
-        ],
-        "properties": {
-          "status": {
-            "type": "string",
-            "example": "ok"
-          },
-          "auth_index": {
-            "type": "string"
-          },
-          "models": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
       "CreateVirtualKeyRequest": {
         "type": "object",
         "description": "Create virtual key request",
@@ -161794,627 +160681,6 @@
           }
         }
       },
-<<<<<<< HEAD
-=======
-      "RoutingRule": {
-        "type": "object",
-        "description": "CEL-based routing rule for intelligent request routing",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Unique identifier for the routing rule"
-          },
-          "config_hash": {
-            "type": "string",
-            "description": "Hash of the config.json entry the rule was last synced from. Empty for rules created through the API."
-          },
-          "name": {
-            "type": "string",
-            "description": "Name of the routing rule"
-          },
-          "description": {
-            "type": "string",
-            "description": "Description of what the rule does"
-          },
-          "enabled": {
-            "type": "boolean",
-            "description": "Whether the rule is enabled and active"
-          },
-          "target_rotation": {
-            "type": "string",
-            "enum": [
-              "",
-              "weighted",
-              "ordered"
-            ],
-            "description": "Choose a weighted-random primary or try targets in descending weight order. Remaining targets become fallbacks. Rotation requires a terminal rule and an explicit provider and model on every target. An empty value selects a single weighted target."
-          },
-          "chain_rule": {
-            "type": "boolean",
-            "description": "When true, a match does not end evaluation: the rule's resolved provider and model become the new context and every rule is evaluated again from the top. Each rule fires at most once per request, up to the chain's maximum depth (default 10)."
-          },
-          "cel_expression": {
-            "type": "string",
-            "description": "CEL (Common Expression Language) expression for matching"
-          },
-          "targets": {
-            "type": "array",
-            "description": "Weighted routing targets. Weights must sum to 1. Target rotation controls whether remaining targets are tried as fallbacks.",
-            "items": {
-              "type": "object",
-              "description": "A single weighted routing target within a routing rule",
-              "required": [
-                "weight"
-              ],
-              "dependentRequired": {
-                "key_id": [
-                  "provider"
-                ]
-              },
-              "properties": {
-                "provider": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Target provider (omit or empty to use the incoming request provider)"
-                },
-                "model": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Target model (omit or empty to use the incoming request model)"
-                },
-                "key_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "UUID of the API key to pin for this target (omit for load-balanced key selection)"
-                },
-                "weight": {
-                  "type": "number",
-                  "format": "double",
-                  "exclusiveMinimum": 0,
-                  "description": "Probability weight for this target (must be > 0; all target weights in a rule must sum to 1, e.g. 0.7 + 0.3 = 1.0)",
-                  "example": 0.5
-                },
-                "ttft_timeout_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "minimum": 0,
-                  "maximum": 300000,
-                  "description": "Time-to-first-token (TTFT) deadline in milliseconds for streaming requests routed to this target. An attempt with no first token in time is cut off and the next fallback runs; the last attempt is never cut off. 0 or omitted disables it."
-                }
-              }
-            }
-          },
-          "fallbacks": {
-            "type": "array",
-            "items": {
-              "description": "A fallback in a routing rule's chain. Either the \"provider/model\" string (\"provider/\" keeps the incoming model), or an object that additionally pins a provider key.",
-              "oneOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "object",
-                  "required": [
-                    "provider"
-                  ],
-                  "properties": {
-                    "provider": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "Fallback provider"
-                    },
-                    "model": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Fallback model (omit or empty to use the incoming request model)"
-                    },
-                    "key_id": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "UUID of the API key to pin for this fallback (omit for load-balanced key selection). A fallback whose pinned key is missing from the provider's pool is skipped."
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "description": "Ordered fallback chain, tried after the selected target fails"
-          },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "global",
-              "team",
-              "customer",
-              "virtual_key",
-              "user"
-            ],
-            "description": "Scope level for the rule. Scopes are evaluated in the order virtual_key, user, team, customer, global. The user scope can be set through the API and UI only; config.json does not support it."
-          },
-          "scope_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "ID of the team, customer, virtual key or user the rule is scoped to; null for global scope"
-          },
-          "priority": {
-            "type": "integer",
-            "description": "Priority for rule evaluation (lower number = higher priority). Unique within a scope and scope_id."
-          },
-          "query": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Visual rule tree structure from query builder"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "global"
-                ]
-              }
-            },
-            "required": [
-              "scope"
-            ],
-            "description": "Global scope routing rule"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "team",
-                  "customer",
-                  "virtual_key",
-                  "user"
-                ]
-              },
-              "scope_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "scope",
-              "scope_id"
-            ],
-            "description": "Scoped routing rule (requires scope_id)"
-          }
-        ]
-      },
-      "RoutingRuleResponse": {
-        "type": "object",
-        "description": "Response containing created/updated routing rule",
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "rule": {
-            "$ref": "#/components/schemas/RoutingRule"
-          }
-        }
-      },
-      "ListRoutingRulesResponse": {
-        "type": "object",
-        "description": "Response containing list of routing rules",
-        "properties": {
-          "rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RoutingRule"
-            }
-          },
-          "count": {
-            "type": "integer",
-            "description": "Number of routing rules returned"
-          },
-          "total_count": {
-            "type": "integer",
-            "description": "Number of rules matching the filter before limit and offset"
-          },
-          "limit": {
-            "type": "integer",
-            "description": "Page size applied (default 25, maximum 100). Without limit, offset or search, the number of rules returned."
-          },
-          "offset": {
-            "type": "integer",
-            "description": "Offset applied; 0 without limit, offset or search"
-          }
-        }
-      },
-      "CreateRoutingRuleRequest": {
-        "type": "object",
-        "description": "Request to create a routing rule",
-        "required": [
-          "name",
-          "targets"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Name of the routing rule"
-          },
-          "description": {
-            "type": "string",
-            "description": "Optional description"
-          },
-          "enabled": {
-            "type": "boolean",
-            "default": true,
-            "description": "Whether the rule is enabled"
-          },
-          "target_rotation": {
-            "type": "string",
-            "enum": [
-              "",
-              "weighted",
-              "ordered"
-            ],
-            "description": "Choose a weighted-random primary or try targets in descending weight order. Remaining targets become fallbacks. Rotation requires a terminal rule and an explicit provider and model on every target. An empty value selects a single weighted target."
-          },
-          "chain_rule": {
-            "type": "boolean",
-            "default": false,
-            "description": "When true, a match does not end evaluation: the rule's resolved provider and model become the new context and every rule is evaluated again from the top. Each rule fires at most once per request, up to the chain's maximum depth (default 10)."
-          },
-          "cel_expression": {
-            "type": "string",
-            "description": "CEL expression for matching. Empty or omitted matches every request."
-          },
-          "targets": {
-            "type": "array",
-            "minItems": 1,
-            "description": "Weighted routing targets. Weights must sum to 1. Target rotation controls whether remaining targets are tried as fallbacks.",
-            "items": {
-              "type": "object",
-              "description": "A single weighted routing target within a routing rule",
-              "required": [
-                "weight"
-              ],
-              "dependentRequired": {
-                "key_id": [
-                  "provider"
-                ]
-              },
-              "properties": {
-                "provider": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Target provider (omit or empty to use the incoming request provider)"
-                },
-                "model": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Target model (omit or empty to use the incoming request model)"
-                },
-                "key_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "UUID of the API key to pin for this target (omit for load-balanced key selection)"
-                },
-                "weight": {
-                  "type": "number",
-                  "format": "double",
-                  "exclusiveMinimum": 0,
-                  "description": "Probability weight for this target (must be > 0; all target weights in a rule must sum to 1, e.g. 0.7 + 0.3 = 1.0)",
-                  "example": 0.5
-                },
-                "ttft_timeout_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "minimum": 0,
-                  "maximum": 300000,
-                  "description": "Time-to-first-token (TTFT) deadline in milliseconds for streaming requests routed to this target. An attempt with no first token in time is cut off and the next fallback runs; the last attempt is never cut off. 0 or omitted disables it."
-                }
-              }
-            }
-          },
-          "fallbacks": {
-            "type": "array",
-            "items": {
-              "description": "A fallback in a routing rule's chain. Either the \"provider/model\" string (\"provider/\" keeps the incoming model), or an object that additionally pins a provider key.",
-              "oneOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "object",
-                  "required": [
-                    "provider"
-                  ],
-                  "properties": {
-                    "provider": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "Fallback provider"
-                    },
-                    "model": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Fallback model (omit or empty to use the incoming request model)"
-                    },
-                    "key_id": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "UUID of the API key to pin for this fallback (omit for load-balanced key selection). A fallback whose pinned key is missing from the provider's pool is skipped."
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "description": "Ordered fallback chain, tried after the selected target fails"
-          },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "global",
-              "team",
-              "customer",
-              "virtual_key",
-              "user"
-            ],
-            "default": "global",
-            "description": "Scope level for the rule. The team, customer or virtual key named by scope_id must exist (400 otherwise); a user scope_id is not checked."
-          },
-          "scope_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "ID for the scope. Required when scope is not global; stored as null for global."
-          },
-          "priority": {
-            "type": "integer",
-            "default": 0,
-            "description": "Priority for rule evaluation (lower number = higher priority). Must be unique within the same scope and scope_id; a duplicate returns 409."
-          },
-          "query": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Visual rule tree structure"
-          }
-        },
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "global"
-                ]
-              }
-            },
-            "description": "Global scope routing rule (scope omitted or global)"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "team",
-                  "customer",
-                  "virtual_key",
-                  "user"
-                ]
-              },
-              "scope_id": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "scope",
-              "scope_id"
-            ],
-            "description": "Scoped routing rule (requires scope_id)"
-          }
-        ]
-      },
-      "UpdateRoutingRuleRequest": {
-        "type": "object",
-        "description": "Request to update a routing rule (all fields optional; providing `targets` replaces all existing targets)",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "New name. An empty string is ignored."
-          },
-          "description": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "target_rotation": {
-            "type": "string",
-            "enum": [
-              "",
-              "weighted",
-              "ordered"
-            ],
-            "description": "Choose a weighted-random primary or try targets in descending weight order. Remaining targets become fallbacks. Rotation requires a terminal rule and an explicit provider and model on every target. An empty value selects a single weighted target."
-          },
-          "chain_rule": {
-            "type": "boolean",
-            "description": "When true, a match does not end evaluation: the rule's resolved provider and model become the new context and every rule is evaluated again from the top. Each rule fires at most once per request, up to the chain's maximum depth (default 10)."
-          },
-          "cel_expression": {
-            "type": "string"
-          },
-          "targets": {
-            "type": "array",
-            "minItems": 1,
-            "description": "Replaces all existing targets when provided; weights must sum to 1",
-            "items": {
-              "type": "object",
-              "description": "A single weighted routing target within a routing rule",
-              "required": [
-                "weight"
-              ],
-              "dependentRequired": {
-                "key_id": [
-                  "provider"
-                ]
-              },
-              "properties": {
-                "provider": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Target provider (omit or empty to use the incoming request provider)"
-                },
-                "model": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Target model (omit or empty to use the incoming request model)"
-                },
-                "key_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "UUID of the API key to pin for this target (omit for load-balanced key selection)"
-                },
-                "weight": {
-                  "type": "number",
-                  "format": "double",
-                  "exclusiveMinimum": 0,
-                  "description": "Probability weight for this target (must be > 0; all target weights in a rule must sum to 1, e.g. 0.7 + 0.3 = 1.0)",
-                  "example": 0.5
-                },
-                "ttft_timeout_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "minimum": 0,
-                  "maximum": 300000,
-                  "description": "Time-to-first-token (TTFT) deadline in milliseconds for streaming requests routed to this target. An attempt with no first token in time is cut off and the next fallback runs; the last attempt is never cut off. 0 or omitted disables it."
-                }
-              }
-            }
-          },
-          "fallbacks": {
-            "type": "array",
-            "items": {
-              "description": "A fallback in a routing rule's chain. Either the \"provider/model\" string (\"provider/\" keeps the incoming model), or an object that additionally pins a provider key.",
-              "oneOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "object",
-                  "required": [
-                    "provider"
-                  ],
-                  "properties": {
-                    "provider": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "Fallback provider"
-                    },
-                    "model": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Fallback model (omit or empty to use the incoming request model)"
-                    },
-                    "key_id": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "UUID of the API key to pin for this fallback (omit for load-balanced key selection). A fallback whose pinned key is missing from the provider's pool is skipped."
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "description": "Replaces the fallback chain when provided; send an empty array to clear it."
-          },
-          "priority": {
-            "type": "integer",
-            "description": "Must stay unique within the rule's scope and scope_id; a conflict returns 409."
-          },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "global",
-              "team",
-              "customer",
-              "virtual_key",
-              "user"
-            ],
-            "description": "Moves the rule to another scope. An empty string is ignored. A scope other than global needs a scope_id, sent here or already stored; global clears scope_id."
-          },
-          "scope_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "New scope ID, checked against the scope when scope or scope_id is sent."
-          },
-          "query": {
-            "type": [
-              "object",
-              "null"
-            ]
-          }
-        }
-      },
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
       "ModelRouter": {
         "type": "object",
         "description": "A model router takes the requests its routing matches and sends each one to one of its targets. Its mode decides how it picks the target, and is fixed when the router is created.\n\n- **classifier** (the default) routes by how complex the prompt is. It classifies each request it takes as SIMPLE, MEDIUM or COMPLEX with its classifier settings (keywords, classifier, semantic, decision, llm, session, suggestions) and applies a target for that tier. Each target names its tier and carries its own fallbacks; routing.empty_target decides what happens to a request it has no target for.\n- **conditional** routes by its routing alone: the scope, priority and CEL condition that match the request's model, provider, headers and the rest. It classifies nothing and applies one of its targets, which name no tier and carry their own fallbacks, to every request it takes. With no target, it passes the request to the next router. It has no classifier settings: a create or update drops any it sends.\n\nThe classifier settings are sent and returned at the top level, laid out as in ComplexityAnalyzerConfig. For a classifier router the cross-field rules of ComplexityAnalyzerConfig apply, and the suggestion rules below.\n",

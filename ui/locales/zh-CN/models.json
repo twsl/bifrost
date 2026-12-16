@@ -1737,8 +1737,6 @@
 		"noChangePermission": "您无权更改定价覆盖"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "目标轮换",
 		"rotationSingle": "选择单个目标",
 		"rotationWeighted": "支持故障转移的加权轮换",
@@ -1754,7 +1752,6 @@
 		"newRule": "新建规则",
 		"newRuleAria": "添加路由规则",
 		"createFirstAria": "创建第一条路由规则",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "查看树",
 		"viewTreeAria": "查看路由树",
 		"circuitBreakerTitle": "熔断器",

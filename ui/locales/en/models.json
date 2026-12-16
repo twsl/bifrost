@@ -1737,8 +1737,6 @@
 		"noChangePermission": "You do not have permission to change pricing overrides"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Target rotation",
 		"rotationSingle": "Select one target",
 		"rotationWeighted": "Weighted rotation with failover",
@@ -1754,7 +1752,6 @@
 		"newRule": "New Rule",
 		"newRuleAria": "Add routing rule",
 		"createFirstAria": "Create your first routing rule",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "View Tree",
 		"viewTreeAria": "View routing tree",
 		"circuitBreakerTitle": "Circuit Breaker",

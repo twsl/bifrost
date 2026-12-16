@@ -1737,8 +1737,6 @@
 		"noChangePermission": "Vous n'avez pas l'autorisation de modifier les remplacements de tarifs"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Rotation des cibles",
 		"rotationSingle": "Sélectionner une cible",
 		"rotationWeighted": "Rotation pondérée avec basculement",
@@ -1754,7 +1752,6 @@
 		"newRule": "Nouvelle règle",
 		"newRuleAria": "Ajouter une règle de routage",
 		"createFirstAria": "Créez votre première règle de routage",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Afficher l'arborescence",
 		"viewTreeAria": "Voir l'arbre de routage",
 		"circuitBreakerTitle": "Disjoncteur",

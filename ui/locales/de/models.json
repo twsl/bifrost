@@ -1737,8 +1737,6 @@
 		"noChangePermission": "Sie haben keine Berechtigung, Preisüberschreibungen zu ändern"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Zielrotation",
 		"rotationSingle": "Ein Ziel auswählen",
 		"rotationWeighted": "Gewichtete Rotation mit Ausweichzielen",
@@ -1754,7 +1752,6 @@
 		"newRule": "Neue Regel",
 		"newRuleAria": "Routing-Regel hinzufügen",
 		"createFirstAria": "Erstelle deine erste Routing-Regel",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Baumstruktur anzeigen",
 		"viewTreeAria": "Routing-Baum anzeigen",
 		"circuitBreakerTitle": "Schutzschalter",

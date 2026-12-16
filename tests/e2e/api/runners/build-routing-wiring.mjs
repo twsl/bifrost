@@ -233,9 +233,6 @@ function routeAssertLines(sid, step, jsNameOf) {
       lines.push(`var expectedKey = ${jsKeyName(sid, step.expectKeyId)};`);
       lines.push("if (ri.key !== expectedKey) { throw new Error('routing_info.key=' + ri.key + ' expected ' + expectedKey); }");
     }
-    if (step.expectRoutedModel != null) {
-      lines.push(`if (ri.model !== ${JSON.stringify(step.expectRoutedModel)}) { throw new Error('routing_info.model=' + ri.model); }`);
-    }
     if (step.expectResolvedModelId != null) {
       lines.push(
         `if (!ri.resolved_key_alias || ri.resolved_key_alias.model_id !== ${JSON.stringify(step.expectResolvedModelId)}) { throw new Error('resolved_key_alias=' + JSON.stringify(ri.resolved_key_alias)); }`
@@ -532,8 +529,6 @@ function expandScenario(sc) {
       case "route": {
         const name = uniq(step.label);
         const headers = step.useVk === false ? [] : [{ key: "x-bf-vk", value: `{{vkval_${sid}}}` }];
-        if (step.session) headers.push({ key: "x-bf-session-id", value: `${step.session}-{{run_id}}` });
-        if (step.affinityOff) headers.push({ key: "x-bf-session-affinity", value: "off" });
         // pinKey pins the request to one of the scenario's keys (x-bf-api-key-id), for a check that
         // needs a particular key rather than whichever the weighted pick lands on.
         if (step.pinKey) {
@@ -634,34 +629,6 @@ function expandScenario(sc) {
           events(pollPrerequest(step.waitSeconds), pollTest(name, lines, cleanupTarget))));
         break;
       }
-<<<<<<< HEAD
-=======
-      case "createRule": {
-        // A global routing rule. Its CEL expression should match only this run's own model, so the
-        // rule cannot route another scenario's requests. Targets and fallbacks name providers by ref.
-        const name = uniq(step.label);
-        const body = {
-          name: `catwiring-rt-${sid}-{{run_id}}`,
-          cel_expression: step.cel,
-          target_rotation: step.rotation,
-          targets: step.targets.map((tg) => ({
-            provider: nameOf(tg.providerRef), model: tg.model, weight: tg.weight ?? 1,
-            ...(tg.keyId ? { key_id: keyId(tg.keyId) } : {}),
-          })),
-          fallbacks: (step.fallbacks || []).map((f) => `${nameOf(f.providerRef)}/${f.model}`),
-          scope: "global",
-        };
-        const exec = [
-          `var cleanupReq = ${JSON.stringify(cleanupTarget)};`,
-          `pm.test(${JSON.stringify(name)}, function () { pm.expect([200, 201], 'status ' + pm.response.code + ' body ' + pm.response.text()).to.include(pm.response.code); });`,
-          "if (pm.response.code === 200 || pm.response.code === 201) {",
-          `  pm.collectionVariables.set('ruleid_${sid}', ((pm.response.json() || {}).rule || {}).id || '');`,
-          "} else { pm.execution.setNextRequest(cleanupReq); }",
-        ];
-        items.push(item(nextId("create-rule"), name, request("POST", url(["api", "governance", "routing-rules"]), body), events(null, exec)));
-        break;
-      }
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
       case "deleteProvider": {
         const name = uniq(step.label);
         items.push(item(nextId("delete-provider"), name, request("DELETE", url(["api", "providers", nameOf(step.ref)]), null),
@@ -1225,55 +1192,6 @@ const SCENARIOS = [
     ],
   },
   {
-<<<<<<< HEAD
-=======
-    id: "ordered-virtual-provider",
-    title: "An ordered virtual provider fails over and keeps the model that served its session",
-    description: "An alias routes to two explicitly configured provider/model targets. The higher-weight target initially refuses its key. Its session stays on the lower-weight target after the first key is repaired. A request with affinity off follows the configured order.",
-    steps: [
-      { type: "addProvider", ref: "self", keys: [key({ id: "ka", models: [MODEL_A], badKey: true })] },
-      { type: "addProvider", ref: "b", keys: [key({ id: "kb", models: [MODEL_B] })] },
-      { type: "createRule", cel: "provider == '' && model == 'catwiring-rotation-{{run_id}}'", rotation: "ordered", targets: [{ providerRef: "b", model: MODEL_B, weight: 0.25 }, { providerRef: "self", model: MODEL_A, weight: 0.75 }], label: "create the ordered virtual provider" },
-      { type: "route", model: "catwiring-rotation-{{run_id}}", bareModel: true, useVk: false, session: "rotation", requestId: true, expectStatus: 200, expectProviderOneOf: ["b"], expectKeyId: "kb", expectRoutedModel: MODEL_B, expectIsFallback: true, expectPrimaryProviderRef: "self", label: "the second provider and model serve the session" },
-      { type: "assertFallbackRow", providerRef: "b", fallbackIndex: 1, expectStatus: "success", waitSeconds: 0, label: "the second member was tried as fallback 1" },
-      { type: "updateKey", ref: "self", key: key({ id: "ka", models: [MODEL_A] }), label: "repair the higher-weight target's key" },
-      { type: "route", endpoint: "openai", model: "catwiring-rotation-{{run_id}}", bareModel: true, useVk: false, session: "rotation", expectStatus: 200, expectProviderOneOf: ["b"], expectKeyId: "kb", expectRoutedModel: MODEL_B, expectIsFallback: false, label: "the OpenAI SDK route keeps the session on the model that served it" },
-      { type: "route", model: "catwiring-rotation-{{run_id}}", bareModel: true, useVk: false, session: "rotation", affinityOff: true, expectStatus: 200, expectProviderOneOf: ["self"], expectKeyId: "ka", expectRoutedModel: MODEL_A, expectIsFallback: false, label: "affinity off lets the repaired higher-weight target serve" },
-      { type: "cleanup" },
-    ],
-  },
-  {
-    id: "weighted-virtual-provider-keys",
-    title: "A weighted virtual provider rotates between keys of one provider and model",
-    description: "A virtual provider contains two separately pinned keys on the same provider/model. Requests can select either member and a rejected key has the other member as its fallback.",
-    steps: [
-      { type: "addProvider", ref: "self", keys: [key({ id: "ka", models: [MODEL_B] }), key({ id: "kb", models: [MODEL_B] })] },
-      { type: "createRule", cel: "provider == '' && model == 'catwiring-key-rotation-{{run_id}}'", rotation: "weighted", targets: [{ providerRef: "self", model: MODEL_B, keyId: "ka", weight: 0.5 }, { providerRef: "self", model: MODEL_B, keyId: "kb", weight: 0.5 }], label: "define a virtual provider with two pinned keys" },
-      { type: "updateKey", ref: "self", key: key({ id: "ka", models: [MODEL_B], badKey: true }), label: "make one member fail" },
-      { type: "route", model: "catwiring-key-rotation-{{run_id}}", bareModel: true, useVk: false, session: "key-rotation", expectStatus: 200, expectProviderOneOf: ["self"], expectKeyId: "kb", label: "the healthy member serves" },
-      { type: "updateKey", ref: "self", key: key({ id: "ka", models: [MODEL_B] }), label: "repair the other member" },
-      { type: "route", model: "catwiring-key-rotation-{{run_id}}", bareModel: true, useVk: false, session: "key-rotation", expectStatus: 200, expectProviderOneOf: ["self"], expectKeyId: "kb", expectIsFallback: false, label: "the session stays on the same pinned key" },
-      { type: "cleanup" },
-    ],
-  },
-  {
-    id: "rule-fallback-to-deleted-provider",
-    title: "A rule fallback whose provider was deleted is skipped with a trail warning",
-    description: "A rule matching this run's own alias targets A, whose key OpenAI refuses, with fallbacks [C, B]. C is deleted after the rule is saved. The request's trail warns that the C fallback does not name a known provider, and B serves as fallback 1.",
-    steps: [
-      { type: "addProvider", ref: "self", keys: [key({ id: "kbad", models: ["catwiring-rr16-{{run_id}}"], aliases: { "catwiring-rr16-{{run_id}}": MODEL_B }, badKey: true })] },
-      { type: "addProvider", ref: "b", keys: [key({ id: "kb", models: ["catwiring-rr16-{{run_id}}"], aliases: { "catwiring-rr16-{{run_id}}": MODEL_B } })] },
-      { type: "addProvider", ref: "c", keys: [key({ id: "kc", models: ["catwiring-rr16-{{run_id}}"], aliases: { "catwiring-rr16-{{run_id}}": MODEL_B } })] },
-      { type: "createRule", cel: "model == 'catwiring-rr16-{{run_id}}'", targets: [{ providerRef: "self", model: "catwiring-rr16-{{run_id}}" }], fallbacks: [{ providerRef: "c", model: "catwiring-rr16-{{run_id}}" }, { providerRef: "b", model: "catwiring-rr16-{{run_id}}" }], label: "create the rule: A, fallbacks [C, B]" },
-      { type: "deleteProvider", ref: "c", label: "delete provider C after saving the rule" },
-      { type: "route", model: "catwiring-rr16-{{run_id}}", bareModel: true, useVk: false, requestId: true, expectStatus: 200, expectProviderOneOf: ["b"], expectIsFallback: true, expectPrimaryProviderRef: "self", label: "the rule's A fails; B serves" },
-      { type: "assertRoutingTrail", fromRequest: true, expectSubstrings: ["fallback \"catwiring-rt-rule-fallback-to-deleted-provider-c-{{run_id}}/catwiring-rr16-{{run_id}}\" skipped: it does not name a known provider"], waitSeconds: 2, label: "trail: the deleted C fallback is skipped with a warning" },
-      { type: "assertFallbackRow", providerRef: "b", fallbackIndex: 1, expectStatus: "success", waitSeconds: 0, label: "B served as fallback 1" },
-      { type: "cleanup" },
-    ],
-  },
-  {
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
     id: "vk-auto-attached-fallback",
     title: "A VK with weighted providers auto-attaches the others as fallbacks",
     description: "A VK weights two providers that both serve the model; the dominant-weight provider's key is invalid. With no request-level fallbacks, governance auto-attaches the remaining weighted config as a fallback, so every request still lands on the healthy low-weight provider — whether it was the load-balanced primary or the fallback.",

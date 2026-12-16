@@ -1737,8 +1737,6 @@
 		"noChangePermission": "Você não tem permissão para alterar as substituições de preço"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Rotação de destinos",
 		"rotationSingle": "Selecionar um destino",
 		"rotationWeighted": "Rotação ponderada com comutação por falha",
@@ -1754,7 +1752,6 @@
 		"newRule": "Nova Regra",
 		"newRuleAria": "Adicionar regra de encaminhamento",
 		"createFirstAria": "Crie a sua primeira regra de encaminhamento",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Ver Árvore",
 		"viewTreeAria": "Ver árvore de roteamento",
 		"circuitBreakerTitle": "Disjuntor",

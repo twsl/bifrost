@@ -1737,8 +1737,6 @@
 		"noChangePermission": "가격 재정의를 변경할 권한이 없습니다"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "대상 순환",
 		"rotationSingle": "대상 하나 선택",
 		"rotationWeighted": "장애 조치를 포함한 가중치 기반 순환",
@@ -1754,7 +1752,6 @@
 		"newRule": "새로운 규칙",
 		"newRuleAria": "라우팅 규칙 추가",
 		"createFirstAria": "첫 번째 라우팅 규칙 만들기",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "트리 보기",
 		"viewTreeAria": "라우팅 트리 보기",
 		"circuitBreakerTitle": "회로 차단기",

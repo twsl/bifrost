@@ -1737,8 +1737,6 @@
 		"noChangePermission": "您無權變更定價覆寫"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "目標輪替",
 		"rotationSingle": "選取單一目標",
 		"rotationWeighted": "支援容錯移轉的加權輪替",
@@ -1754,7 +1752,6 @@
 		"newRule": "新建規則",
 		"newRuleAria": "新增路由規則",
 		"createFirstAria": "建立第一條路由規則",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "檢視樹",
 		"viewTreeAria": "檢視路由樹",
 		"circuitBreakerTitle": "熔斷器",

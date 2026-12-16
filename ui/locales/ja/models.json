@@ -1737,8 +1737,6 @@
 		"noChangePermission": "価格オーバーライドを変更する権限がありません"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "ターゲットのローテーション",
 		"rotationSingle": "ターゲットを1つ選択",
 		"rotationWeighted": "フェイルオーバー付きの重み付きローテーション",
@@ -1754,7 +1752,6 @@
 		"newRule": "新しいルール",
 		"newRuleAria": "ルーティングルールを追加",
 		"createFirstAria": "最初のルーティングルールを作成する",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "木を見る",
 		"viewTreeAria": "ルーティングツリーを表示",
 		"circuitBreakerTitle": "サーキットブレーカー",

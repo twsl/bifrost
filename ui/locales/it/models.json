@@ -1737,8 +1737,6 @@
 		"noChangePermission": "Non hai l'autorizzazione per modificare le sostituzioni di prezzo"
 	},
 	"routing": {
-<<<<<<< HEAD
-=======
 		"targetRotation": "Rotazione delle destinazioni",
 		"rotationSingle": "Seleziona una destinazione",
 		"rotationWeighted": "Rotazione ponderata con failover",
@@ -1754,7 +1752,6 @@
 		"newRule": "Nuova regola",
 		"newRuleAria": "Aggiungi regola di routing",
 		"createFirstAria": "Crea la tua prima regola di routing",
->>>>>>> f5f92d8a6 (feat(routing): weighted and ordered routing-rule target rotation)
 		"viewTree": "Visualizza albero",
 		"viewTreeAria": "Visualizza albero di instradamento",
 		"circuitBreakerTitle": "Circuit Breaker",
