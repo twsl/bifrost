@@ -45,6 +45,8 @@ test.describe('Model Limits', () => {
 
     const exists = await modelLimitsPage.modelLimitExists(modelName, limitData.provider)
     expect(exists).toBe(true)
+    // The budget's reset period sits in the dedicated Resets column, not under the amount.
+    await expect(modelLimitsPage.getBudgetResetsCell(modelName, limitData.provider)).toContainText('Monthly')
   })
 
   test('should edit a model limit budget and rate limit', async ({ modelLimitsPage }) => {

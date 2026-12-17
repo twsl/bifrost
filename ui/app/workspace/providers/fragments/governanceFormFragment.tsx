@@ -17,6 +17,7 @@ import {
 	useUpdateProviderGovernanceMutation,
 } from "@/lib/store";
 import { ModelProvider } from "@/lib/types/config";
+import { ProviderUsageBudgetToggle } from "@enterprise/components/provider-usage-budget/useProviderUsageBudget";
 import { CreateBudgetRequest, ProviderGovernance } from "@/lib/types/governance";
 import { budgetSignature } from "@/lib/utils/governance";
 import { RbacOperation, RbacResource, useRbac } from "@enterprise/lib";
@@ -221,6 +222,8 @@ export function GovernanceFormFragment({ provider }: GovernanceFormFragmentProps
 	return (
 		<Form {...form}>
 			<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6 px-4 md:px-6">
+				<ProviderUsageBudgetToggle provider={provider.name} />
+
 				{/* Budget Configuration */}
 				<MultiBudgetLines
 					data-testid="provider-governance-budgets"
