@@ -67,7 +67,7 @@ func GetDefaultConfigDir(appDir string) string {
 
 // registerPluginWithStatus instantiates, registers, and updates status for a plugin (used by builtin plugins)
 func (s *BifrostHTTPServer) registerPluginWithStatus(ctx context.Context, name string, path *string, config any, failOnError bool) error {
-	plugin, err := InstantiatePlugin(ctx, name, path, config, s.Config)
+	plugin, err := s.instantiatePlugin(ctx, name, path, config)
 	if err != nil {
 		logger.Error("failed to initialize %s plugin: %v", name, err)
 		// Use name since plugin may be nil when InstantiatePlugin returns an error

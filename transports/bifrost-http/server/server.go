@@ -215,6 +215,15 @@ type BifrostHTTPServer struct {
 	// request's own query scope is the only one; set by the enterprise wrapper
 	// before RegisterAPIRoutes, like the reader above.
 	WarpCallerRestrictionResolver warp.CallerRestrictionResolver
+	// CatalogChangedHook runs after an admin action changed the live model
+	// catalog, so an edition can re-sync data derived from it. Nil on OSS.
+	// Set through WithCatalogChangedHook before Bootstrap.
+	CatalogChangedHook func()
+	// pluginFactories holds factory-built plugins a downstream edition
+	// registered through WithPluginFactories, and ignoredPlugins names saved
+	// plugin records its loader leaves alone (see WithIgnoredPlugins).
+	pluginFactories map[string]PluginRegistration
+	ignoredPlugins  map[string]struct{}
 
 	SidekiqRunner *sidekiq.Runner
 	// GovernanceHandler is kept so the expired-key cleanup scheduler can be started and stopped.
@@ -507,6 +516,14 @@ func (s *BifrostHTTPServer) ReloadUserAgentMappings(ctx context.Context) error {
 		return nil
 	}
 	return reloader.ReloadUserAgentMappings(ctx)
+}
+
+// notifyCatalogChanged tells the edition that the live model catalog changed, so it can re-sync
+// whatever it derives from it. It is a no-op without a hook, as in OSS.
+func (s *BifrostHTTPServer) notifyCatalogChanged() {
+	if s.CatalogChangedHook != nil {
+		s.CatalogChangedHook()
+	}
 }
 
 // RefreshPrompts brings the named prompts, with their versions, into memory after a write, or drops
@@ -1104,6 +1121,7 @@ func (s *BifrostHTTPServer) ReloadProvider(ctx context.Context, provider schemas
 		s.Config.ModelCatalog.RetainLiveKeys(provider, keep)
 		s.RefreshLiveModelsForProvider(ctx, provider, inMemoryKeys)
 	}
+	s.notifyCatalogChanged()
 	return buildErr
 }
 
@@ -1122,16 +1140,19 @@ func (s *BifrostHTTPServer) syncIgnoreProviderCost(provider schemas.ModelProvide
 // keys granted it are re-read (see removeRecord). Then the runtime stops serving the provider
 // whatever the refresh returned; a failure there is returned as a
 // *lib.SavedNotAppliedError, joined with the refresh's. The catalog's live models, key configs and cost
-// setting for the provider are evicted on every exit. Without the governance plugin the removal
-// stands and its absence is returned.
+// setting for the provider are evicted on every exit, and the catalog-changed hook runs so an
+// edition can prune data derived from the removed provider. Without the governance plugin the
+// removal stands and its absence is returned.
 func (s *BifrostHTTPServer) RemoveProvider(ctx context.Context, provider schemas.ModelProvider) error {
 	defer func() {
-		if s.Config.ModelCatalog == nil {
-			return // no catalog means no cached pricing or live models to drop
+		if s.Config.ModelCatalog != nil {
+			s.Config.ModelCatalog.InvalidateLiveProvider(provider)
+			s.Config.ModelCatalog.RemoveKeyConfigForProvider(provider)
+			s.Config.ModelCatalog.SetIgnoreProviderCost(provider, false)
 		}
-		s.Config.ModelCatalog.InvalidateLiveProvider(provider)
-		s.Config.ModelCatalog.RemoveKeyConfigForProvider(provider)
-		s.Config.ModelCatalog.SetIgnoreProviderCost(provider, false)
+		// Once the catalog no longer lists the provider, the edition's hook prunes
+		// what it derived from it; asking now avoids waiting for its next pass.
+		s.notifyCatalogChanged()
 	}()
 	err := s.removeRecord(ctx, livestore.KindProvider, string(provider))
 	if stopErr := s.Client.RemoveProvider(provider); stopErr != nil {
@@ -1229,9 +1250,11 @@ func (s *BifrostHTTPServer) OnKeyAdded(ctx context.Context, provider schemas.Mod
 	// scoped to a disabled key's ID, so it would just fail and fall back
 	// onto the (usually empty, for custom providers) static datasheet.
 	if !keyEnabled(key) {
+		s.notifyCatalogChanged()
 		return buildErr
 	}
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
+	s.notifyCatalogChanged()
 	return buildErr
 }
 
@@ -1265,9 +1288,11 @@ func (s *BifrostHTTPServer) OnKeyUpdated(ctx context.Context, provider schemas.M
 	// Skip the fetch for a disabled key — the invalidate above still clears
 	// its stale cached entries, but re-fetching would just fail against core.
 	if !keyEnabled(key) {
+		s.notifyCatalogChanged()
 		return buildErr
 	}
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
+	s.notifyCatalogChanged()
 	return buildErr
 }
 
@@ -1301,6 +1326,7 @@ func (s *BifrostHTTPServer) OnKeyDeleted(ctx context.Context, provider schemas.M
 	keys := s.Config.GetProviderKeys(provider)
 	setKeyConfig(s.Config.ModelCatalog, provider, keys, isKeylessProvider(provider, s.Config))
 	s.Config.ModelCatalog.InvalidateLive(provider, keyID)
+	s.notifyCatalogChanged()
 	return followErr
 }
 
@@ -2061,6 +2087,7 @@ func (s *BifrostHTTPServer) RefreshLiveModelsForKey(ctx context.Context, provide
 	defer release()
 
 	s.FetchAndStoreLiveForKey(ctx, provider, keyID)
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -2082,6 +2109,7 @@ func (s *BifrostHTTPServer) RefreshLiveModelsForAllKeys(ctx context.Context, pro
 	defer release()
 
 	s.RefreshLiveModelsForProvider(ctx, provider, keys)
+	s.notifyCatalogChanged()
 	return nil
 }
 
@@ -2492,9 +2520,14 @@ func (s *BifrostHTTPServer) loadPlugin(ctx context.Context, record *registry.Plu
 		}
 		config = normalized
 	}
-	plugin, err := InstantiatePlugin(s.PluginInitContext(), name, record.Path, config, s.Config)
+	plugin, err := s.instantiatePlugin(s.PluginInitContext(), name, record.Path, config)
 	if err != nil {
 		return s.pluginLoadFailed(name, err)
+	}
+	if plugin == nil {
+		// An edition factory opted out of this runtime: stop the instance the
+		// previous record built, if any, while the record stays held.
+		return s.stopPlugin(ctx, name, true)
 	}
 	// Wire the embedding executor on the new instance before syncing.
 	if semanticCachePlugin, ok := plugin.(*semanticcache.Plugin); ok {
@@ -2523,7 +2556,8 @@ func (s *BifrostHTTPServer) loadPlugin(ctx context.Context, record *registry.Plu
 	if routingPlugin, ok := plugin.(*routing.RoutingPlugin); ok {
 		s.wireRoutingSuggestions(routingPlugin)
 	}
-	if err := s.SyncLoadedPlugin(ctx, name, plugin, record.Placement, record.Order); err != nil {
+	placement, order := s.pluginOrder(name, record.Placement, record.Order)
+	if err := s.SyncLoadedPlugin(ctx, name, plugin, placement, order); err != nil {
 		return err
 	}
 	// Rebind Warp's reader onto the live service rather than rebuilding the
@@ -3832,7 +3866,14 @@ func applyBifrostUserAgent(version string, disabled bool) {
 //   - POST /v1/chat/completions: For chat completion requests
 //   - GET /metrics: For Prometheus metrics
 func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
+	return s.bootstrap(ctx, bootstrapOptions{})
+}
+
+func (s *BifrostHTTPServer) bootstrap(ctx context.Context, opts bootstrapOptions) error {
 	var err error
+	s.CatalogChangedHook = opts.catalogChanged
+	s.pluginFactories = opts.pluginFactories
+	s.ignoredPlugins = opts.ignoredPlugins
 	ctx = context.WithValue(ctx, schemas.BifrostContextKeyRuntimeVersion, s.Version)
 	s.Ctx, s.cancel = schemas.NewBifrostContextWithCancel(ctx)
 	handlers.SetVersion(s.Version)
@@ -3924,8 +3965,18 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 		s.AsyncJobCleaner.StartCleanupRoutine()
 	}
 	// Load all plugins
+	if opts.beforePlugins != nil {
+		if err := opts.beforePlugins(ctx, s); err != nil {
+			return err
+		}
+	}
 	if err := s.LoadPlugins(ctx); err != nil {
 		return fmt.Errorf("failed to instantiate plugins: %v", err)
+	}
+	if opts.afterPlugins != nil {
+		if err := opts.afterPlugins(ctx, s); err != nil {
+			return err
+		}
 	}
 
 	// Initialize the webhook delivery dispatcher (requires both stores; the
@@ -4084,6 +4135,9 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 			s.Config.MCPHeadersProvider.SetTempTokenService(s.TempTokens)
 		}
 		s.AuthMiddleware, err = handlers.InitAuthMiddleware(s.Config.ConfigStore, s.Config.ClientSettings(), s.WSTicketStore, s.TempTokens, s.Config.SetupToken)
+		if err == nil && opts.sessionAdminGate != nil {
+			s.AuthMiddleware.SetSessionAdminGate(opts.sessionAdminGate)
+		}
 		if err != nil {
 			s.WSTicketStore.Stop()
 			s.WSTicketStore = nil
@@ -4140,7 +4194,11 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 	// to the inference chain below can overwrite an /api entry that fit in its
 	// spare capacity (AuthBypassedMiddleware, without a config store).
 	apiChain := slices.Clone(apiMiddlewares)
-	err = s.RegisterAPIRoutes(s.Ctx, s, apiMiddlewares...)
+	managers := Managers(s)
+	if opts.managers != nil {
+		managers = opts.managers
+	}
+	err = s.RegisterAPIRoutes(s.Ctx, managers, apiMiddlewares...)
 	if err != nil {
 		tracer.Stop()
 		if s.WSTicketStore != nil {
@@ -4196,6 +4254,9 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 		s.stopOAuth2Background()
 		return fmt.Errorf("failed to initialize inference routes: %v", err)
 	}
+	// Edition route registrars add their endpoints after every OSS route, so an
+	// edition cannot shadow a built-in route.
+	s.registerEditionRoutes(opts.routeRegistrars, apiChain...)
 	// Registered before ConnectConfiguredMCPClients so even the very first
 	// boot dial's discovered tools reach the hosted /mcp, not just later
 	// reconnects. Writing them to the client's row is the shared discovery

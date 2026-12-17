@@ -148,6 +148,31 @@ type PluginResponse struct {
 	Status     schemas.PluginStatus     `json:"status"`
 }
 
+// customPluginNamer is an optional PluginManager extension: an edition reports
+// its compiled-in plugins, which have no config-store row or .so path, so the
+// API lists them as custom. The OSS manager implements no such method.
+type customPluginNamer interface {
+	CustomPluginNames() []string
+}
+
+func (h *PluginsHandler) customPluginNames() []string {
+	if namer, ok := h.manager.(customPluginNamer); ok {
+		return namer.CustomPluginNames()
+	}
+	return nil
+}
+
+// syntheticCustomPlugin builds a response row for a compiled-in edition plugin
+// that has no config-store row. Its runtime status comes from the status map.
+func (h *PluginsHandler) syntheticCustomPlugin(name string, pluginStatuses map[string]schemas.PluginStatus) *configstoreTables.TablePlugin {
+	return &configstoreTables.TablePlugin{
+		Name:     name,
+		Enabled:  pluginStatuses[name].Status == schemas.PluginStatusActive,
+		Config:   map[string]any{},
+		IsCustom: true,
+	}
+}
+
 // buildPluginResponse constructs a PluginResponse, fetching plugin statuses once.
 func (h *PluginsHandler) buildPluginResponse(ctx context.Context, plugin *configstoreTables.TablePlugin) PluginResponse {
 	return h.buildPluginResponseWithStatuses(plugin, h.manager.GetPluginStatus(ctx))
@@ -190,7 +215,7 @@ func (h *PluginsHandler) buildPluginResponseWithStatuses(plugin *configstoreTabl
 		ActualName: pluginStatus.Name,
 		Enabled:    plugin.Enabled,
 		Config:     config,
-		IsCustom:   plugin.IsCustom,
+		IsCustom:   plugin.IsCustom || slices.Contains(h.customPluginNames(), plugin.Name),
 		Path:       plugin.Path,
 		Placement:  plugin.Placement,
 		Order:      plugin.Order,
@@ -236,8 +261,18 @@ func (h *PluginsHandler) getPlugins(ctx *fasthttp.RequestCtx) {
 	}
 	pluginStatuses := h.manager.GetPluginStatus(ctx)
 	finalPlugins := []PluginResponse{}
+	stored := make(map[string]struct{}, len(plugins))
 	for _, plugin := range plugins {
+		stored[plugin.Name] = struct{}{}
 		finalPlugins = append(finalPlugins, h.buildPluginResponseWithStatuses(plugin, pluginStatuses))
+	}
+	// Compiled-in edition plugins have no config-store row. List them from the
+	// manager so they appear alongside the stored ones as custom plugins.
+	for _, name := range h.customPluginNames() {
+		if _, ok := stored[name]; ok {
+			continue
+		}
+		finalPlugins = append(finalPlugins, h.buildPluginResponseWithStatuses(h.syntheticCustomPlugin(name, pluginStatuses), pluginStatuses))
 	}
 	// Creating ephemeral struct
 	SendJSON(ctx, map[string]any{
@@ -272,6 +307,11 @@ func (h *PluginsHandler) getPlugin(ctx *fasthttp.RequestCtx) {
 	plugin, err := h.configStore.GetPlugin(ctx, name)
 	if err != nil {
 		if errors.Is(err, configstore.ErrNotFound) {
+			if slices.Contains(h.customPluginNames(), name) {
+				statuses := h.manager.GetPluginStatus(ctx)
+				SendJSON(ctx, h.buildPluginResponseWithStatuses(h.syntheticCustomPlugin(name, statuses), statuses))
+				return
+			}
 			SendError(ctx, fasthttp.StatusNotFound, "Plugin not found")
 			return
 		}

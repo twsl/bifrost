@@ -4286,6 +4286,44 @@ func TestRemoveProviderWithoutGovernanceOrCatalog(t *testing.T) {
 	}
 }
 
+// TestRemoveProviderRunsTheCatalogChangedHook pins that provider deletion runs the edition's
+// catalog-changed hook, so data derived from the catalog, such as pricing overrides, can be
+// pruned without waiting for the next background pass.
+func TestRemoveProviderRunsTheCatalogChangedHook(t *testing.T) {
+	prevLogger := logger
+	logger = noopTestLogger{}
+	defer func() { logger = prevLogger }()
+	lib.SetLogger(noopTestLogger{})
+
+	const provider schemas.ModelProvider = "priced-provider"
+	cfg := libtest.Config(t, map[schemas.ModelProvider]configstore.ProviderConfig{
+		provider: {
+			NetworkConfig:        &schemas.NetworkConfig{BaseURL: "http://127.0.0.1:1", DefaultRequestTimeoutInSeconds: 5},
+			CustomProviderConfig: &schemas.CustomProviderConfig{IsKeyLess: true, BaseProviderType: schemas.OpenAI},
+		},
+	}, nil)
+	catalog, err := modelcatalog.NewTestCatalog(nil)
+	require.NoError(t, err)
+	cfg.ModelCatalog = catalog
+	client, err := bifrost.Init(context.Background(), schemas.BifrostConfig{
+		Account: lib.NewBaseAccount(cfg),
+		Logger:  bifrost.NewDefaultLogger(schemas.LogLevelError),
+	})
+	require.NoError(t, err)
+	defer client.Shutdown()
+
+	var calls atomic.Int32
+	server := &BifrostHTTPServer{
+		Config:             cfg,
+		Client:             client,
+		Ctx:                schemas.NewBifrostContext(context.Background(), time.Time{}),
+		CatalogChangedHook: func() { calls.Add(1) },
+	}
+	require.NoError(t, cfg.ConfigStore.DeleteProvider(context.Background(), provider))
+	require.NoError(t, server.RemoveProvider(context.Background(), provider))
+	require.Equal(t, int32(1), calls.Load(), "expected exactly one catalog-changed hook")
+}
+
 // The app directory holds the config and log databases, so a directory Bootstrap
 // creates is accessible to the process owner only. An existing directory keeps
 // the mode its operator gave it.

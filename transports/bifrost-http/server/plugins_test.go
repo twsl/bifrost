@@ -131,3 +131,133 @@ func TestSavedPluginsKeepTheOrderTheyWereSavedIn(t *testing.T) {
 	}
 	require.Equal(t, []string{"zeta", "alpha", "mid"}, names)
 }
+
+// TestPluginFactoriesLoadThroughTheLiveStore checks that an edition factory
+// participates in the normal plugin lifecycle: a factory with no saved record
+// loads once with its default order and a nil config, a saved record supplies
+// the config and ordering, disabled records are skipped, and ignored names are
+// left to the edition.
+func TestPluginFactoriesLoadThroughTheLiveStore(t *testing.T) {
+	SetLogger(bifrost.NewNoOpLogger())
+	ctx := context.Background()
+
+	t.Run("default factory loads with its registration order", func(t *testing.T) {
+		cfg := libtest.Config(t, nil, nil)
+		var gotName string
+		var gotConfig any
+		s := &BifrostHTTPServer{
+			Ctx:    schemas.NewBifrostContext(ctx, schemas.NoDeadline),
+			Config: cfg,
+			pluginFactories: map[string]PluginRegistration{
+				"edition-late": {
+					Factory: func(_ context.Context, name string, config any, bifrostConfig *lib.Config) (schemas.BasePlugin, error) {
+						gotName, gotConfig = name, config
+						return loadedStubPlugin{name: name}, nil
+					},
+					Placement: schemas.PluginPlacementPostBuiltin,
+					Order:     30,
+				},
+				"edition-early": {
+					Factory: func(_ context.Context, name string, _ any, _ *lib.Config) (schemas.BasePlugin, error) {
+						return loadedStubPlugin{name: name}, nil
+					},
+					Placement: schemas.PluginPlacementPreBuiltin,
+					Order:     10,
+				},
+			},
+		}
+		require.NoError(t, s.loadCustomPlugins(ctx))
+		require.Equal(t, "edition-late", gotName)
+		require.Nil(t, gotConfig, "an absent record supplies a nil config")
+		require.True(t, cfg.IsPluginLoaded("edition-late"))
+		require.True(t, cfg.IsPluginLoaded("edition-early"))
+		order := cfg.GetPluginOrder()
+		require.Less(t, indexOfString(order, "edition-early"), indexOfString(order, "edition-late"))
+	})
+
+	t.Run("saved record supplies config and placement", func(t *testing.T) {
+		cfg := libtest.Config(t, nil, nil)
+		require.NoError(t, cfg.ConfigStore.CreatePlugin(ctx, &configstoreTables.TablePlugin{
+			Name:      "cfg-plugin",
+			Enabled:   true,
+			Config:    map[string]any{"token": "stored"},
+			Placement: schemas.Ptr(schemas.PluginPlacementPreBuiltin),
+			Order:     schemas.Ptr(4),
+		}))
+		require.NoError(t, cfg.LiveStore.RefreshKind(ctx, livestore.KindPlugin))
+		var gotConfig any
+		s := &BifrostHTTPServer{
+			Ctx:    schemas.NewBifrostContext(ctx, schemas.NoDeadline),
+			Config: cfg,
+			pluginFactories: map[string]PluginRegistration{
+				"cfg-plugin": {
+					Factory: func(_ context.Context, name string, config any, _ *lib.Config) (schemas.BasePlugin, error) {
+						gotConfig = config
+						return loadedStubPlugin{name: name}, nil
+					},
+					Placement: schemas.PluginPlacementPostBuiltin,
+					Order:     20,
+				},
+			},
+		}
+		require.NoError(t, s.loadCustomPlugins(ctx))
+		require.Equal(t, map[string]any{"token": "stored"}, gotConfig)
+		require.True(t, cfg.IsPluginLoaded("cfg-plugin"))
+	})
+
+	t.Run("disabled and ignored records do not invoke a factory", func(t *testing.T) {
+		cfg := libtest.Config(t, nil, nil)
+		require.NoError(t, cfg.ConfigStore.CreatePlugin(ctx, &configstoreTables.TablePlugin{Name: "disabled-plugin", Enabled: false}))
+		require.NoError(t, cfg.ConfigStore.CreatePlugin(ctx, &configstoreTables.TablePlugin{Name: "ignored-entry", Enabled: true}))
+		require.NoError(t, cfg.LiveStore.RefreshKind(ctx, livestore.KindPlugin))
+		calls := map[string]int{}
+		factory := func(_ context.Context, name string, _ any, _ *lib.Config) (schemas.BasePlugin, error) {
+			calls[name]++
+			return loadedStubPlugin{name: name}, nil
+		}
+		s := &BifrostHTTPServer{
+			Ctx:    schemas.NewBifrostContext(ctx, schemas.NoDeadline),
+			Config: cfg,
+			pluginFactories: map[string]PluginRegistration{
+				"disabled-plugin": {Factory: factory, Placement: schemas.PluginPlacementPostBuiltin},
+				"ignored-entry":   {Factory: factory, Placement: schemas.PluginPlacementPostBuiltin},
+			},
+			ignoredPlugins: map[string]struct{}{"ignored-entry": {}},
+		}
+		require.NoError(t, s.loadCustomPlugins(ctx))
+		require.Zero(t, calls["disabled-plugin"])
+		require.Zero(t, calls["ignored-entry"])
+		require.False(t, cfg.IsPluginLoaded("disabled-plugin"))
+		require.False(t, cfg.IsPluginLoaded("ignored-entry"))
+		_, hasIgnoredStatus := cfg.GetPluginStatusByName("ignored-entry")
+		require.False(t, hasIgnoredStatus)
+	})
+
+	t.Run("nil factory opts out and error marks error status", func(t *testing.T) {
+		cfg := libtest.Config(t, nil, nil)
+		s := &BifrostHTTPServer{
+			Ctx:    schemas.NewBifrostContext(ctx, schemas.NoDeadline),
+			Config: cfg,
+			pluginFactories: map[string]PluginRegistration{
+				"opt-out": {Factory: func(context.Context, string, any, *lib.Config) (schemas.BasePlugin, error) { return nil, nil }},
+				"failing": {Factory: func(context.Context, string, any, *lib.Config) (schemas.BasePlugin, error) {
+					return nil, context.Canceled
+				}},
+			},
+		}
+		require.NoError(t, s.loadCustomPlugins(ctx))
+		require.False(t, cfg.IsPluginLoaded("opt-out"))
+		status, ok := cfg.GetPluginStatusByName("failing")
+		require.True(t, ok)
+		require.Equal(t, schemas.PluginStatusError, status.Status)
+	})
+}
+
+func indexOfString(values []string, want string) int {
+	for i, v := range values {
+		if v == want {
+			return i
+		}
+	}
+	return -1
+}

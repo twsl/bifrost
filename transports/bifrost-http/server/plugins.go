@@ -48,6 +48,58 @@ func InferPluginTypes(plugin schemas.BasePlugin) []schemas.PluginType {
 
 // Single-plugin methods used plugin create/update
 
+// PluginFactory builds a compiled-in plugin a downstream edition registers
+// through WithPluginFactories. It receives the saved config (nil when no record
+// exists) and the transport config; returning nil opts the plugin out for this
+// runtime.
+type PluginFactory func(ctx context.Context, name string, pluginConfig any, bifrostConfig *lib.Config) (schemas.BasePlugin, error)
+
+// PluginRegistration is one factory-built plugin: how it builds and where it
+// sits in the plugin order when no saved record supplies placement and order.
+type PluginRegistration struct {
+	Factory   PluginFactory
+	Placement schemas.PluginPlacement
+	Order     int
+}
+
+// pluginFactory returns the edition registration for name, when one is installed.
+func (s *BifrostHTTPServer) pluginFactory(name string) (PluginRegistration, bool) {
+	if s == nil || s.pluginFactories == nil {
+		return PluginRegistration{}, false
+	}
+	reg, ok := s.pluginFactories[name]
+	return reg, ok
+}
+
+// pluginOrder returns a saved record's placement and order, filling either
+// field the record leaves empty from the plugin's factory registration.
+func (s *BifrostHTTPServer) pluginOrder(name string, placement *schemas.PluginPlacement, order *int) (*schemas.PluginPlacement, *int) {
+	reg, ok := s.pluginFactory(name)
+	if !ok {
+		return placement, order
+	}
+	if placement == nil {
+		defaultPlacement := reg.Placement
+		placement = &defaultPlacement
+	}
+	if order == nil {
+		defaultOrder := reg.Order
+		order = &defaultOrder
+	}
+	return placement, order
+}
+
+// instantiatePlugin builds a plugin for name through its edition factory when
+// one is registered, otherwise through the built-in/shared-object path.
+func (s *BifrostHTTPServer) instantiatePlugin(ctx context.Context, name string, path *string, pluginConfig any) (schemas.BasePlugin, error) {
+	if path == nil {
+		if reg, ok := s.pluginFactory(name); ok {
+			return reg.Factory(ctx, name, pluginConfig, s.Config)
+		}
+	}
+	return InstantiatePlugin(ctx, name, path, pluginConfig, s.Config)
+}
+
 // InstantiatePlugin creates a plugin instance but does NOT register it
 // Registration is done separately via Config.RegisterPlugin()
 func InstantiatePlugin(ctx context.Context, name string, path *string, pluginConfig any, bifrostConfig *lib.Config) (schemas.BasePlugin, error) {
@@ -418,9 +470,16 @@ func (s *BifrostHTTPServer) loadBuiltinPlugins(ctx context.Context) error {
 	return nil
 }
 
-// loadCustomPlugins loads the saved plugins that are not built in, in the order they were saved in.
+// loadCustomPlugins loads the saved plugins that are not built in, in the order they were saved in,
+// followed by factory-built edition plugins that have no saved record yet.
 func (s *BifrostHTTPServer) loadCustomPlugins(ctx context.Context) error {
-	for _, cfg := range s.SavedPlugins() {
+	saved := s.SavedPlugins()
+	savedNames := make(map[string]struct{}, len(saved))
+	for _, cfg := range saved {
+		savedNames[cfg.Name] = struct{}{}
+		if _, ignored := s.ignoredPlugins[cfg.Name]; ignored {
+			continue
+		}
 		// Skip built-ins (already loaded)
 		if lib.IsBuiltinPlugin(cfg.Name) {
 			continue
@@ -447,7 +506,7 @@ func (s *BifrostHTTPServer) loadCustomPlugins(ctx context.Context) error {
 		}
 
 		// Plugin is enabled - instantiate it
-		plugin, err := InstantiatePlugin(ctx, cfg.Name, cfg.Path, cfg.Config, s.Config)
+		plugin, err := s.instantiatePlugin(ctx, cfg.Name, cfg.Path, cfg.Config)
 		if err != nil {
 			// Skip enterprise plugins silently
 			if slices.Contains(enterprisePlugins, cfg.Name) {
@@ -460,19 +519,51 @@ func (s *BifrostHTTPServer) loadCustomPlugins(ctx context.Context) error {
 			continue
 		}
 
-		// Ensure plugin is not nil before using it (defensive check)
+		// A compiled-in edition factory may opt out of this runtime (module
+		// disabled by missing dependencies or configuration).
 		if plugin == nil {
-			logger.Error("plugin %s instantiated but returned nil", cfg.Name)
-			s.Config.UpdatePluginOverallStatus(cfg.Name, cfg.Name, schemas.PluginStatusError,
-				[]string{fmt.Sprintf("plugin %s instantiated but returned nil", cfg.Name)}, []schemas.PluginType{})
 			continue
 		}
 
 		// Register enabled plugin and mark as active
+		placement, order := s.pluginOrder(cfg.Name, cfg.Placement, cfg.Order)
 		s.Config.ReloadPlugin(plugin)
-		s.Config.SetPluginOrderInfo(plugin.GetName(), cfg.Placement, cfg.Order)
+		s.Config.SetPluginOrderInfo(plugin.GetName(), placement, order)
 		s.Config.UpdatePluginOverallStatus(plugin.GetName(), cfg.Name, schemas.PluginStatusActive,
 			[]string{fmt.Sprintf("plugin %s initialized successfully", cfg.Name)}, InferPluginTypes(plugin))
+	}
+	// Registered edition factories with no saved record load once with their
+	// default order and a nil config, matching config.json's default-on entries.
+	if len(s.pluginFactories) > 0 {
+		names := make([]string, 0, len(s.pluginFactories))
+		for name := range s.pluginFactories {
+			if _, recorded := savedNames[name]; recorded {
+				continue
+			}
+			if _, ignored := s.ignoredPlugins[name]; ignored {
+				continue
+			}
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			reg := s.pluginFactories[name]
+			plugin, err := s.instantiatePlugin(ctx, name, nil, nil)
+			if err != nil {
+				logger.Error("failed to load plugin %s: %v", name, err)
+				s.Config.UpdatePluginOverallStatus(name, name, schemas.PluginStatusError,
+					[]string{fmt.Sprintf("error loading plugin %s: %v", name, err)}, []schemas.PluginType{})
+				continue
+			}
+			if plugin == nil {
+				continue
+			}
+			placement, order := reg.Placement, reg.Order
+			s.Config.ReloadPlugin(plugin)
+			s.Config.SetPluginOrderInfo(plugin.GetName(), &placement, &order)
+			s.Config.UpdatePluginOverallStatus(plugin.GetName(), name, schemas.PluginStatusActive,
+				[]string{fmt.Sprintf("plugin %s initialized successfully", name)}, InferPluginTypes(plugin))
+		}
 	}
 	return nil
 }
