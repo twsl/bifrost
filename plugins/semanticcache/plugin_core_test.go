@@ -12,10 +12,10 @@ import (
 
 // TestSemanticCacheBasicFunctionality tests the core caching functionality.
 //
-// Intentionally NOT parallel: the assertions at the bottom of this function
-// enforce wall-clock comparisons (cache must be faster than upstream, with at
-// least 1.5× speedup). Running this in parallel with other integration tests
-// causes CPU/network contention that flakes those ratios.
+// The replay is verified deterministically: only the first request reaches the
+// mock provider, and both responses name the same cache entry. Wall-clock
+// durations are logged for information only — a ~1ms mocked first request
+// makes speedup ratios sensitive to scheduler jitter.
 func TestSemanticCacheBasicFunctionality(t *testing.T) {
 	setup := NewTestSetup(t)
 	defer setup.Cleanup()
@@ -31,6 +31,8 @@ func TestSemanticCacheBasicFunctionality(t *testing.T) {
 
 	t.Log("Making first request (should go to OpenAI and be cached)...")
 
+	mockCallsBefore := setup.MockProviderCalls()
+
 	// Make first request (will go to OpenAI and be cached) - with retries
 	start1 := time.Now()
 	response1, err1 := setup.Client.ChatCompletionRequest(ctx, testRequest)
@@ -43,6 +45,11 @@ func TestSemanticCacheBasicFunctionality(t *testing.T) {
 	if response1 == nil || len(response1.Choices) == 0 || response1.Choices[0].Message.Content.ContentStr == nil {
 		t.Fatal("First response is invalid")
 	}
+
+	if got := setup.MockProviderCalls(); got != mockCallsBefore+1 {
+		t.Errorf("First request did not reach the mock provider: calls before=%d, after=%d", mockCallsBefore, got)
+	}
+	missEntryID := AssertCacheMissWithID(t, &schemas.BifrostResponse{ChatResponse: response1})
 
 	t.Logf("First request completed in %v", duration1)
 	t.Logf("Response: %s", *response1.Choices[0].Message.Content.ContentStr)
@@ -72,24 +79,22 @@ func TestSemanticCacheBasicFunctionality(t *testing.T) {
 	t.Logf("Second request completed in %v", duration2)
 	t.Logf("Response: %s", *response2.Choices[0].Message.Content.ContentStr)
 
-	// Verify cache hit
-	AssertCacheHit(t, &schemas.BifrostResponse{ChatResponse: response2}, string(CacheTypeDirect))
+	// Verify cache hit: the replay must name the entry the first request wrote,
+	// and must not have reached the mock provider a second time.
+	hitEntryID := AssertCacheHitWithID(t, &schemas.BifrostResponse{ChatResponse: response2}, string(CacheTypeDirect))
+	if missEntryID != "" && hitEntryID != "" && missEntryID != hitEntryID {
+		t.Errorf("Cache replay used a different entry: miss wrote %s, hit read %s", missEntryID, hitEntryID)
+	}
+	if got := setup.MockProviderCalls(); got != mockCallsBefore+1 {
+		t.Errorf("Cached request reached the mock provider: calls before=%d, after=%d", mockCallsBefore, got)
+	}
 
-	// Performance comparison
-	t.Logf("Performance Summary:")
+	// Timing is informational only; cache membership is proven above.
+	t.Logf("Performance Summary (informational only):")
 	t.Logf("First request (OpenAI):  %v", duration1)
 	t.Logf("Second request (Cache):  %v", duration2)
-
-	if duration2 >= duration1 {
-		t.Errorf("Cache request took longer than original request: cache=%v, original=%v", duration2, duration1)
-	} else {
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Cache speedup: %.2fx faster", speedup)
-
-		// Assert that cache is at least 1.5x faster (reasonable expectation)
-		if speedup < 1.5 {
-			t.Errorf("Cache speedup is less than 1.5x: got %.2fx", speedup)
-		}
+	if duration2 > 0 {
+		t.Logf("Observed speedup: %.2fx", float64(duration1)/float64(duration2))
 	}
 
 	// Verify responses are identical (content should be the same)
@@ -112,6 +117,7 @@ func TestSemanticCacheBasicFunctionality(t *testing.T) {
 // TestSemanticSearch tests the semantic similarity search functionality
 func TestSemanticSearch(t *testing.T) {
 	t.Parallel()
+	skipWithoutOpenAIKey(t, "semantic cache hits require live embeddings")
 	setup := NewTestSetup(t)
 	defer setup.Cleanup()
 
@@ -231,6 +237,7 @@ func TestToFloat32Embedding(t *testing.T) {
 // TestDirectVsSemanticSearch tests the difference between direct hash matching and semantic search
 func TestDirectVsSemanticSearch(t *testing.T) {
 	t.Parallel()
+	skipWithoutOpenAIKey(t, "semantic cache hits require live embeddings")
 	setup := NewTestSetup(t)
 	defer setup.Cleanup()
 

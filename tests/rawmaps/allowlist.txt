@@ -188,12 +188,20 @@ lockedmap	transports/bifrost-http/handlers	skillsGitRepoCache.entries	handle: re
 lockedmap	transports/bifrost-http/handlers	webrtcRelayRegistry.relays	handle: open WebRTC relays
 pkgsyncmap	transports/bifrost-http/handlers	wildcardRegexpCache	handle: compiled origin patterns
 pkgsyncmap	transports/bifrost-http/integrations	genAIInteractionsStreams	inflight: per-request GenAI interactions stream state, removed when the stream ends
+lockedmap	transports/bifrost-http/integrations	safeguardLog.outcomes	inflight: one response's safeguard verdicts handed to its generation log
 atomicmaps	transports/bifrost-http/lib	Config.ConfigMarshallers	decided: derived plugin marshaller index, rebuilt on plugin change
 atomicmaps	transports/bifrost-http/lib	Config.headerMatcher	decided: compiled header matcher, a memo once client config is a store singleton
 lockedmap	transports/bifrost-http/lib	Config.pluginOrderMap	decided: plugin ordering metadata, kept as a map
 lockedmap	transports/bifrost-http/lib	Config.pluginStatus	decided: process-local plugin status, kept as a map
+lockedmap	twsl/pluginlogs	Store.entries	decided: bounded process-local plugin log buffer, keyed by plugin name
 lockedmap	transports/bifrost-http/server	BifrostHTTPServer.refreshInFlight	inflight: provider refreshes in flight
 lockedmap	transports/bifrost-http/websocket	Pool.idle	handle: idle upstream connections
 lockedmap	transports/bifrost-http/websocket	Pool.probingPerKey	handle: connection probes in flight
 lockedmap	transports/bifrost-http/websocket	SessionManager.sessions	handle: open websocket sessions
 lockedmap	framework/sidekiq	Runner.retention	registry: job retention periods registered at boot
+lockedmap	framework/logstore	HybridLogStore.excludedPayloadFields	config: immutable database fields excluded from object-storage offload
+lockedmap	framework/logstore	HybridLogStore.excludedRequestTypes	config: immutable log object types excluded from object-storage offload
+lockedmap	framework/logstore	HybridLogStore.peers	handle: object-store handles keyed by the owning peer
+lockedmap	framework/logstore	HybridLogStore.unconfirmed	inflight: batch-insert log IDs awaiting confirmation after a failed insert
+pkgsyncmap	transports/bifrost-http/integrations	genAIStreams	inflight: Gemini stream conversion state, removed when each stream ends
+atomicmaps	twsl/plugins/rotation	Plugin.compiled	handle: compiled virtual providers (name to provider, plus the names registered as known providers), rebuilt from the config-store document and atomically swapped on reload

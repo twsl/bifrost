@@ -18,6 +18,7 @@ func TestTextNormalizationDirectCache(t *testing.T) {
 	})
 
 	t.Run("Speech", func(t *testing.T) {
+		skipWithoutOpenAIKey(t, "speech synthesis is not short-circuited by the mocker")
 		testSpeechNormalization(t, setup)
 	})
 }
@@ -289,6 +290,7 @@ func TestChatCompletionContentBlocksNormalization(t *testing.T) {
 // TestNormalizationWithSemanticCache tests that normalization works with semantic cache as well
 func TestNormalizationWithSemanticCache(t *testing.T) {
 	t.Parallel()
+	skipWithoutOpenAIKey(t, "semantic cache hits require live embeddings")
 	setup := NewTestSetup(t)
 	defer setup.Cleanup()
 

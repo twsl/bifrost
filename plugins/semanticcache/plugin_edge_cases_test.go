@@ -484,6 +484,7 @@ func TestBoundaryParameterValues(t *testing.T) {
 // TestSemanticSimilarityEdgeCases tests edge cases in semantic similarity matching
 func TestSemanticSimilarityEdgeCases(t *testing.T) {
 	t.Parallel()
+	skipWithoutOpenAIKey(t, "semantic similarity needs live embeddings")
 	setup := NewTestSetup(t)
 	defer setup.Cleanup()
 

@@ -26,6 +26,8 @@ func TestStreamingCacheBasicFunctionality(t *testing.T) {
 
 	t.Log("Making first streaming request (should go to OpenAI and be cached)...")
 
+	mockCallsBefore := setup.MockProviderCalls()
+
 	// Make first streaming request
 	start1 := time.Now()
 	stream1, err1 := setup.Client.ChatCompletionStreamRequest(ctx, testRequest)
@@ -46,6 +48,9 @@ func TestStreamingCacheBasicFunctionality(t *testing.T) {
 
 	if len(responses1) == 0 {
 		t.Fatal("First streaming request returned no responses")
+	}
+	if got := setup.MockProviderCalls(); got != mockCallsBefore+1 {
+		t.Errorf("First streaming request did not reach the mock provider: calls before=%d, after=%d", mockCallsBefore, got)
 	}
 
 	t.Logf("First streaming request completed in %v with %d chunks", duration1, len(responses1))
@@ -84,25 +89,29 @@ func TestStreamingCacheBasicFunctionality(t *testing.T) {
 		t.Errorf("Stream chunk count mismatch: original=%d, cached=%d", len(responses1), len(responses2))
 	}
 
-	// Validate that the second stream was cached
-	cached := false
-	for _, response := range responses2 {
-		if response.ExtraFields.CacheDebug != nil && response.ExtraFields.CacheDebug.CacheHit {
-			cached = true
+	// Validate that the second stream was cached. Cache metadata is stamped on
+	// the final chunk only, so name the exact entry that served the replay.
+	cacheHitChunk := -1
+	for i, response := range responses2 {
+		if cd := response.ExtraFields.CacheDebug; cd != nil && cd.CacheHit {
+			cacheHitChunk = i
 			break
 		}
 	}
-
-	if !cached {
+	if cacheHitChunk == -1 {
 		t.Fatal("Second streaming request was not served from cache")
 	}
+	cacheID := AssertCacheHitWithID(t, &schemas.BifrostResponse{ChatResponse: &responses2[cacheHitChunk]}, string(CacheTypeDirect))
+	t.Logf("Streaming cache replay entry ID: %s", cacheID)
+	if got := setup.MockProviderCalls(); got != mockCallsBefore+1 {
+		t.Errorf("Cached streaming request reached the mock provider: calls before=%d, after=%d", mockCallsBefore, got)
+	}
 
-	// Validate performance improvement
-	if duration2 >= duration1 {
-		t.Errorf("Cached stream took longer than original: cache=%v, original=%v", duration2, duration1)
-	} else {
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Streaming cache speedup: %.2fx faster", speedup)
+	// Timing is informational only; the cache hit is proven by the entry ID
+	// above and by the unchanged mock-provider call count.
+	t.Logf("Timing (informational only): original=%v, cached=%v", duration1, duration2)
+	if duration2 > 0 {
+		t.Logf("Observed streaming speedup: %.2fx", float64(duration1)/float64(duration2))
 	}
 
 	// Validate chunk ordering is maintained

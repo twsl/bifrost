@@ -122,9 +122,29 @@ describe("locale-aware number formatting", () => {
 
 	test("currency follows the active language, including amounts below one cent", async () => {
 		await useLocale("de");
-		expect(formatCurrencyNumber(1250)).toBe("1250,00\u00a0$");
-		expect(formatCurrencyNumber(0.005)).toBe("0,0050\u00a0$");
-		expect(formatCurrencyNumber(-0.005)).toBe("-0,0050\u00a0$");
+		// Compact currency output is shaped by the runtime's ICU data (whether
+		// 1250 is abbreviated at all, and how many fraction digits its compact
+		// pattern keeps), so compare against the documented Intl options instead
+		// of a literal that is only correct for one ICU version.
+		const compactCurrencyOptions = {
+			notation: "compact",
+			compactDisplay: "short",
+			style: "currency",
+			currency: "USD",
+			maximumFractionDigits: 2,
+		} as const;
+		expect(formatCurrencyNumber(1250)).toBe(new Intl.NumberFormat("de", compactCurrencyOptions).format(1250));
+		expect(formatCurrencyNumber(1250)).not.toBe(new Intl.NumberFormat("en", compactCurrencyOptions).format(1250));
+
+		// Sub-cent amounts bypass compact notation and keep four decimals.
+		const subCentCurrency = new Intl.NumberFormat("de", {
+			style: "currency",
+			currency: "USD",
+			minimumFractionDigits: 4,
+			maximumFractionDigits: 4,
+		});
+		expect(formatCurrencyNumber(0.005)).toBe(subCentCurrency.format(0.005));
+		expect(formatCurrencyNumber(-0.005)).toBe(subCentCurrency.format(-0.005));
 	});
 
 	test("small English amounts keep four decimals", () => {

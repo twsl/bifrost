@@ -48,6 +48,8 @@ func TestImageGenerationCacheBasicFunctionality(t *testing.T) {
 		t.Fatal("First response is invalid or has no image data")
 	}
 
+	missEntryID := AssertCacheMissWithID(t, &schemas.BifrostResponse{ImageGenerationResponse: response1})
+
 	t.Logf("First request completed in %v", duration1)
 	t.Logf("Response: ID=%s, Images=%d", response1.ID, len(response1.Data))
 
@@ -75,32 +77,19 @@ func TestImageGenerationCacheBasicFunctionality(t *testing.T) {
 
 	t.Logf("Second request completed in %v", duration2)
 
-	// Verify cache hit
-	AssertCacheHit(t, &schemas.BifrostResponse{ImageGenerationResponse: response2}, string(CacheTypeDirect))
+	// Verify cache hit by entry ID: the replay must read the entry the first
+	// request named. This is deterministic; wall-clock speed is not.
+	hitEntryID := AssertCacheHitWithID(t, &schemas.BifrostResponse{ImageGenerationResponse: response2}, string(CacheTypeDirect))
+	if missEntryID != "" && hitEntryID != "" && missEntryID != hitEntryID {
+		t.Errorf("Image cache replay used a different entry: miss wrote %s, hit read %s", missEntryID, hitEntryID)
+	}
 
-	// Performance comparison
-	t.Logf("Performance Summary:")
+	// Timing is informational only.
+	t.Logf("Performance Summary (informational only):")
 	t.Logf("First request (OpenAI):  %v", duration1)
 	t.Logf("Second request (Cache):  %v", duration2)
-
-	if duration2 < duration1 {
-		if duration2 == 0 {
-			t.Errorf("Second request duration too small to compute speedup (duration2=0)")
-			return
-		}
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Cache speedup: %.2fx faster", speedup)
-	} else {
-		if duration2 == 0 {
-			t.Errorf("Second request duration too small to compute speedup (duration2=0)")
-			return
-		}
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Cache was slower than original: speedup=%.2fx (this can happen due to system load)", speedup)
-		// Only fail if cache is extremely slow (10x+ slower), indicating a real problem
-		if duration2 > duration1*10 {
-			t.Errorf("Cache is extremely slow compared to original: cache=%v, original=%v (cache may not be working)", duration2, duration1)
-		}
+	if duration2 > 0 {
+		t.Logf("Observed speedup: %.2fx", float64(duration1)/float64(duration2))
 	}
 
 	// Verify image data is preserved in cached response
@@ -197,22 +186,21 @@ func TestImageGenerationSemanticSearch(t *testing.T) {
 	// Check if second request was served from semantic cache
 	semanticMatch := false
 
-	if response2.ExtraFields.CacheDebug != nil && response2.ExtraFields.CacheDebug.CacheHit {
-		if response2.ExtraFields.CacheDebug.HitType != nil && *response2.ExtraFields.CacheDebug.HitType == string(CacheTypeSemantic) {
-			semanticMatch = true
+	if cd := response2.ExtraFields.CacheDebug; cd != nil && cd.CacheHit &&
+		cd.HitType != nil && *cd.HitType == string(CacheTypeSemantic) {
+		semanticMatch = true
 
-			threshold := 0.0
-			similarity := 0.0
+		threshold := 0.0
+		similarity := 0.0
 
-			if response2.ExtraFields.CacheDebug.Threshold != nil {
-				threshold = *response2.ExtraFields.CacheDebug.Threshold
-			}
-			if response2.ExtraFields.CacheDebug.Similarity != nil {
-				similarity = *response2.ExtraFields.CacheDebug.Similarity
-			}
-
-			t.Logf("✅ Second request was served from semantic cache! Cache threshold: %f, Cache similarity: %f", threshold, similarity)
+		if cd.Threshold != nil {
+			threshold = *cd.Threshold
 		}
+		if cd.Similarity != nil {
+			similarity = *cd.Similarity
+		}
+
+		t.Logf("✅ Second request was served from semantic cache! Cache threshold: %f, Cache similarity: %f", threshold, similarity)
 	}
 
 	if !semanticMatch {
@@ -220,21 +208,16 @@ func TestImageGenerationSemanticSearch(t *testing.T) {
 		return
 	}
 
-	// Performance comparison
-	t.Logf("Semantic Cache Performance:")
+	// Deterministic evidence: the semantic hit names the entry it replayed.
+	entryID := AssertCacheHitWithID(t, &schemas.BifrostResponse{ImageGenerationResponse: response2}, string(CacheTypeSemantic))
+	t.Logf("Semantic cache replay entry ID: %s", entryID)
+
+	// Timing is informational only; cache membership is proven above.
+	t.Logf("Semantic Cache Performance (informational only):")
 	t.Logf("First request (OpenAI):     %v", duration1)
 	t.Logf("Second request (Semantic):  %v", duration2)
-
-	if duration2 < duration1 {
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Semantic cache speedup: %.2fx faster", speedup)
-	} else {
-		slowdown := float64(duration2) / float64(duration1)
-		t.Logf("Semantic cache was slower than original: %.2fx slower (this can happen due to system load)", slowdown)
-		// Only fail if cache is extremely slow (10x+ slower), indicating a real problem
-		if slowdown > 10 {
-			t.Errorf("Semantic cache is extremely slow compared to original: slowdown=%.2fx, cache=%v, original=%v (cache may not be working)", slowdown, duration2, duration1)
-		}
+	if duration2 > 0 {
+		t.Logf("Observed speedup: %.2fx", float64(duration1)/float64(duration2))
 	}
 
 	t.Log("✅ Image generation semantic search test completed successfully!")
@@ -392,17 +375,13 @@ func TestImageGenerationStreamCaching(t *testing.T) {
 	cached := false
 	if len(responses2) > 0 {
 		lastResponse := responses2[len(responses2)-1]
-		if lastResponse.ExtraFields.CacheDebug != nil && lastResponse.ExtraFields.CacheDebug.CacheHit {
+		if cd := lastResponse.ExtraFields.CacheDebug; cd != nil && cd.CacheHit {
 			cached = true
 			hitType := "unknown"
-			cacheID := "unknown"
-			if lastResponse.ExtraFields.CacheDebug.HitType != nil {
-				hitType = *lastResponse.ExtraFields.CacheDebug.HitType
+			if cd.HitType != nil {
+				hitType = *cd.HitType
 			}
-			if lastResponse.ExtraFields.CacheDebug.CacheID != nil {
-				cacheID = *lastResponse.ExtraFields.CacheDebug.CacheID
-			}
-			t.Logf("✅ Cache hit confirmed on last chunk: HitType=%s, CacheID=%s", hitType, cacheID)
+			t.Logf("✅ Cache hit confirmed on last chunk: HitType=%s", hitType)
 		} else {
 			// Check all chunks for debugging
 			for i, response := range responses2 {
@@ -418,22 +397,15 @@ func TestImageGenerationStreamCaching(t *testing.T) {
 	if !cached {
 		t.Fatal("Second streaming request was not served from cache (CacheDebug not found on last chunk)")
 	}
+	entryID := AssertCacheHitWithID(t, &schemas.BifrostResponse{ImageGenerationStreamResponse: &responses2[len(responses2)-1]}, string(CacheTypeDirect))
+	t.Logf("Streaming cache replay entry ID: %s", entryID)
 
-	// Performance comparison
-	t.Logf("Streaming Performance Summary:")
+	// Timing is informational only; the entry ID above proves the replay.
+	t.Logf("Streaming Performance Summary (informational only):")
 	t.Logf("First request (OpenAI):  %v", duration1)
 	t.Logf("Second request (Cache):  %v", duration2)
-
-	if duration2 < duration1 {
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Streaming cache speedup: %.2fx faster", speedup)
-	} else {
-		speedup := float64(duration1) / float64(duration2)
-		t.Logf("Streaming cache was slower than original: speedup=%.2fx (this can happen due to system load)", speedup)
-		// Only fail if cache is extremely slow (10x+ slower), indicating a real problem
-		if duration2 > duration1*10 {
-			t.Errorf("Streaming cache is extremely slow compared to original: cache=%v, original=%v (cache may not be working)", duration2, duration1)
-		}
+	if duration2 > 0 {
+		t.Logf("Observed speedup: %.2fx", float64(duration1)/float64(duration2))
 	}
 
 	t.Log("✅ Image generation streaming cache test completed successfully!")
