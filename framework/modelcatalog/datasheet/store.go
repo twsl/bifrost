@@ -261,6 +261,60 @@ func (s *Store) GetPricingEntryForModel(model string, provider schemas.ModelProv
 	return nil
 }
 
+// GetUpstreamPricingEntry returns the pricing row as the upstream datasheet
+// holds it, before any entry override is applied, or nil when the model has
+// no upstream row. A non-empty mode looks up that mode only; an empty mode
+// returns the first upstream row across the known modes. A row synthesized
+// for a custom override has no upstream row and reports nil.
+func (s *Store) GetUpstreamPricingEntry(model string, provider schemas.ModelProvider, mode string) *Entry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	catalogProvider := normalizeProvider(string(provider))
+	lookup := func(key string) *configstoreTables.TableModelPricing {
+		if s.pricingUpstream != nil {
+			if row, ok := s.pricingUpstream.Get(key); ok {
+				return &row
+			}
+		}
+		if s.customPricingKeys != nil {
+			if _, custom := s.customPricingKeys.Get(key); custom {
+				return nil
+			}
+		}
+		if row, ok := s.pricingData.Get(key); ok {
+			return &row
+		}
+		return nil
+	}
+	if mode != "" {
+		if row := lookup(makeKeyNormalized(model, catalogProvider, mode)); row != nil {
+			return convertTablePricingToEntry(row)
+		}
+		return nil
+	}
+	for _, requestType := range []schemas.RequestType{
+		schemas.TextCompletionRequest,
+		schemas.ChatCompletionRequest,
+		schemas.ResponsesRequest,
+		schemas.EmbeddingRequest,
+		schemas.RerankRequest,
+		schemas.DecisionRequest,
+		schemas.SpeechRequest,
+		schemas.TranscriptionRequest,
+		schemas.ImageGenerationRequest,
+		schemas.ImageEditRequest,
+		schemas.ImageVariationRequest,
+		schemas.VideoGenerationRequest,
+		schemas.OCRRequest,
+	} {
+		key := makeKeyNormalized(model, catalogProvider, normalizeRequestType(requestType))
+		if row := lookup(key); row != nil {
+			return convertTablePricingToEntry(row)
+		}
+	}
+	return nil
+}
+
 // GetCapabilityEntry returns capability metadata (context length, supported
 // modes, etc.) for a (model, provider) pair. Prefers chat → responses →
 // text-completion entries; falls back to the lexicographically first mode if
