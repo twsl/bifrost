@@ -1004,7 +1004,9 @@ scripts/sync-fork.sh
 It fetches both remotes, fast-forwards the local `mirror` branch to
 `upstream/dev` (never commit to `mirror` — the ff-only merge refuses to advance
 a diverged mirror), rebases `mine` onto it, and force-pushes `mine` to your fork
-with `--force-with-lease`.
+with `--force-with-lease`. The `mirror` branch is transient: it is pushed to
+your fork during the run, then deleted locally and on your fork once the sync
+has succeeded, so no `mirror` branch remains afterwards.
 
 Every branch and remote name is an environment variable with a default:
 
@@ -1012,7 +1014,7 @@ Every branch and remote name is an environment variable with a default:
 |----------|---------|---------|
 | `UPSTREAM_BRANCH` | `dev` | Upstream default branch to follow. |
 | `MY_BRANCH` | `mine` | Your fork's carry branch with your own commits. |
-| `MIRROR_BRANCH` | `mirror` | Local pristine copy of upstream, also pushed to your fork for reference. |
+| `MIRROR_BRANCH` | `mirror` | Transient pristine copy of upstream used for the run; pushed to your fork during it and deleted locally and there afterwards. |
 | `UPSTREAM_REMOTE` | `upstream` | Upstream remote. |
 | `ORIGIN_REMOTE` | `origin` | Your fork remote. |
 
@@ -1027,6 +1029,12 @@ Notes:
   (patch-id match), so no manual cleanup is needed after a merge.
 - On conflicts the script stops: resolve them, run `git rebase --continue`, then
   re-run the script to push.
+- `mirror` cleanup runs only after a successful sync. A successful run deletes
+  `mirror` locally and on your fork, so do not rely on it afterwards — the next
+  run recreates it. A failed run leaves it where it was, and the successful
+  re-run deletes it. The exception is a local `mirror` checked out in another
+  worktree: it cannot be deleted while checked out, so the script keeps it
+  (with a warning) and still deletes the fork copy.
 - Keep your commits logical instead of squashing everything into one: syncing
   regularly means rebase only replays a handful of commits, and each commit can
   still become its own PR. Use `git commit --fixup <sha>` plus
