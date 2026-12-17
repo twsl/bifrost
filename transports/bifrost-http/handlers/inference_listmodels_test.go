@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -683,4 +684,190 @@ func TestResponsesRetrieveForwardsLastEventID(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the upstream was never called")
 	}
+}
+
+// virtualListModelsHandlerForTest builds a completion handler over a catalog that lists one virtual
+// provider. The client is nil: a virtual provider's listing never calls a provider.
+func virtualListModelsHandlerForTest(t *testing.T, access schemas.Access) (*CompletionHandler, *modelcatalog.ModelCatalog) {
+	t.Helper()
+	catalog := catalogForTest(t, nil)
+	catalog.SetVirtualProviderModels("team", []string{"gpt-4o", "fast"})
+	h := &CompletionHandler{config: libtest.WithSettings(t, &lib.Config{ModelCatalog: catalog}, libtest.Settings{Client: &configstore.ClientConfig{}})}
+	if access != nil {
+		h.accessResolver = &mockProviderManager{access: access}
+	}
+	return h, catalog
+}
+
+// TestV1ModelsListsVirtualProviderModelsByDeploymentName pins the OpenAI-shaped entries of a virtual
+// provider: ids "<provider>/<model>", owned_by the virtual provider, and the provider filter naming it.
+func TestV1ModelsListsVirtualProviderModelsByDeploymentName(t *testing.T) {
+	h, _ := virtualListModelsHandlerForTest(t, nil)
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Request.Header.SetMethod("GET")
+	ctx.Request.SetRequestURI("/v1/models?provider=team")
+	h.listModels(ctx)
+	if ctx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("status %d: %s", ctx.Response.StatusCode(), ctx.Response.Body())
+	}
+	var resp struct {
+		Data []schemas.Model `json:"data"`
+	}
+	if err := json.Unmarshal(ctx.Response.Body(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Data) != 2 {
+		t.Fatalf("expected 2 team models, got %s", ctx.Response.Body())
+	}
+	if resp.Data[0].ID != "team/fast" || resp.Data[1].ID != "team/gpt-4o" {
+		t.Fatalf("ids = %q, %q; want team/fast, team/gpt-4o", resp.Data[0].ID, resp.Data[1].ID)
+	}
+	for _, m := range resp.Data {
+		if m.OwnedBy == nil || *m.OwnedBy != "team" {
+			t.Fatalf("owned_by of %s = %v, want team", m.ID, m.OwnedBy)
+		}
+	}
+}
+
+// TestV1ModelsPaginatesVirtualProviderModels pins that a page_size on a virtual
+// provider returns exactly that many models and a token that resumes the list.
+func TestV1ModelsPaginatesVirtualProviderModels(t *testing.T) {
+	h, _ := virtualListModelsHandlerForTest(t, nil)
+	list := func(uri string) struct {
+		Data          []schemas.Model `json:"data"`
+		NextPageToken string          `json:"next_page_token"`
+	} {
+		t.Helper()
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI(uri)
+		h.listModels(ctx)
+		require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		var resp struct {
+			Data          []schemas.Model `json:"data"`
+			NextPageToken string          `json:"next_page_token"`
+		}
+		require.NoError(t, json.Unmarshal(ctx.Response.Body(), &resp))
+		return resp
+	}
+
+	first := list("/v1/models?provider=team&page_size=1")
+	require.Len(t, first.Data, 1)
+	require.Equal(t, "team/fast", first.Data[0].ID)
+	require.NotEmpty(t, first.NextPageToken)
+
+	second := list("/v1/models?provider=team&page_size=1&page_token=" + first.NextPageToken)
+	require.Len(t, second.Data, 1)
+	require.Equal(t, "team/gpt-4o", second.Data[0].ID)
+	require.Empty(t, second.NextPageToken)
+}
+
+// TestV1ModelsVirtualEntriesFollowAccess pins which virtual entries the merged list carries:
+// every visible virtual provider and none outside the narrowed provider set.
+func TestV1ModelsVirtualEntriesFollowAccess(t *testing.T) {
+	catalog := catalogForTest(t, nil)
+	catalog.SetVirtualProviderModels("team", []string{"gpt-4o"})
+	catalog.SetVirtualProviderModels("other", []string{"fast"})
+	h := &CompletionHandler{config: libtest.WithSettings(t, &lib.Config{ModelCatalog: catalog}, libtest.Settings{Client: &configstore.ClientConfig{}})}
+
+	unrestricted := schemas.NewBifrostContext(context.Background(), time.Time{})
+	if got := h.virtualModelEntries(unrestricted, ""); len(got) != 2 {
+		t.Fatalf("unrestricted first page: got %d entries, want 2", len(got))
+	}
+
+	narrowed := schemas.NewBifrostContext(context.Background(), time.Time{})
+	narrowed.SetValue(schemas.BifrostContextKeyAvailableProviders, []schemas.ModelProvider{"team"})
+	got := h.virtualModelEntries(narrowed, "")
+	if len(got) != 1 || got[0].ID != "team/gpt-4o" {
+		t.Fatalf("narrowed to team: got %+v, want only team/gpt-4o", got)
+	}
+
+	if got := h.virtualModelEntries(unrestricted, "openai"); got != nil {
+		t.Fatalf("a real provider filter carried virtual entries: %+v", got)
+	}
+}
+
+// TestV1ModelsVirtualProviderFilteredByAccess pins that a provider filter naming a virtual provider
+// the caller's access does not grant lists nothing, rather than the virtual provider's models.
+func TestV1ModelsVirtualProviderFilteredByAccess(t *testing.T) {
+	access := grant.NewAccess([]schemas.Permit{grant.NewPermit(grant.PermitVirtualKey, "vk-test", "Test VK", true, false,
+		[]schemas.ProviderPermit{{Provider: "openai", AllowedModels: []string{"*"}}}, nil)}, "", nil, "", nil)
+	h, _ := virtualListModelsHandlerForTest(t, access)
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Request.Header.SetMethod("GET")
+	ctx.Request.SetRequestURI("/v1/models?provider=team")
+	h.listModels(ctx)
+	if ctx.Response.StatusCode() != fasthttp.StatusOK {
+		t.Fatalf("status %d: %s", ctx.Response.StatusCode(), ctx.Response.Body())
+	}
+	if strings.Contains(string(ctx.Response.Body()), "team/") {
+		t.Fatalf("virtual provider models listed to a caller not granted it: %s", ctx.Response.Body())
+	}
+}
+
+// TestV1ModelsPaginatesUpstreamWhenNoVirtualProviders pins the common path:
+// with no virtual providers registered, a paged /v1/models request paginates
+// upstream (the handler passes page_size/page_token through instead of taking
+// the whole catalog and re-paginating the merged list locally).
+func TestV1ModelsPaginatesUpstreamWhenNoVirtualProviders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"object":"list","data":[
+			{"id":"m1","object":"model","owned_by":"openai"},
+			{"id":"m2","object":"model","owned_by":"openai"},
+			{"id":"m3","object":"model","owned_by":"openai"}
+		]}`)
+	}))
+	defer upstream.Close()
+	log := bifrost.NewNoOpLogger()
+	SetLogger(log)
+	config := libtest.FileOnlyGovernance(t, &lib.Config{},
+		map[schemas.ModelProvider]configstore.ProviderConfig{
+			schemas.OpenAI: {
+				NetworkConfig:            &schemas.NetworkConfig{BaseURL: upstream.URL, AllowPrivateNetwork: true},
+				ConcurrencyAndBufferSize: &schemas.ConcurrencyAndBufferSize{Concurrency: 1, BufferSize: 10},
+			},
+		},
+		map[schemas.ModelProvider][]schemas.Key{
+			schemas.OpenAI: {{ID: "openai-key", Models: schemas.WhiteList{"*"}, Value: *schemas.NewSecretVar("k"), Weight: 1}},
+		},
+		nil,
+	)
+	require.Empty(t, config.ModelCatalog.VirtualProviders(), "test setup must have no virtual providers")
+	client, err := bifrost.Init(t.Context(), schemas.BifrostConfig{Account: lib.NewBaseAccount(config), Logger: log})
+	require.NoError(t, err)
+	defer client.Shutdown()
+	h, err := NewInferenceHandler(nil, client, config)
+	require.NoError(t, err)
+
+	list := func(uri string) (ids []string, next string) {
+		t.Helper()
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI(uri)
+		h.listModels(ctx)
+		require.Equal(t, fasthttp.StatusOK, ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		var resp struct {
+			Data          []schemas.Model `json:"data"`
+			NextPageToken string          `json:"next_page_token"`
+		}
+		require.NoError(t, json.Unmarshal(ctx.Response.Body(), &resp))
+		for _, m := range resp.Data {
+			ids = append(ids, m.ID)
+		}
+		return ids, resp.NextPageToken
+	}
+
+	// The upstream ids are bare model names; the gateway prefixes the provider.
+	first, tok := list("/v1/models?page_size=2")
+	require.Len(t, first, 2, "first page: %v", first)
+	require.NotEmpty(t, tok, "first page must carry a next_page_token")
+
+	second, tok2 := list("/v1/models?page_size=2&page_token=" + tok)
+	require.Len(t, second, 1, "second page must resume, not restart: %v", second)
+	require.Empty(t, tok2)
+	require.NotContains(t, second, first[0])
+	require.NotContains(t, second, first[1])
 }

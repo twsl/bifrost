@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { ProviderSelector, type ProviderSelectorOption } from "@/components/ui/providerSelector";
-import { PlusIcon, Settings2Icon } from "lucide-react";
+import { PlusIcon, Settings2Icon, Waypoints } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +8,8 @@ export type ProviderOption = { name: string };
 
 // Picked by the row that opens the custom-provider sheet, rather than adding a known one.
 const CUSTOM_PROVIDER_VALUE = "__custom_provider__";
+// Picked by the row that opens the virtual provider sheet. Shown only when the build has virtual providers.
+const VIRTUAL_PROVIDER_VALUE = "__virtual_provider__";
 
 interface AddProviderDropdownProps {
 	/** Provider names that are already in the sidebar (configured or added) */
@@ -16,6 +18,8 @@ interface AddProviderDropdownProps {
 	knownProviders: ProviderOption[];
 	onSelectKnownProvider: (name: string) => void;
 	onAddCustomProvider: () => void;
+	/** Omit in builds without virtual providers: the "Virtual provider…" option is then not offered. */
+	onAddVirtualProvider?: () => void;
 	disabled?: boolean;
 	/** Optional: use compact trigger for empty state */
 	variant?: "default" | "empty";
@@ -26,15 +30,21 @@ export function AddProviderDropdown({
 	knownProviders,
 	onSelectKnownProvider,
 	onAddCustomProvider,
+	onAddVirtualProvider,
 	disabled = false,
 	variant = "default",
 }: AddProviderDropdownProps) {
 	const { t } = useTranslation("models");
 	const values = useMemo(() => knownProviders.map((p) => p.name), [knownProviders]);
 	const excludeValues = useMemo(() => Array.from(existingInSidebar), [existingInSidebar]);
-	const customProviderOption = useMemo<ProviderSelectorOption[]>(
-		() => [{ value: CUSTOM_PROVIDER_VALUE, label: t("providers.customProviderEllipsis"), icon: <Settings2Icon className="h-4 w-4" /> }],
-		[t],
+	const footerOptions = useMemo<ProviderSelectorOption[]>(
+		() => [
+			...(onAddVirtualProvider
+				? [{ value: VIRTUAL_PROVIDER_VALUE, label: t("providers.virtualProviderEllipsis"), icon: <Waypoints className="h-4 w-4" /> }]
+				: []),
+			{ value: CUSTOM_PROVIDER_VALUE, label: t("providers.customProviderEllipsis"), icon: <Settings2Icon className="h-4 w-4" /> },
+		],
+		[t, onAddVirtualProvider],
 	);
 
 	return (
@@ -43,14 +53,22 @@ export function AddProviderDropdown({
 			source="values"
 			values={values}
 			excludeValues={excludeValues}
-			footerOptions={customProviderOption}
+			footerOptions={footerOptions}
 			disabled={disabled}
 			searchPlaceholder={t("providers.searchProviders")}
 			emptyMessage={t("providers.noProvidersLeft")}
 			contentClassName="custom-scrollbar max-h-[min(70vh,24rem)]"
 			contentTestId="add-provider-dropdown"
-			optionTestId={(value) => (value === CUSTOM_PROVIDER_VALUE ? "add-provider-option-custom" : `add-provider-option-${value}`)}
-			onSelect={(value) => (value === CUSTOM_PROVIDER_VALUE ? onAddCustomProvider() : onSelectKnownProvider(value))}
+			optionTestId={(value) => {
+				if (value === CUSTOM_PROVIDER_VALUE) return "add-provider-option-custom";
+				if (value === VIRTUAL_PROVIDER_VALUE) return "add-provider-option-virtual";
+				return `add-provider-option-${value}`;
+			}}
+			onSelect={(value) => {
+				if (value === CUSTOM_PROVIDER_VALUE) return onAddCustomProvider();
+				if (value === VIRTUAL_PROVIDER_VALUE) return onAddVirtualProvider?.();
+				onSelectKnownProvider(value);
+			}}
 			trigger={
 				<Button
 					size={variant === "empty" ? "default" : "sm"}

@@ -252,3 +252,97 @@ func clearTable[K comparable, V any](tb *livestore.Table[K, V]) {
 		return true
 	})
 }
+
+// TestVirtualProviderModels pins the virtual provider list: sets replace a
+// provider's models (sorted, deduplicated), removes drop them, the listing is
+// sorted, and the lists answer both model reads. A bare model name never
+// resolves to a virtual provider.
+func TestVirtualProviderModels(t *testing.T) {
+	liveModels, kc := stateStoresForTest(t)
+	kc.Replace(map[schemas.ModelProvider][]schemas.Key{
+		schemas.OpenAI: {{ID: "k1", Enabled: ptrBool(true), Models: schemas.WhiteList{"gpt-4o"}}},
+	})
+	mc := &ModelCatalog{
+		datasheet: testDatasheet(t, map[string]string{"gpt-4o": "gpt-4o"}),
+		live:      liveModels,
+		keyconf:   kc,
+		done:      make(chan struct{}),
+	}
+	withTestCaches(t, mc)
+
+	if mc.IsVirtualProvider("team") {
+		t.Fatal("team is virtual before any set")
+	}
+	// Prime the memo for the name, so a stale answer would show if the set did not invalidate it.
+	if got := mc.GetModelsForProvider("team"); len(got) != 0 {
+		t.Fatalf("expected no models before set, got %v", got)
+	}
+
+	mc.SetVirtualProviderModels("team", []string{"gpt-4o", "fast", "fast"})
+	mc.SetVirtualProviderModels("alpha", []string{"b", "a"})
+	if !mc.IsVirtualProvider("team") {
+		t.Fatal("team not virtual after set")
+	}
+	if got, want := mc.GetModelsForProvider("team"), []string{"fast", "gpt-4o"}; !slices.Equal(got, want) {
+		t.Fatalf("GetModelsForProvider(team) = %v, want %v", got, want)
+	}
+	if got, want := mc.GetUnfilteredModelsForProvider("team"), []string{"fast", "gpt-4o"}; !slices.Equal(got, want) {
+		t.Fatalf("GetUnfilteredModelsForProvider(team) = %v, want %v", got, want)
+	}
+	if got, want := mc.VirtualProviders(), []schemas.ModelProvider{"alpha", "team"}; !slices.Equal(got, want) {
+		t.Fatalf("VirtualProviders() = %v, want %v", got, want)
+	}
+
+	// The returned slice is the caller's: mutating it must not change the catalog.
+	got := mc.GetModelsForProvider("team")
+	got[0] = "mutated"
+	if again := mc.GetModelsForProvider("team"); !slices.Equal(again, []string{"fast", "gpt-4o"}) {
+		t.Fatalf("caller mutation leaked into the catalog: %v", again)
+	}
+
+	mc.SetVirtualProviderModels("team", []string{"slow"})
+	if got, want := mc.GetModelsForProvider("team"), []string{"slow"}; !slices.Equal(got, want) {
+		t.Fatalf("after replace GetModelsForProvider(team) = %v, want %v", got, want)
+	}
+
+	mc.RemoveVirtualProvider("team")
+	if mc.IsVirtualProvider("team") {
+		t.Fatal("team still virtual after remove")
+	}
+	if got := mc.GetModelsForProvider("team"); len(got) != 0 {
+		t.Fatalf("after remove GetModelsForProvider(team) = %v, want none", got)
+	}
+	if got, want := mc.VirtualProviders(), []schemas.ModelProvider{"alpha"}; !slices.Equal(got, want) {
+		t.Fatalf("VirtualProviders() after remove = %v, want %v", got, want)
+	}
+
+	// A virtual model name is not a bare-model route: GetProvidersForModel never lists a virtual provider.
+	mc.SetVirtualProviderModels("team", []string{"gpt-4o"})
+	if got := mc.GetProvidersForModel("gpt-4o"); slices.Contains(got, schemas.ModelProvider("team")) {
+		t.Fatalf("virtual provider leaked into GetProvidersForModel: %v", got)
+	}
+	if got := mc.GetProvidersForModel("gpt-4o"); !slices.Contains(got, schemas.OpenAI) {
+		t.Fatalf("real provider lost from GetProvidersForModel: %v", got)
+	}
+
+	// A virtual provider cannot take a standard provider's name: its real
+	// model list stays authoritative even if a caller publishes a virtual one.
+	mc.SetVirtualProviderModels(schemas.OpenAI, []string{"shadow"})
+	if mc.IsVirtualProvider(schemas.OpenAI) {
+		t.Fatal("a standard provider became virtual")
+	}
+	if got := mc.GetModelsForProvider(schemas.OpenAI); slices.Contains(got, "shadow") {
+		t.Fatalf("a virtual list shadowed the real provider: %v", got)
+	}
+}
+
+// TestVirtualProviderNilCatalog pins that a nil catalog answers the virtual
+// provider reads with nothing and ignores writes.
+func TestVirtualProviderNilCatalog(t *testing.T) {
+	var mc *ModelCatalog
+	mc.SetVirtualProviderModels("team", []string{"m"})
+	mc.RemoveVirtualProvider("team")
+	if mc.IsVirtualProvider("team") || len(mc.VirtualProviders()) != 0 {
+		t.Fatal("nil catalog reports virtual providers")
+	}
+}

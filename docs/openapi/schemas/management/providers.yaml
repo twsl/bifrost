@@ -1074,6 +1074,8 @@ ModelResponse:
       type: array
       items:
         type: string
+    is_virtual:
+      type: boolean
 
 Architecture:
   type: object
@@ -1129,6 +1131,8 @@ ModelDetailsResponse:
       type: array
       items:
         type: string
+    is_virtual:
+      type: boolean
 
 ListModelsResponse:
   type: object

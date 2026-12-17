@@ -26,6 +26,8 @@ export interface ModelResponse {
 	name: string;
 	provider: string;
 	is_deprecated?: boolean;
+	// True for a model a virtual provider exposes (its entry deployment names, or the upstream name when an entry has none).
+	is_virtual?: boolean;
 	accessible_by_keys?: string[];
 	additional_attributes?: Record<string, string>;
 }
@@ -42,6 +44,8 @@ export interface ListModelsResponse {
 export interface ModelDetails {
 	name: string;
 	provider: string;
+	// True for a model a virtual provider exposes.
+	is_virtual?: boolean;
 	context_length?: number;
 	max_input_tokens?: number;
 	max_output_tokens?: number;

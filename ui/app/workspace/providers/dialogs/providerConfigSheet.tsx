@@ -1,4 +1,5 @@
 import { SafeguardClassifierForm } from "../fragments/safeguardClassifierForm";
+import { useProviderSettingsTab } from "@/lib/registries/providerSettingsTab";
 import Provider from "@/components/provider";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -41,6 +42,7 @@ const OPENAI_CONFIG_TAB_LABELS: Record<string, string> = {
 export const availableTabs = (
 	hasCustomProviderConfig: boolean,
 	hasGovernanceAccess: boolean,
+	editionTab: ReturnType<typeof useProviderSettingsTab>,
 	openAIConfigTabLabel: string | undefined,
 	hasBetaHeaders: boolean,
 	hasPassthrough: boolean,
@@ -58,6 +60,9 @@ export const availableTabs = (
 		id: "network",
 		label: t("providers.networkTab"),
 	});
+	if (editionTab) {
+		tabs.push({ id: editionTab.id, label: editionTab.label });
+	}
 	tabs.push({
 		id: "proxy",
 		label: t("providers.proxy"),
@@ -120,17 +125,20 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 	const hasBetaHeaders = ANTHROPIC_FAMILY_PROVIDERS.includes(provider.name.toLowerCase()) || sendsTypesafeHeaders(provider);
 	const hasPassthrough = passthroughRoutePrefix(provider) !== undefined;
 
+	const editionTab = useProviderSettingsTab(provider.name, show && hasGovernanceAccess);
+
 	const tabs = useMemo(() => {
 		return availableTabs(
 			hasCustomProviderConfig,
 			hasGovernanceAccess,
+			editionTab,
 			openAIConfigTabLabel,
 			hasBetaHeaders,
 			hasPassthrough,
 			t,
 			canUpdateProvider,
 		);
-	}, [hasCustomProviderConfig, hasGovernanceAccess, openAIConfigTabLabel, hasBetaHeaders, hasPassthrough, t, canUpdateProvider]);
+	}, [hasCustomProviderConfig, hasGovernanceAccess, editionTab, openAIConfigTabLabel, hasBetaHeaders, hasPassthrough, t, canUpdateProvider]);
 
 	useEffect(() => {
 		setSelectedTab((previousTab) => {
@@ -197,6 +205,11 @@ export default function ProviderConfigSheet({ show, onCancel, provider }: Props)
 							<TabsContent value="governance">
 								<GovernanceFormFragment provider={provider} />
 							</TabsContent>
+							{editionTab && (
+								<TabsContent value={editionTab.id}>
+									<editionTab.Content provider={provider.name} />
+								</TabsContent>
+							)}
 							<TabsContent value="beta-headers">
 								<BetaHeadersFormFragment provider={provider} />
 							</TabsContent>
