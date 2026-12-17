@@ -10,6 +10,7 @@ import { VirtualKeysPage } from "../../features/virtual-keys/pages/virtual-keys.
 import { VirtualKeysManagementPage } from "../../features/virtual-keys/pages/virtualKeysManagement.page";
 import { DashboardPage } from "../../features/dashboard/pages/dashboard.page";
 import { LogsPage } from "../../features/logs/pages/logs.page";
+import { PluginLogsPage } from "../../features/plugin-logs/pages/pluginLogs.page";
 import { MCPLogsPage } from "../../features/mcp-logs/pages/mcp-logs.page";
 import { MCPRegistryPage } from "../../features/mcp-registry/pages/mcp-registry.page";
 import { RelaysPage } from "../../features/relays/pages/relays.page";
@@ -40,6 +41,7 @@ type BifrostFixtures = {
 	virtualKeysManagementPage: VirtualKeysManagementPage;
 	dashboardPage: DashboardPage;
 	logsPage: LogsPage;
+	pluginLogsPage: PluginLogsPage;
 	mcpLogsPage: MCPLogsPage;
 	mcpRegistryPage: MCPRegistryPage;
 	pluginsPage: PluginsPage;
@@ -195,6 +197,10 @@ export const test = base.extend<BifrostFixtures>({
 
 	logsPage: async ({ page }, use) => {
 		await use(new LogsPage(page));
+	},
+
+	pluginLogsPage: async ({ page }, use) => {
+		await use(new PluginLogsPage(page));
 	},
 
 	mcpLogsPage: async ({ page }, use) => {
