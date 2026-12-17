@@ -46,7 +46,13 @@ func isSafeOpencodeSessionValue(value string) bool {
 //	b) the request's session identity as already resolved by Bifrost
 //	   (BifrostContextKeySessionID): x-bf-session-id wins, then the coding
 //	   harness's own session headers (Claude Code, Codex CLI, OpenCode, ...).
-//	c) if no signal at all: a fresh per-request UUID. This keeps the request
+//	c) a session identity a plugin derived from the conversation itself
+//	   (BifrostContextKeyOpencodeDerivedSession), trimmed and bounded by
+//	   schemas.NormalizeSessionID and charset-validated like the client
+//	   header. It is deliberately not BifrostContextKeySessionID, so deriving
+//	   it never activates session affinity; an explicit identity from (a) or
+//	   (b) still wins.
+//	d) if no signal at all: a fresh per-request UUID. This keeps the request
 //	   compliant with the gateway requirement but provides no affinity across
 //	   turns — multi-turn session tracking remains the client's responsibility.
 //
@@ -63,8 +69,9 @@ func ResolveOpencodeSession(ctx *schemas.BifrostContext) string {
 
 // resolveOpencodeSessionValue computes the x-opencode-session value for a
 // request by walking the resolution chain (client header, Bifrost session id,
-// then a synthesized per-request UUID), namespacing whichever signal wins per
-// virtual key. It is called at most once per request by ResolveOpencodeSession.
+// plugin-derived session, then a synthesized per-request UUID), namespacing
+// whichever signal wins per virtual key. It is called at most once per request
+// by ResolveOpencodeSession.
 func resolveOpencodeSessionValue(ctx *schemas.BifrostContext) string {
 	// a) Client-sent header wins. The HTTP transport captures every request
 	// header into BifrostContextKeyRequestHeaders (lowercased keys), so the raw
@@ -86,7 +93,18 @@ func resolveOpencodeSessionValue(ctx *schemas.BifrostContext) string {
 	if sessionID, ok := ctx.Value(schemas.BifrostContextKeySessionID).(string); ok && sessionID != "" && isSafeOpencodeSessionValue(sessionID) {
 		return namespaceOpencodeSession(ctx, sessionID)
 	}
-	// c) No signal at all: synthesize a fresh per-request UUID so the request
+	// c) A plugin-derived session (BifrostContextKeyOpencodeDerivedSession)
+	// wins next. It sits after the explicit identities above so a caller-sent
+	// session always beats a derived one, and before the synthesized UUID so
+	// a conversation keeps one upstream identity across turns. The same
+	// trim, length bound and charset rule as the client header apply: this
+	// key is plugin-settable, so an unusable value is treated as absent.
+	if derived, ok := ctx.Value(schemas.BifrostContextKeyOpencodeDerivedSession).(string); ok {
+		if value, ok := schemas.NormalizeSessionID(derived); ok && isSafeOpencodeSessionValue(value) {
+			return namespaceOpencodeSession(ctx, value)
+		}
+	}
+	// d) No signal at all: synthesize a fresh per-request UUID so the request
 	// stays compliant. No affinity — the caller must send its own session
 	// identity for multi-turn tracking.
 	return namespaceOpencodeSession(ctx, uuid.New().String())
