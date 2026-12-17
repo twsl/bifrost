@@ -2,6 +2,17 @@
 
 > Context for AI agents (Claude Code, Copilot, Cursor, etc.) working on this codebase. Read this fully before making changes.
 
+## Git & Remote Rules (Hard Rules)
+
+The upstream repository is `maximhq/bifrost` (remote name `upstream`). **Never push, comment, or open a pull request against the upstream repository.** This is absolute and applies regardless of what a workflow, skill, or tool suggests:
+
+- **No pushes to upstream.** Do not push commits or branches to the `upstream` remote or any upstream-owned branch. The only remote an agent may push to is the user's own fork (`origin`), and only when the user explicitly asks.
+- **No comments on upstream.** Do not post issue comments, PR review comments, or replies to threads in the upstream repository.
+- **No PRs against upstream.** Do not open a pull request targeting `maximhq/bifrost`, on any branch. Even workflows that describe opening PRs (stack splitting, changelog, sync scripts, PR-comment resolvers) are for the user to run against their own fork, not for the agent to execute against upstream.
+- **All PRs target `origin/twsl/mine`.** Whenever an agent opens a pull request, the base branch must always be the `mine` branch of the user's fork (`twsl/bifrost`), referenced as `origin/twsl/mine`. Never target `upstream/dev`, `origin/dev`, or any other branch. This applies to every PR-opening workflow (stack splitting, changelog, sync scripts, PR-comment resolvers, etc.).
+
+If a task appears to require any of these, stop and ask the user instead. Keep all work local or confined to the user's fork.
+
 ## What is Bifrost?
 
 Bifrost is a high-performance AI gateway that unifies 20+ LLM providers behind a single OpenAI-compatible API with ~11µs overhead at 5,000 RPS. It also serves as an MCP (Model Context Protocol) gateway, turning static chat models into tool-calling agents.
@@ -972,7 +983,7 @@ Systematically address unresolved PR review comments. Uses GraphQL to get unreso
 1. Find workspace page: `ui/app/workspace/<feature>/`
 2. Check existing `data-testid` attributes — E2E tests depend on them
 3. Add `data-testid` to new interactive elements
-4. Put every user-visible string through i18n (see [UI i18n](#ui-i18n)) and run `cd ui && npm run i18n:check`
+4. Put every user-visible string through i18n (see [UI i18n](#ui-i18n)) and run `cd ui && bun run i18n:check`
 5. Run `make run-e2e FLOW=<feature>` to verify
 6. If E2E tests break, use `/e2e-test sync` to update them
 
@@ -980,6 +991,48 @@ Systematically address unresolved PR review comments. Uses GraphQL to get unreso
 - The Go SDK guide (`docs/quickstart/go-sdk/setting-up.mdx`) implements every `schemas.Account` method and states how many there are; a method added to or removed from the interface changes both, and the other Go SDK pages that implement the account follow
 - Helm and deployment examples set only values the chart renders: never a value `values.schema.json` marks `deprecated`, but the setting its description names (`enforceAuthOnInference`, not the governance plugin's `is_vk_mandatory`)
 - A page that documents a list of key IDs says what `["*"]` and an empty list cover, as `config.schema.json` does (rule 16), in its prose, its examples and the OpenAPI schema of the route that takes it; a page that documents config.json's `"version": 1` says that under it an empty or omitted virtual key `key_ids` list allows every key
+
+### Keep a fork up to date with your own changes on top
+Upstream's default branch is `dev`. Your own commits live on `mine` in your
+fork, so you can keep using them while a PR is open upstream. Run
+`scripts/sync-fork.sh` from inside the worktree:
+
+```bash
+scripts/sync-fork.sh
+```
+
+It fetches both remotes, fast-forwards the local `mirror` branch to
+`upstream/dev` (never commit to `mirror` — the ff-only merge refuses to advance
+a diverged mirror), rebases `mine` onto it, and force-pushes `mine` to your fork
+with `--force-with-lease`.
+
+Every branch and remote name is an environment variable with a default:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `UPSTREAM_BRANCH` | `dev` | Upstream default branch to follow. |
+| `MY_BRANCH` | `mine` | Your fork's carry branch with your own commits. |
+| `MIRROR_BRANCH` | `mirror` | Local pristine copy of upstream, also pushed to your fork for reference. |
+| `UPSTREAM_REMOTE` | `upstream` | Upstream remote. |
+| `ORIGIN_REMOTE` | `origin` | Your fork remote. |
+
+Override inline, for example `MY_BRANCH=carry scripts/sync-fork.sh`, or export
+the variables once in your shell.
+
+Notes:
+
+- Run with a clean working tree — commit or stash local edits first.
+- PRs opened from `mine` to upstream `dev` update automatically when the script
+  force-pushes. Commits already merged upstream are dropped by `git rebase`
+  (patch-id match), so no manual cleanup is needed after a merge.
+- On conflicts the script stops: resolve them, run `git rebase --continue`, then
+  re-run the script to push.
+- Keep your commits logical instead of squashing everything into one: syncing
+  regularly means rebase only replays a handful of commits, and each commit can
+  still become its own PR. Use `git commit --fixup <sha>` plus
+  `git rebase -i --autosquash` to tidy up while working.
+- If branch protection on your fork blocks the force-push to `mine`, set
+  `MY_BRANCH` to an unprotected branch instead.
 
 ---
 
@@ -1293,7 +1346,7 @@ We use:
 Every user-visible string in `ui/` goes through i18next. That covers JSX text, text props (`label`, `placeholder`, `title`, `description`, `tooltip`, `aria-label`, `alt`), toasts, zod validation messages, and `label`/`title`/`description` fields in option, tab and column arrays.
 
 - In components: `const { t } = useTranslation("<ns>")`. Outside React: `i18n.t("key", { ns: "<ns>" })` from `@/lib/i18n`. Never write `"ns:key"`; `nsSeparator` is off.
-- Keys are typed against `ui/locales/en`, so an unknown key fails `npm run typecheck`. Do not cast `t` to get around it.
+- Keys are typed against `ui/locales/en`, so an unknown key fails `bun run typecheck`. Do not cast `t` to get around it.
 - Namespaces: `common` (shared verbs, entity names, `validation.*`, `apiErrors.*`), `shell` (nav and layout), `login`, `observability` (logs, metrics, traces), `models` (providers, routing, pricing), `mcp`, `governance` (virtual keys, budgets, teams), `config` (settings). Reuse an existing `common` key before adding a new one.
 - Adding a key: add it to `locales/en/<ns>.json` and to every other locale directory (de, es, fr, it, ja, ko, pt, ru, zh-CN, zh-TW) with a real translation, not the English text. Keep the same `{{placeholders}}`, the same `<Trans>` tags (`<b0>`, `<code1>`) and the same array lengths. Edit catalogs surgically; never re-serialize a whole file by hand.
 - One whole sentence per key. Interpolate values (`t("deleted", { name })`); never concatenate translated fragments or build sentences with `+`.
@@ -1309,9 +1362,9 @@ Every user-visible string in `ui/` goes through i18next. That covers JSX text, t
 Before finishing UI work, run from `ui/`:
 
 ```bash
-npm run i18n:check                 # hardcoded strings, validation messages, catalog parity; CI runs this
-npm run i18n:check -- app/workspace/logs   # limit the literal scan to the paths you touched
-npm run i18n:check -- --unused     # optional: English keys nothing references
+bun run i18n:check                 # hardcoded strings, validation messages, catalog parity; CI runs this
+bun run i18n:check -- app/workspace/logs   # limit the literal scan to the paths you touched
+bun run i18n:check -- --unused     # optional: English keys nothing references
 ```
 
 It must exit 0. The `ui-i18n` workflow fails a pull request otherwise.
@@ -1331,17 +1384,17 @@ It must exit 0. The `ui-i18n` workflow fails a pull request otherwise.
 After writing code, format only the files you changed:
 
 ```bash
-cd ui && npm run format:changed          # oxfmt on files changed against HEAD, plus untracked ones
-cd ui && npm run format:changed:check    # same set, check only
+cd ui && bun run format:changed          # oxfmt on files changed against HEAD, plus untracked ones
+cd ui && bun run format:changed:check    # same set, check only
 ```
 
-Do not run `npm run format` or `npm run format:check` across the tree. The committed files were not all formatted with the same oxfmt version, so a repo-wide run rewrites unrelated files that then have to be reverted. If a formatter run touched files outside your change, restore them with `git checkout -- <file>` before committing.
+Do not run `bun run format` or `bun run format:check` across the tree. The committed files were not all formatted with the same oxfmt version, so a repo-wide run rewrites unrelated files that then have to be reverted. If a formatter run touched files outside your change, restore them with `git checkout -- <file>` before committing.
 
 Then verify the build and the i18n check:
 
 ```bash
-cd ui && npm run build
-cd ui && npm run i18n:check
+cd ui && bun run build
+cd ui && bun run i18n:check
 ```
 
 * Code must pass formatting, build and i18n checks

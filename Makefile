@@ -34,7 +34,13 @@ ECHO := printf '%b\n'
 # nvm requires bash-compatible shell semantics; /bin/sh is dash on some Linux distros.
 SHELL := /usr/bin/env bash
 
-# Ensures the Node version pinned in .nvmrc is active before any npm/node call.
+GO_BIN_DIR=$(or $(shell go env GOBIN 2>/dev/null),$(shell go env GOPATH 2>/dev/null)/bin)
+
+# `go install` puts tools in GOBIN/GOPATH/bin, which is not on PATH by default.
+# Export it so recipe shells can find air, pulse, dlv, and other installed tools.
+export PATH := $(GO_BIN_DIR):$(PATH)
+
+# Ensures the Node version pinned in .nvmrc is active before any node/npx call.
 # nvm is a shell function, so each recipe that needs it must inline this snippet
 # via `$(USE_NODE); <your command>`.
 USE_NODE = NVM_SH="$${NVM_DIR:-$$HOME/.nvm}/nvm.sh"; \
@@ -74,7 +80,7 @@ define EXPOSE_ENV
 	fi
 endef
 
-.PHONY: test-memory all help dev dev-pulse build-ui build build-cli run run-cli install-air install-pulse clean test test-cli install-ui setup-workspace work-init work-clean docs docker-image docker-run cleanup-enterprise mod-tidy test-integrations test-integrations-py test-integrations-ts install-playwright run-e2e run-a11y-audit run-e2e-ui run-e2e-headed e2e-ui-down run-e2e-api run-mcp-codemode-test run-warp-test format ui install-newman run-provider-harness-test smoke-provider-harness-test run-cli-harness-test cli-harness-report test-harness-runner-lib run-cached-read-rate-limit-harness run-video-costing-test list-video-costing-cases test-semantic-cache test-semantic-cache-complete _test-semantic-cache-complete-inner helm-index install-microsocks socks5-proxy install-tinyproxy http-proxy install-squid install-stunnel run-e2e-api-proxy run-mcp-harness-test run-relay-harness-test run-log-store-matrix
+.PHONY: test-memory all help dev dev-twsl dev-twsl-pulse dev-pulse build-ui build build-cli run run-cli install-air install-pulse clean test test-cli install-ui setup-workspace work-init work-clean docs docker-image docker-run cleanup-enterprise mod-tidy test-integrations test-integrations-py test-integrations-ts install-playwright run-e2e run-a11y-audit run-e2e-ui run-e2e-headed e2e-ui-down run-e2e-api run-mcp-codemode-test run-warp-test format ui install-newman run-provider-harness-test smoke-provider-harness-test run-cli-harness-test cli-harness-report test-harness-runner-lib run-cached-read-rate-limit-harness run-video-costing-test list-video-costing-cases test-semantic-cache test-semantic-cache-complete _test-semantic-cache-complete-inner helm-index install-microsocks socks5-proxy install-tinyproxy http-proxy install-squid install-stunnel run-e2e-api-proxy run-mcp-harness-test run-relay-harness-test run-log-store-matrix
 
 all: help
 
@@ -113,13 +119,11 @@ cleanup-enterprise: ## Clean up enterprise directories if present
 	@$(ECHO) "$(GREEN)Enterprise cleaned up$(NC)"
 
 install-ui: cleanup-enterprise
-	@$(USE_NODE); \
-	 which node > /dev/null || ($(ECHO) "$(RED)Error: Node.js is not installed. Please install Node.js first.$(NC)" && exit 1); \
-	 which npm > /dev/null || ($(ECHO) "$(RED)Error: npm is not installed. Please install npm first.$(NC)" && exit 1); \
-	 $(ECHO) "$(GREEN)Node.js $$(node -v) and npm $$(npm -v) are installed$(NC)"; \
-	 if [ ! -d "ui/node_modules" ] || [ "ui/package.json" -nt "ui/node_modules/.package-lock.json" ] || [ "ui/package-lock.json" -nt "ui/node_modules/.package-lock.json" ]; then \
-	   $(ECHO) "$(YELLOW)Dependencies changed, running npm ci...$(NC)"; \
-	   cd ui && npm ci; \
+	@which bun > /dev/null || ($(ECHO) "$(RED)Error: Bun is not installed. Please install Bun from https://bun.sh first.$(NC)" && exit 1); \
+	 $(ECHO) "$(GREEN)Bun $$(bun --version) is installed$(NC)"; \
+	 if [ ! -d "ui/node_modules" ] || [ ! -x "ui/node_modules/.bin/vite" ] || [ "ui/package.json" -nt "ui/node_modules/.bin/vite" ] || [ "ui/bun.lock" -nt "ui/node_modules/.bin/vite" ]; then \
+	   $(ECHO) "$(YELLOW)Dependencies changed, running bun install...$(NC)"; \
+	   cd ui && bun install --frozen-lockfile; \
 	 else \
 	   $(ECHO) "$(GREEN)UI dependencies up to date, skipping install$(NC)"; \
 	 fi
@@ -241,11 +245,11 @@ dev: install-ui install-air setup-workspace $(if $(DEBUG),install-delve) ## Star
 	fi; \
 	$(ECHO) ""; \
 	$(ECHO) "$(YELLOW)Starting UI development server...$(NC)"; \
-	$(USE_NODE); if [ -n "$(DISABLE_PROFILER)" ]; then \
+	if [ -n "$(DISABLE_PROFILER)" ]; then \
 		$(ECHO) "$(CYAN)DevProfiler disabled for testing$(NC)"; \
-		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) BIFROST_DISABLE_PROFILER=1 npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) BIFROST_DISABLE_PROFILER=1 bun run dev) & \
 	else \
-		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) bun run dev) & \
 	fi; \
 	ui_pid="$$!"; \
 	$(ECHO) "$(YELLOW)[make dev] UI dev server started with pid $$ui_pid$(NC)"; \
@@ -277,6 +281,169 @@ dev: install-ui install-air setup-workspace $(if $(DEBUG),install-delve) ## Star
 	$(ECHO) "$(YELLOW)[make dev] API dev server started with pid $$api_pid$(NC)"; \
 	while kill -0 "$$ui_pid" 2>/dev/null && kill -0 "$$api_pid" 2>/dev/null; do sleep 1; done; \
 	$(ECHO) "$(YELLOW)[make dev] one of the dev processes exited; running cleanup...$(NC)"; \
+	cleanup; \
+	exit 1
+
+dev-twsl: install-ui install-air setup-workspace $(if $(DEBUG),install-delve) ## Start complete development environment for the twsl edition (UI + edition API with proxy)
+	@$(EXPOSE_ENV); \
+	set +m; \
+	ui_pid=""; \
+	api_pid=""; \
+	cleanup() { \
+		$(ECHO) "$(YELLOW)[make dev-twsl] cleanup started; ui_pid=$$ui_pid api_pid=$$api_pid$(NC)"; \
+		trap - EXIT INT TERM HUP; \
+		for pid in "$$ui_pid" "$$api_pid"; do \
+			if [ -n "$$pid" ]; then \
+				children="$$(pgrep -P "$$pid" 2>/dev/null || true)"; \
+				$(ECHO) "$(YELLOW)[make dev-twsl] sending TERM to pid $$pid and children: $${children:-none}$(NC)"; \
+				kill -TERM $$children "$$pid" 2>/dev/null || true; \
+			fi; \
+		done; \
+		sleep 1; \
+		for pid in "$$ui_pid" "$$api_pid"; do \
+			if [ -n "$$pid" ]; then \
+				children="$$(pgrep -P "$$pid" 2>/dev/null || true)"; \
+				$(ECHO) "$(YELLOW)[make dev-twsl] sending KILL to pid $$pid and remaining children: $${children:-none}$(NC)"; \
+				kill -KILL $$children "$$pid" 2>/dev/null || true; \
+			fi; \
+		done; \
+		$(ECHO) "$(YELLOW)[make dev-twsl] waiting for background jobs to exit...$(NC)"; \
+		wait 2>/dev/null || true; \
+		$(ECHO) "$(GREEN)[make dev-twsl] cleanup completed.$(NC)"; \
+	}; \
+	stop_dev() { \
+		$(ECHO) "$(YELLOW)[make dev-twsl] received shutdown signal; starting cleanup...$(NC)"; \
+		cleanup; \
+		exit 130; \
+	}; \
+	trap cleanup EXIT; \
+	trap stop_dev INT TERM HUP; \
+	$(ECHO) "$(GREEN)Starting Bifrost twsl edition development environment...$(NC)"; \
+	$(ECHO) "$(YELLOW)This will start:$(NC)"; \
+	$(ECHO) "  1. UI development server (localhost:3000)"; \
+	$(ECHO) "  2. twsl edition API server with UI proxy and hot reload (localhost:$(PORT))"; \
+	$(ECHO) "$(CYAN)Access everything at: http://localhost:$(PORT)$(NC)"; \
+	if [ -n "$(DEBUG)" ]; then \
+		$(ECHO) "$(CYAN)  3. Debugger (delve) listening on port 2345$(NC)"; \
+	fi; \
+	if [ ! -d "transports/bifrost-http/ui" ]; then \
+		$(ECHO) "$(YELLOW)Creating transports/bifrost-http/ui directory...$(NC)"; \
+		mkdir -p transports/bifrost-http/ui; \
+		touch transports/bifrost-http/ui/.tmp; \
+	fi; \
+	$(ECHO) ""; \
+	$(ECHO) "$(YELLOW)Starting UI development server...$(NC)"; \
+	if [ -n "$(DISABLE_PROFILER)" ]; then \
+		$(ECHO) "$(CYAN)DevProfiler disabled for testing$(NC)"; \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_DISABLE_PROFILER=1 bun run dev) & \
+	else \
+		(cd ui && BIFROST_PORT=$(PORT) bun run dev) & \
+	fi; \
+	ui_pid="$$!"; \
+	$(ECHO) "$(YELLOW)[make dev-twsl] UI dev server started with pid $$ui_pid$(NC)"; \
+	sleep 3; \
+	$(ECHO) "$(YELLOW)Starting twsl edition API server with UI proxy and hot reload...$(NC)"; \
+	$(MAKE) setup-workspace >/dev/null; \
+	if [ -n "$(DEBUG)" ]; then \
+		$(ECHO) "$(CYAN)Starting air + delve debugger on port 2345...$(NC)"; \
+		$(ECHO) "$(YELLOW)Attach your debugger to localhost:2345$(NC)"; \
+		(cd transports/bifrost-http && BIFROST_UI_DEV=true air -c .air.debug.toml \
+			-build.cmd "cd ../../twsl && go build -tags dev -gcflags='all=-N -l' -o ../tmp/bifrost-http-twsl ./cmd/bifrost-http" \
+			-build.full_bin "dlv exec ../../tmp/bifrost-http-twsl --listen=127.0.0.1:2345 --headless=true --api-version=2 --accept-multiclient --log --" \
+			-- \
+			-host "$(HOST)" \
+			-port "$(PORT)" \
+			-log-style "$(LOG_STYLE)" \
+			-log-level "$(LOG_LEVEL)" \
+			$(if $(BASE_PATH),-base-path "$(BASE_PATH)") \
+			$(if $(APP_DIR),-app-dir "$(abspath $(APP_DIR))")) & \
+	else \
+		(cd transports/bifrost-http && BIFROST_UI_DEV=true air -c .air.toml \
+			-build.cmd "cd ../../twsl && go build -tags dev -o ../tmp/bifrost-http-twsl ./cmd/bifrost-http" \
+			-build.entrypoint "tmp/bifrost-http-twsl" \
+			-- \
+			-host "$(HOST)" \
+			-port "$(PORT)" \
+			-log-style "$(LOG_STYLE)" \
+			-log-level "$(LOG_LEVEL)" \
+			$(if $(BASE_PATH),-base-path "$(BASE_PATH)") \
+			$(if $(APP_DIR),-app-dir "$(abspath $(APP_DIR))")) & \
+	fi; \
+	api_pid="$$!"; \
+	$(ECHO) "$(YELLOW)[make dev-twsl] edition API dev server started with pid $$api_pid$(NC)"; \
+	while kill -0 "$$ui_pid" 2>/dev/null && kill -0 "$$api_pid" 2>/dev/null; do sleep 1; done; \
+	$(ECHO) "$(YELLOW)[make dev-twsl] one of the dev processes exited; running cleanup...$(NC)"; \
+	cleanup; \
+	exit 1
+
+dev-twsl-pulse: install-ui install-pulse setup-workspace $(if $(DEBUG),install-delve) ## Start the twsl edition development environment using pulse for hot reloading
+	@$(EXPOSE_ENV); \
+	set +m; \
+	ui_pid=""; \
+	pulse_pid=""; \
+	cleanup() { \
+		$(ECHO) "$(YELLOW)[make dev-twsl-pulse] cleanup started; ui_pid=$$ui_pid pulse_pid=$$pulse_pid$(NC)"; \
+		trap - EXIT INT TERM HUP; \
+		for pid in "$$ui_pid" "$$pulse_pid"; do \
+			if [ -n "$$pid" ]; then \
+				children="$$(pgrep -P "$$pid" 2>/dev/null || true)"; \
+				$(ECHO) "$(YELLOW)[make dev-twsl-pulse] sending TERM to pid $$pid and children: $${children:-none}$(NC)"; \
+				kill -TERM $$children "$$pid" 2>/dev/null || true; \
+			fi; \
+		done; \
+		sleep 1; \
+		for pid in "$$ui_pid" "$$pulse_pid"; do \
+			if [ -n "$$pid" ]; then \
+				children="$$(pgrep -P "$$pid" 2>/dev/null || true)"; \
+				$(ECHO) "$(YELLOW)[make dev-twsl-pulse] sending KILL to pid $$pid and remaining children: $${children:-none}$(NC)"; \
+				kill -KILL $$children "$$pid" 2>/dev/null || true; \
+			fi; \
+		done; \
+		$(ECHO) "$(YELLOW)[make dev-twsl-pulse] waiting for background jobs to exit...$(NC)"; \
+		wait 2>/dev/null || true; \
+		$(ECHO) "$(GREEN)[make dev-twsl-pulse] cleanup completed.$(NC)"; \
+	}; \
+	stop_dev() { \
+		$(ECHO) "$(YELLOW)[make dev-twsl-pulse] received shutdown signal; starting cleanup...$(NC)"; \
+		cleanup; \
+		exit 130; \
+	}; \
+	trap cleanup EXIT; \
+	trap stop_dev INT TERM HUP; \
+	$(ECHO) "$(GREEN)Starting Bifrost twsl edition development environment (pulse)...$(NC)"; \
+	$(ECHO) "$(YELLOW)This will start:$(NC)"; \
+	$(ECHO) "  1. UI development server (localhost:3000)"; \
+	$(ECHO) "  2. twsl edition API server with UI proxy (localhost:$(PORT))"; \
+	$(ECHO) "$(CYAN)Access everything at: http://localhost:$(PORT)$(NC)"; \
+	if [ -n "$(DEBUG)" ]; then \
+		$(ECHO) "$(CYAN)  3. Debugger (delve) listening on port 2345$(NC)"; \
+	fi; \
+	if [ ! -d "transports/bifrost-http/ui" ]; then \
+		$(ECHO) "$(YELLOW)Creating transports/bifrost-http/ui directory...$(NC)"; \
+		mkdir -p transports/bifrost-http/ui; \
+		touch transports/bifrost-http/ui/.tmp; \
+	fi; \
+	$(ECHO) ""; \
+	$(ECHO) "$(YELLOW)Starting UI development server...$(NC)"; \
+	if [ -n "$(DISABLE_PROFILER)" ]; then \
+		$(ECHO) "$(CYAN)DevProfiler disabled for testing$(NC)"; \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_DISABLE_PROFILER=1 bun run dev) & \
+	else \
+		(cd ui && BIFROST_PORT=$(PORT) bun run dev) & \
+	fi; \
+	ui_pid="$$!"; \
+	$(ECHO) "$(YELLOW)[make dev-twsl-pulse] UI dev server started with pid $$ui_pid$(NC)"; \
+	sleep 3; \
+	$(ECHO) "$(YELLOW)Starting twsl edition API server with UI proxy...$(NC)"; \
+	$(MAKE) setup-workspace >/dev/null; \
+	$(ECHO) "$(YELLOW)Starting pulse for the twsl edition...$(NC)"; \
+	SERVER_DIR=twsl BIN=../tmp/bifrost-http-twsl PKG=./cmd/bifrost-http \
+	PORT="$(PORT)" HOST="$(HOST)" LOG_STYLE="$(LOG_STYLE)" LOG_LEVEL="$(LOG_LEVEL)" BIFROST_UI_DEV=true \
+		$(if $(APP_DIR),APP_DIR="$(abspath $(APP_DIR))") pulse & \
+	pulse_pid="$$!"; \
+	$(ECHO) "$(YELLOW)[make dev-twsl-pulse] pulse started with pid $$pulse_pid$(NC)"; \
+	while kill -0 "$$ui_pid" 2>/dev/null && kill -0 "$$pulse_pid" 2>/dev/null; do sleep 1; done; \
+	$(ECHO) "$(YELLOW)[make dev-twsl-pulse] one of the dev processes exited; running cleanup...$(NC)"; \
 	cleanup; \
 	exit 1
 
@@ -328,11 +495,11 @@ dev-pulse: install-ui install-pulse setup-workspace $(if $(DEBUG),install-delve)
 	fi; \
 	$(ECHO) ""; \
 	$(ECHO) "$(YELLOW)Starting UI development server...$(NC)"; \
-	$(USE_NODE); if [ -n "$(DISABLE_PROFILER)" ]; then \
+	if [ -n "$(DISABLE_PROFILER)" ]; then \
 		$(ECHO) "$(CYAN)DevProfiler disabled for testing$(NC)"; \
-		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) BIFROST_DISABLE_PROFILER=1 npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) BIFROST_DISABLE_PROFILER=1 bun run dev) & \
 	else \
-		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) npm run dev) & \
+		(cd ui && BIFROST_PORT=$(PORT) BIFROST_UI_PORT=$(UI_PORT) bun run dev) & \
 	fi; \
 	ui_pid="$$!"; \
 	$(ECHO) "$(YELLOW)[make dev-pulse] UI dev server started with pid $$ui_pid$(NC)"; \
@@ -358,7 +525,7 @@ dev-pulse: install-ui install-pulse setup-workspace $(if $(DEBUG),install-delve)
 build-ui: install-ui ## Build ui
 	@$(ECHO) "$(GREEN)Building ui...$(NC)"
 	@rm -rf ui/.next
-	@$(USE_NODE); cd ui && npm run build && npm run copy-build
+	@cd ui && bun run build && bun run copy-build
 
 build: build-ui ## Build bifrost-http binary (BUILD_TAGS adds Go build tags; the MCP harness passes harness)
 	@if [ -n "$(LOCAL)" ]; then \
@@ -428,6 +595,17 @@ build: build-ui ## Build bifrost-http binary (BUILD_TAGS adds Go build tags; the
 		$(ECHO) "$(CYAN)Using Docker for cross-compilation...$(NC)"; \
 		$(MAKE) _build-with-docker TARGET_OS=$$TARGET_OS TARGET_ARCH=$$TARGET_ARCH $(if $(DYNAMIC),DYNAMIC=$(DYNAMIC)); \
 	fi
+
+build-twsl: ## Build the twsl edition server (run make setup-workspace first)
+	@if [ ! -f go.work ]; then \
+		$(ECHO) "$(YELLOW)go.work missing: run 'make setup-workspace' first so the edition builds against this checkout.$(NC)"; \
+		exit 1; \
+	fi
+	@$(ECHO) "$(GREEN)Building twsl edition server...$(NC)"
+	@mkdir -p ./tmp
+	@cd ui && bun x vite build --outDir ../twsl/cmd/bifrost-http/ui --emptyOutDir
+	@cd twsl && go build -tags twsl_ui -ldflags "-w -s -X main.Version=v$(VERSION)-twsl" -o ../tmp/bifrost-http-twsl ./cmd/bifrost-http
+	@$(ECHO) "$(GREEN)Built: tmp/bifrost-http-twsl$(NC)"
 
 build-cli: ## Build bifrost CLI binary
 	@$(ECHO) "$(GREEN)Building bifrost CLI...$(NC)"
@@ -1765,7 +1943,7 @@ run-a11y-audit: install-playwright ## Scan every UI route with axe-core and repo
 	@$(ECHO) "$(GREEN)Running accessibility audit...$(NC)"
 	@cd tests/e2e && A11Y_ROUTES="$(ROUTES)" A11Y_MIN_SCORE="$(MIN_SCORE)" npx playwright test --config=playwright.a11y.config.ts
 	@$(ECHO) "$(CYAN)Report: tests/e2e/a11y-report/summary.md$(NC)"
-	@$(ECHO) "$(CYAN)Static JSX checks: cd ui && npm run lint:a11y$(NC)"
+	@$(ECHO) "$(CYAN)Static JSX checks: cd ui && bun run lint:a11y$(NC)"
 
 # Flags for tests/e2e/scripts/run-e2e.mjs, built from the make variables below.
 E2E_RUNNER_ARGS = $(if $(WORKERS),--workers $(WORKERS)) $(if $(FLOW),--features $(FLOW)) $(if $(RERUN),--rerun $(RERUN)) $(if $(SKIP_BUILD),--skip-build) $(if $(KEEP),--keep) $(if $(INTERACTIVE),--ui)
@@ -1922,7 +2100,7 @@ fmt: ## Format Go code
 format: ## Format code (Usage: make format ui)
 ifeq (ui,$(filter ui,$(MAKECMDGOALS)))
 	@$(ECHO) "$(GREEN)Formatting UI code...$(NC)"
-	@cd ui && $(USE_NODE); npm run format
+	@cd ui && bun run format
 else
 	@$(ECHO) "$(YELLOW)Usage: make format ui$(NC)"
 endif
@@ -1942,6 +2120,13 @@ setup-workspace: ## Set up Go workspace with all local modules for development
 		if [ -d "$$plugin_dir" ] && [ -f "$$plugin_dir/go.mod" ]; then \
 			$(ECHO) "  Adding plugin: $$(basename $$plugin_dir)"; \
 			go work use "$$plugin_dir"; \
+		fi; \
+	done
+	@$(ECHO) "$(YELLOW)Adding edition modules...$(NC)"
+	@for edition_dir in ./twsl ./twsl-plugins; do \
+		if [ -d "$$edition_dir" ] && [ -f "$$edition_dir/go.mod" ]; then \
+			$(ECHO) "  Adding edition module: $$edition_dir"; \
+			go work use "$$edition_dir"; \
 		fi; \
 	done
 	@$(ECHO) "$(YELLOW)Adding test command modules...$(NC)"
