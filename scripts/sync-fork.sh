@@ -21,6 +21,24 @@ worktree_has_branch() {
   git worktree list --porcelain | grep -q "^branch refs/heads/$1$"
 }
 
+cleanup_mirror() {
+  # The mirror only has to live for this run: it anchored the ff-only update
+  # above and was published to the origin as a reference. Now that the sync
+  # has succeeded, remove it locally and on the origin so it does not linger
+  # as a stale branch. A mirror checked out in another worktree cannot be
+  # deleted locally; leave it there (the next run reuses it) and say so.
+  if git show-ref --verify --quiet "refs/heads/$MIRROR_BRANCH"; then
+    if worktree_has_branch "$MIRROR_BRANCH"; then
+      printf 'sync-fork: %s is checked out in another worktree — keeping the local branch\n' "$MIRROR_BRANCH" >&2
+    else
+      git branch -D "$MIRROR_BRANCH"
+    fi
+  fi
+  if git ls-remote --exit-code --heads "$ORIGIN_REMOTE" "$MIRROR_BRANCH" >/dev/null 2>&1; then
+    git push "$ORIGIN_REMOTE" --delete "$MIRROR_BRANCH"
+  fi
+}
+
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "run this from inside a git repository"
 [[ "$MY_BRANCH" != "$MIRROR_BRANCH" ]] || die "MY_BRANCH and MIRROR_BRANCH must be different"
 [[ -z "$(git status --porcelain)" ]] || die "working tree is dirty — commit or stash first"
@@ -70,3 +88,7 @@ if ! git rebase "$UPSTREAM_REMOTE/$UPSTREAM_BRANCH"; then
   die "rebase stopped on conflicts — resolve them, run 'git rebase --continue', then re-run this script"
 fi
 git push --force-with-lease "$ORIGIN_REMOTE" "$MY_BRANCH"
+
+# Only reached when every step above succeeded (set -e exits on any failure,
+# e.g. a rebase conflict), so a failed run keeps the mirror for the next one.
+cleanup_mirror
